@@ -1,0 +1,11 @@
+# Dev toolchains for the dev user (managed by mise; Rust uses rustup, PHP uses apt).
+[tools]
+node = "lts"
+pnpm = "latest"
+go = "latest"
+java = "temurin-25"
+lua = "5.4"
+python = "3.12"
+"cargo:stylua" = "latest"
+"aqua:LuaLS/lua-language-server" = "latest"
+"aqua:golangci/golangci-lint" = "latest"
