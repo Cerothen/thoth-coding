@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  push:
+    branches: [dev, main]
+    paths-ignore:
+      - "CHANGELOG.md"
+      - "**.md"
+      - "docs/**"
+      - "LICENSE"
+      - ".gitignore"
+      - ".claude/**"
+  pull_request:
+    branches: [dev, main]
+    paths-ignore:
+      - "CHANGELOG.md"
+      - "**.md"
+      - "docs/**"
+      - "LICENSE"
+      - ".gitignore"
+      - ".claude/**"
+
+# A newer push to the same ref makes older runs pointless, so cancel them.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # No application code yet. Replace this with the real test command
+      # once a language and toolchain are chosen.
+      - name: Placeholder tests
+        run: echo "No tests yet; repository has no application code."

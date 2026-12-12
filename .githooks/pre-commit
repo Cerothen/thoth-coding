@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Blocks commits that break the repo's branch and privacy rules.
+#
+# Blocked name patterns live in LOCAL git config, never in this file, so the
+# names themselves are never committed. Add one per clone with:
+#   git config --local --add guard.blockedPattern "Some Name"
+set -euo pipefail
+
+current_branch="$(git symbolic-ref --short HEAD 2>/dev/null || true)"
+if [[ "$current_branch" == "main" ]]; then
+  echo "pre-commit: commits to 'main' are not allowed. Work on 'dev'." >&2
+  exit 1
+fi
+
+author_identity="$(git var GIT_AUTHOR_IDENT)"
+committer_identity="$(git var GIT_COMMITTER_IDENT)"
+# Only added lines matter: removing a blocked string should never be blocked.
+staged_additions="$(git diff --cached --no-color -U0 | grep -E '^\+' | grep -vE '^\+\+\+ ' || true)"
+
+# Built from pieces so this file does not match its own check.
+coauthor_pattern="Co-Authored-By"": Claude"
+
+mapfile -t blocked_patterns < <(git config --get-all guard.blockedPattern || true)
+blocked_patterns+=("$coauthor_pattern")
+
+for pattern in "${blocked_patterns[@]}"; do
+  [[ -z "$pattern" ]] && continue
+  if grep -qiF -- "$pattern" <<< "$author_identity"$'\n'"$committer_identity"; then
+    echo "pre-commit: author or committer identity contains a blocked pattern." >&2
+    exit 1
+  fi
+  if grep -qiF -- "$pattern" <<< "$staged_additions"; then
+    echo "pre-commit: staged changes contain a blocked pattern." >&2
+    exit 1
+  fi
+done
