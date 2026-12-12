@@ -1,0 +1,209 @@
+"""Daily credential check: a cheap live request per provider plus an expiry
+read. Results go to the hub (credentials.json); state changes go to the
+webhook."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+import time
+from datetime import datetime, timedelta, timezone
+from typing import Any
+
+import httpx
+
+from . import notify
+from .paths import Paths, read_env_file, write_private
+from .render import upstream_model
+from .store import Provider, load_catalog, load_providers
+
+EXPIRING_DAYS = 7
+# Gemini Web cookies tend to need a fresh import after about a month.
+COOKIE_MAX_AGE_DAYS = 30
+REPEAT_AFTER_SECONDS = 24 * 3600
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _parse_time(value: Any) -> datetime | None:
+    if not value:
+        return None
+    if isinstance(value, (int, float)):
+        # Epoch seconds or milliseconds.
+        return datetime.fromtimestamp(value / 1000 if value > 1e12 else value, timezone.utc)
+    try:
+        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+
+
+def reauth_command(provider: Provider) -> str:
+    return f"thoth provider reauth {provider.name}"
+
+
+def router_auth_failures(paths: Paths) -> dict[str, int]:
+    """Consecutive 401/403 counts the router saw since the last success."""
+    if not paths.ledger_file.exists():
+        return {}
+    try:
+        db = sqlite3.connect(f"file:{paths.ledger_file}?mode=ro", uri=True)
+        rows = db.execute("SELECT provider, count FROM auth_failures").fetchall()
+        db.close()
+    except sqlite3.Error:
+        return {}
+    return {name: count for name, count in rows}
+
+
+def live_test(provider: Provider, spec: dict[str, Any], secrets: dict[str, str]) -> tuple[bool, str]:
+    model = spec.get("test_model") or (provider.models[0] if provider.models else "")
+    if not model:
+        return True, "no test model configured; skipped"
+    kind = spec["cliproxy"]["kind"]
+    try:
+        response = httpx.post(
+            "http://127.0.0.1:8317/v1/chat/completions",
+            headers={"authorization": f"Bearer {secrets.get('CLIPROXY_CLIENT_KEY', '')}"},
+            json={"model": upstream_model(provider, kind, model), "max_tokens": 1,
+                  "messages": [{"role": "user", "content": "ping"}]},
+            timeout=60)
+    except httpx.HTTPError as exc:
+        return False, f"gateway unreachable: {type(exc).__name__}"
+    if response.status_code < 300:
+        return True, ""
+    return False, f"HTTP {response.status_code}: {response.text[:160]}"
+
+
+def oauth_files_state(paths: Paths, provider: Provider) -> tuple[str | None, str]:
+    """Returns (expiry, error). Tokens with a refresh token renew themselves,
+    so only a missing file or a token with no refresh token has an expiry."""
+    if not provider.auth_files:
+        return None, "no OAuth credential recorded; run the reauth command"
+    expiry: str | None = None
+    for name in provider.auth_files:
+        file = paths.cliproxy_auth_dir / name
+        if not file.exists():
+            return None, f"auth file {name} is missing"
+        data = json.loads(file.read_text())
+        if data.get("disabled"):
+            return None, f"auth file {name} is disabled in CLIProxyAPI"
+        if not data.get("refresh_token"):
+            expires = _parse_time(data.get("expired") or data.get("expires_at"))
+            if expires:
+                expiry = expires.isoformat()
+    return expiry, ""
+
+
+def check_provider(paths: Paths, provider: Provider, spec: dict[str, Any], secrets: dict[str, str],
+                   auth_failures: dict[str, int], previous: dict[str, Any], run_live: bool = True) -> dict[str, Any]:
+    row: dict[str, Any] = {
+        "name": provider.name, "type": provider.type, "auth": spec["auth"], "tier": provider.tier,
+        "reauth_cmd": reauth_command(provider), "last_ok": previous.get("last_ok"),
+        "expires_at": None, "cookie_age": None, "last_error": "",
+    }
+    if not provider.enabled:
+        row["state"] = "disabled"
+        return row
+
+    errors: list[str] = []
+    expires: datetime | None = None
+    if spec["auth"] == "oauth":
+        expiry, error = oauth_files_state(paths, provider)
+        if error:
+            errors.append(error)
+        expires = _parse_time(expiry)
+    elif spec["auth"] == "cookie":
+        cookie_file = paths.credentials_dir / f"{provider.name}.cookies.json"
+        if cookie_file.exists():
+            imported = _parse_time(json.loads(cookie_file.read_text()).get("imported_at"))
+            if imported:
+                row["cookie_age"] = f"{(_now() - imported).days} days"
+                expires = imported + timedelta(days=COOKIE_MAX_AGE_DAYS)
+        else:
+            errors.append("cookie file missing")
+    else:
+        if not (paths.credentials_dir / f"{provider.name}.key").exists():
+            errors.append("API key file missing")
+
+    if auth_failures.get(provider.name, 0) >= 3:
+        errors.append(f"router saw {auth_failures[provider.name]} auth failures in a row")
+
+    if run_live and not errors:
+        ok, detail = live_test(provider, spec, secrets)
+        if ok:
+            row["last_ok"] = _now().isoformat(timespec="minutes")
+        else:
+            errors.append(detail)
+
+    if expires:
+        row["expires_at"] = expires.date().isoformat()
+    if errors:
+        row["state"] = "failing"
+        row["last_error"] = "; ".join(errors)
+    elif expires and expires < _now():
+        row["state"] = "failing"
+        row["last_error"] = "credential expired"
+    elif expires and expires - _now() < timedelta(days=EXPIRING_DAYS):
+        row["state"] = "expiring"
+    else:
+        row["state"] = "ok"
+    return row
+
+
+def decide_alerts(rows: list[dict[str, Any]], alerts: dict[str, Any], now: float) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Alert on every state change, and once a day while expiring or failing.
+    No repeat for an unchanged state inside 24 h."""
+    events = []
+    new_alerts = dict(alerts)
+    for row in rows:
+        previous = alerts.get(row["name"], {})
+        changed = previous.get("state") != row["state"]
+        bad = row["state"] in ("expiring", "failing")
+        stale = now - previous.get("alerted_at", 0) >= REPEAT_AFTER_SECONDS
+        first_seen_ok = not previous and row["state"] in ("ok", "disabled")
+        if (changed and not first_seen_ok) or (bad and stale):
+            events.append({
+                "event": f"credential.{row['state']}", "provider": row["type"], "name": row["name"],
+                "state": row["state"], "expires_at": row.get("expires_at"), "last_error": row.get("last_error"),
+                "reauth_cmd": row.get("reauth_cmd"), "hub_url": "",
+            })
+            new_alerts[row["name"]] = {"state": row["state"], "alerted_at": now}
+        elif changed:
+            new_alerts[row["name"]] = {"state": row["state"], "alerted_at": previous.get("alerted_at", 0)}
+    return events, new_alerts
+
+
+def run_check(paths: Paths, only: list[str] | None = None, quick: bool = False) -> list[dict[str, Any]]:
+    catalog = load_catalog(paths)
+    providers = load_providers(paths)
+    secrets = read_env_file(paths.secrets_file)
+    failures = router_auth_failures(paths)
+
+    status_file = paths.hub_dir / "credentials.json"
+    previous_rows = {}
+    if status_file.exists():
+        previous_rows = {r["name"]: r for r in json.loads(status_file.read_text()).get("providers", [])}
+
+    rows = []
+    for provider in providers:
+        wanted = (not only or provider.name in only) and (not quick or failures.get(provider.name, 0) > 0)
+        if not wanted and provider.name in previous_rows:
+            rows.append(previous_rows[provider.name])
+            continue
+        rows.append(check_provider(paths, provider, catalog[provider.type], secrets, failures,
+                                   previous_rows.get(provider.name, {})))
+
+    write_private(status_file, json.dumps({"checked_at": _now().isoformat(timespec="seconds"),
+                                            "providers": rows}, indent=2), 0o644)
+
+    alerts_file = paths.credcheck_dir / "alerts.json"
+    alerts = json.loads(alerts_file.read_text()) if alerts_file.exists() else {}
+    events, new_alerts = decide_alerts(rows, alerts, time.time())
+    thoth_env = read_env_file(paths.thoth_env)
+    for event in events:
+        event["hub_url"] = f"http://{thoth_env.get('THOTH_HUB_HOST', 'localhost')}:4000/"
+        notify.send(paths, event)
+    write_private(alerts_file, json.dumps(new_alerts, indent=2))
+    return rows

@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+# Claude Code CLI for the dev user, pointed at thoth-router so the local
+# coordinator leads and cloud models act as sub-agents.
+
+comp_claude_code_target() { printf '%s' "$CLAUDE_CODE_VERSION"; }
+comp_claude_code_data() { printf '%s\n' "$(user_home "$DEV_USER")/.claude/settings.json"; }
+
+comp_claude_code_install() {
+  local version="$1"
+  # The native installer manages its own versions under ~/.local/share/claude.
+  run_as "$DEV_USER" bash -c "curl -fsSL https://claude.ai/install.sh | bash -s '$version'"
+  state_set claude-code version "$version"
+}
+
+claude_router_settings() {
+  jq -n --arg key "$(router_key claude-code)" '{
+    model: "thoth-coordinator",
+    env: {
+      ANTHROPIC_BASE_URL: "http://127.0.0.1:4000",
+      ANTHROPIC_AUTH_TOKEN: $key,
+      ANTHROPIC_MODEL: "thoth-coordinator",
+      ANTHROPIC_DEFAULT_OPUS_MODEL: "opus",
+      ANTHROPIC_DEFAULT_SONNET_MODEL: "sonnet",
+      ANTHROPIC_DEFAULT_HAIKU_MODEL: "haiku",
+      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+      ENABLE_TOOL_SEARCH: "true"
+    },
+    hooks: {
+      PreToolUse: [{
+        matcher: "Bash",
+        hooks: [{type: "command", command: "~/.claude/hooks/pre-tool-use-guard.sh"}]
+      }]
+    }
+  }'
+}
+
+comp_claude_code_configure() {
+  local home claude_dir settings
+  home="$(user_home "$DEV_USER")"
+  claude_dir="$home/.claude"
+  settings="$claude_dir/settings.json"
+
+  run_step mkdir -p "$claude_dir/agents" "$claude_dir/hooks"
+  run_step cp "$THOTH_HOME/templates/claude/pre-tool-use-guard.sh" "$claude_dir/hooks/"
+  run_step chmod 755 "$claude_dir/hooks/pre-tool-use-guard.sh"
+  run_step cp "$THOTH_HOME"/templates/claude/agents/*.md "$claude_dir/agents/"
+  # Keep a CLAUDE.md the user already edited.
+  [[ -f "$claude_dir/CLAUDE.md" ]] || run_step cp "$THOTH_HOME/templates/claude/CLAUDE.md" "$claude_dir/CLAUDE.md"
+
+  if ! is_dry_run; then
+    [[ -f "$settings" ]] || echo '{}' > "$settings"
+    # Our keys win; anything else the user set is kept.
+    write_if_changed "$settings" "$(jq -s '.[0] * .[1]' "$settings" <(claude_router_settings))" 600 || true
+  fi
+
+  # claude-direct: native login, no router. A separate config dir keeps the
+  # router env vars in settings.json out of that profile.
+  write_if_changed /usr/local/bin/claude-direct '#!/usr/bin/env bash
+# Claude Code with native login and no router (fallback when Ollama or the router is down).
+export CLAUDE_CONFIG_DIR="$HOME/.claude-direct"
+unset ANTHROPIC_BASE_URL ANTHROPIC_AUTH_TOKEN ANTHROPIC_MODEL
+exec "$HOME/.local/bin/claude" "$@"' 755 || true
+
+  claude_install_mcp_baseline
+  run_step chown -R "$DEV_USER:$DEV_USER" "$claude_dir"
+}
+
+# MCP baseline: loaded lazily (ENABLE_TOOL_SEARCH), so idle servers cost no context.
+claude_install_mcp_baseline() {
+  local claude_bin
+  claude_bin="$(user_home "$DEV_USER")/.local/bin/claude"
+  is_dry_run || [[ -x "$claude_bin" ]] || return 0
+  local -a servers=(
+    "context7 -- npx -y @upstash/context7-mcp"
+    "playwright -- npx -y @playwright/mcp@latest --headless --no-sandbox"
+    "serena -- uvx --from git+https://github.com/oraios/serena serena start-mcp-server --context ide-assistant"
+  )
+  local entry name
+  for entry in "${servers[@]}"; do
+    name="${entry%% *}"
+    if ! is_dry_run && runuser -u "$DEV_USER" -- "$claude_bin" mcp get "$name" >/dev/null 2>&1; then
+      continue
+    fi
+    # shellcheck disable=SC2086
+    run_as "$DEV_USER" "$claude_bin" mcp add --scope user $entry >/dev/null 2>&1 \
+      || log_warn "[claude-code] MCP server $name not added"
+  done
+}
+
+comp_claude_code_verify() {
+  runuser -u "$DEV_USER" -- "$(user_home "$DEV_USER")/.local/bin/claude" --version >/dev/null
+}

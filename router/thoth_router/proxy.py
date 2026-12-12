@@ -1,0 +1,197 @@
+"""Forwards a request along an alias's target chain.
+
+Anthropic-format requests go to Ollama's or CLIProxyAPI's /v1/messages and
+OpenAI-format requests to /v1/chat/completions, untranslated: only the model
+name is rewritten. A target is skipped on connection errors, 429 (with a
+cooldown), 401/403 and 5xx, as long as nothing has been streamed yet."""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+import time
+from collections.abc import AsyncIterator
+from dataclasses import dataclass
+from typing import Any
+
+import httpx
+from fastapi.responses import JSONResponse, Response, StreamingResponse
+from starlette.background import BackgroundTask
+
+from .ledger import Ledger
+from .routing import (Alias, Cooldowns, RouteTable, Target, candidate_targets, contains_sensitive,
+                      retry_after_seconds, should_escalate)
+
+log = logging.getLogger("thoth.router")
+
+PATHS = {"anthropic": "/v1/messages", "openai": "/v1/chat/completions"}
+
+# Request headers worth passing upstream (Anthropic beta flags etc.).
+_PASS_HEADERS = ("anthropic-version", "anthropic-beta", "accept")
+
+# Repeated 401/403s on one provider between daily checks trigger an alert.
+AUTH_ALERT_THRESHOLD = 3
+
+_USAGE_PATTERNS = {
+    "input": re.compile(r'"(?:input_tokens|prompt_tokens)"\s*:\s*(\d+)'),
+    "output": re.compile(r'"(?:output_tokens|completion_tokens)"\s*:\s*(\d+)'),
+}
+
+
+def _usage_from_text(text: str) -> tuple[int | None, int | None]:
+    """Last reported token counts in a JSON body or SSE stream tail."""
+    found: dict[str, int | None] = {}
+    for kind, pattern in _USAGE_PATTERNS.items():
+        matches = pattern.findall(text)
+        found[kind] = int(matches[-1]) if matches else None
+    return found["input"], found["output"]
+
+
+@dataclass
+class RouteContext:
+    kind: str
+    client: str
+    alias: Alias
+    escalated: bool
+    started: float
+
+
+class Forwarder:
+    def __init__(self, table: RouteTable, cooldowns: Cooldowns, ledger: Ledger,
+                 cliproxy_key: str, http: httpx.AsyncClient, on_auth_alert=None):
+        self.table = table
+        self.cooldowns = cooldowns
+        self.ledger = ledger
+        self.cliproxy_key = cliproxy_key
+        self.http = http
+        self.on_auth_alert = on_auth_alert
+
+    def _upstream_headers(self, target: Target, incoming: dict[str, str]) -> dict[str, str]:
+        headers = {k: v for k, v in incoming.items() if k.lower() in _PASS_HEADERS}
+        headers["content-type"] = "application/json"
+        token = self.cliproxy_key if target.backend == "cliproxy" else "ollama"
+        headers["authorization"] = f"Bearer {token}"
+        headers["x-api-key"] = token
+        return headers
+
+    def pick_alias(self, kind: str, body: dict[str, Any]) -> tuple[Alias, bool]:
+        alias = self.table.resolve(body.get("model"))
+        if kind == "anthropic" and alias.escalate_to and should_escalate(body):
+            target_alias = self.table.aliases.get(alias.escalate_to)
+            if target_alias and target_alias.targets:
+                log.warning("escalating %s turn to %s after repeated identical tool failures",
+                            alias.name, target_alias.name)
+                return target_alias, True
+        return alias, False
+
+    async def forward(self, kind: str, body: dict[str, Any], headers: dict[str, str], client: str) -> Response:
+        alias, escalated = self.pick_alias(kind, body)
+        ctx = RouteContext(kind, client, alias, escalated, time.monotonic())
+        sensitive = contains_sensitive(body)
+        targets = candidate_targets(alias, self.cooldowns, sensitive)
+        if not targets:
+            reason = "all targets cooling down or excluded by the privacy filter" if alias.targets else "alias has no targets"
+            return self._error(kind, 503, f"thoth-router: no target for '{alias.name}': {reason}")
+
+        last_status, last_detail = 503, "no target answered"
+        for target in targets:
+            response = await self._try_target(ctx, target, body, headers)
+            if isinstance(response, Response):
+                return response
+            last_status, last_detail = response
+        return self._error(kind, last_status if last_status >= 400 else 502,
+                           f"thoth-router: every target for '{alias.name}' failed (last: {last_detail})")
+
+    async def _try_target(self, ctx: RouteContext, target: Target, body: dict[str, Any],
+                          headers: dict[str, str]) -> Response | tuple[int, str]:
+        base = self.table.backends.get(target.backend)
+        if not base:
+            return 502, f"unknown backend {target.backend}"
+        payload = dict(body, model=target.model)
+        request = self.http.build_request("POST", base.rstrip("/") + PATHS[ctx.kind],
+                                          json=payload, headers=self._upstream_headers(target, headers))
+        try:
+            upstream = await self.http.send(request, stream=True)
+        except httpx.HTTPError as exc:
+            self._record(ctx, target, 0, f"connect: {type(exc).__name__}", None, None)
+            return 502, f"{target.provider}: {type(exc).__name__}"
+
+        status = upstream.status_code
+        if status == 429:
+            self.cooldowns.hit(target, retry_after_seconds(upstream.headers.get("retry-after")))
+        if status in (401, 403):
+            count = self.ledger.auth_failure(target.provider, status)
+            if count == AUTH_ALERT_THRESHOLD and self.on_auth_alert:
+                self.on_auth_alert(target.provider, status)
+        if status == 429 or status in (401, 403, 404) or status >= 500:
+            detail = (await upstream.aread())[:300].decode("utf-8", "replace")
+            await upstream.aclose()
+            self._record(ctx, target, status, "failover", None, None)
+            return status, f"{target.provider} {status}: {detail}"
+
+        if status < 400:
+            self.ledger.auth_ok(target.provider)
+        streaming = bool(body.get("stream"))
+        if not streaming:
+            content = await upstream.aread()
+            await upstream.aclose()
+            input_tokens, output_tokens = _usage_from_text(content[-4096:].decode("utf-8", "replace"))
+            self._record(ctx, target, status, "ok" if status < 400 else "client-error", input_tokens, output_tokens)
+            return Response(content, status_code=status,
+                            media_type=upstream.headers.get("content-type", "application/json"),
+                            headers=self._route_headers(target, ctx))
+
+        tail = bytearray()
+
+        async def relay() -> AsyncIterator[bytes]:
+            async for chunk in upstream.aiter_raw():
+                tail.extend(chunk)
+                del tail[:-4096]
+                yield chunk
+
+        def finish() -> None:
+            input_tokens, output_tokens = _usage_from_text(tail.decode("utf-8", "replace"))
+            self._record(ctx, target, status, "ok" if status < 400 else "client-error", input_tokens, output_tokens)
+
+        async def close_and_finish() -> None:
+            await upstream.aclose()
+            finish()
+
+        return StreamingResponse(relay(), status_code=status,
+                                 media_type=upstream.headers.get("content-type", "text/event-stream"),
+                                 headers=self._route_headers(target, ctx),
+                                 background=BackgroundTask(close_and_finish))
+
+    @staticmethod
+    def _route_headers(target: Target, ctx: RouteContext) -> dict[str, str]:
+        headers = {"x-thoth-alias": ctx.alias.name, "x-thoth-target": f"{target.provider}/{target.model}"}
+        if ctx.escalated:
+            headers["x-thoth-escalated"] = "1"
+        return headers
+
+    def _record(self, ctx: RouteContext, target: Target, status: int, outcome: str,
+                input_tokens: int | None, output_tokens: int | None) -> None:
+        try:
+            self.ledger.record(
+                client=ctx.client, alias=ctx.alias.name, backend=target.backend, provider=target.provider,
+                model=target.model, status=status, outcome=outcome, input_tokens=input_tokens,
+                output_tokens=output_tokens, latency_ms=int((time.monotonic() - ctx.started) * 1000),
+                escalated=ctx.escalated)
+        except Exception:  # the ledger must never break a request
+            log.exception("ledger write failed")
+
+    @staticmethod
+    def _error(kind: str, status: int, message: str) -> JSONResponse:
+        if kind == "anthropic":
+            payload = {"type": "error", "error": {"type": "api_error", "message": message}}
+        else:
+            payload = {"error": {"message": message, "type": "thoth_router_error", "code": status}}
+        return JSONResponse(payload, status_code=status)
+
+
+def estimate_tokens(body: dict[str, Any]) -> int:
+    """Rough count for /v1/messages/count_tokens, which Ollama lacks.
+    About 4 characters per token is close enough for Claude Code's budgeting."""
+    text = json.dumps({k: body.get(k) for k in ("system", "messages", "tools")}, ensure_ascii=False)
+    return max(1, len(text) // 4)

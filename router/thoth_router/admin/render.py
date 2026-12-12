@@ -1,0 +1,265 @@
+"""Renders every generated file from providers.yaml + aliases.yaml:
+CLIProxyAPI config, routes.yaml, the Gemini-FastAPI env file and hub data.
+Pure functions build the content; `render_all` writes and reloads."""
+
+from __future__ import annotations
+
+import grp
+import json
+import os
+import subprocess
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from .paths import Paths, read_env_file, write_private
+from .store import Provider, load_catalog, load_providers, plan_models
+
+LOCAL_TARGET = {"backend": "ollama", "model": "thoth-coordinator", "provider": "ollama", "tier": 0, "privacy_ok": True}
+
+# Kinds whose models get a "<provider>/<model>" alias in CLIProxyAPI so the
+# router can aim at one provider even when model names collide.
+_PREFIXED_KINDS = {"claude-api", "openai-compat", "gemini-web"}
+
+
+def cliproxy_priority(provider: Provider) -> int:
+    """Higher drains first in CLIProxyAPI: tier 1 before 2 before 3, weight breaks ties."""
+    return (4 - provider.tier) * 100 + provider.weight
+
+
+def upstream_model(provider: Provider, kind: str, model: str) -> str:
+    if kind == "gemini-web":
+        return f"gemini-web/{model}"
+    return f"{provider.name}/{model}" if kind in _PREFIXED_KINDS else model
+
+
+def _read_key(paths: Paths, provider: Provider) -> str:
+    key_file = paths.credentials_dir / f"{provider.name}.key"
+    return key_file.read_text().strip() if key_file.exists() else ""
+
+
+def build_cliproxy_config(paths: Paths, providers: list[Provider], catalog: dict[str, Any],
+                          secrets: dict[str, str]) -> dict[str, Any]:
+    config: dict[str, Any] = {
+        "config-version": 8,
+        "server": {"host": "127.0.0.1", "port": 8317},
+        "access": {"api-keys": [secrets.get("CLIPROXY_CLIENT_KEY", "")]},
+        "oauth": {"auth-dir": str(paths.cliproxy_auth_dir)},
+        "management": {"allow-remote": False, "secret-key": secrets.get("CLIPROXY_MANAGEMENT_KEY", "")},
+        # Subscriptions drain before prepaid and metered keys.
+        "routing": {"strategy": "fill-first"},
+        "quota-exceeded": {"switch-project": True, "switch-preview-model": True},
+    }
+    groups: dict[str, list[dict[str, Any]]] = {"claude": [], "gemini": [], "openai-compatibility": []}
+    gemini_web_models: list[str] = []
+    gemini_web_priority = 0
+
+    for provider in providers:
+        if not provider.enabled:
+            continue
+        spec = catalog[provider.type]
+        kind = spec["cliproxy"]["kind"]
+        models = plan_models(spec, provider)
+        base_url = provider.base_url or spec["cliproxy"].get("base_url", "")
+        if kind == "claude-api":
+            groups["claude"].append({
+                "name": provider.name, "base-url": base_url, "priority": cliproxy_priority(provider),
+                "keys": [{"api-key": _read_key(paths, provider)}],
+                "models": [{"name": m, "alias": upstream_model(provider, kind, m)} for m in models],
+            })
+        elif kind == "gemini-api":
+            groups["gemini"].append({
+                "name": provider.name, "priority": cliproxy_priority(provider),
+                "keys": [{"api-key": _read_key(paths, provider)}],
+            })
+        elif kind == "openai-compat":
+            groups["openai-compatibility"].append({
+                "name": provider.name, "base-url": base_url, "priority": cliproxy_priority(provider),
+                "keys": [{"api-key": _read_key(paths, provider)}],
+                "models": [{"name": m, "alias": upstream_model(provider, kind, m)} for m in models],
+            })
+        elif kind == "gemini-web":
+            gemini_web_models.extend(m for m in models if m not in gemini_web_models)
+            gemini_web_priority = max(gemini_web_priority, cliproxy_priority(provider))
+        # OAuth providers live in the auth dir; nothing to add here.
+
+    if gemini_web_models:
+        groups["openai-compatibility"].append({
+            "name": "gemini-web", "base-url": "http://127.0.0.1:8000/v1", "priority": gemini_web_priority,
+            "keys": [{"api-key": secrets.get("GEMINI_FASTAPI_KEY", "")}],
+            "models": [{"name": m, "alias": f"gemini-web/{m}"} for m in gemini_web_models],
+        })
+    config["api-keys"] = {k: v for k, v in groups.items() if v}
+    return config
+
+
+def build_routes(providers: list[Provider], catalog: dict[str, Any], aliases_spec: dict[str, Any]) -> dict[str, Any]:
+    ordered = sorted((p for p in providers if p.enabled), key=lambda p: (p.tier, -p.weight, p.name))
+    aliases: dict[str, Any] = {}
+    for alias_name, alias_spec in (aliases_spec.get("aliases") or {}).items():
+        targets: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        if alias_spec.get("local"):
+            targets.append(dict(LOCAL_TARGET))
+        else:
+            for provider in ordered:
+                spec = catalog[provider.type]
+                model = (spec.get("offers") or {}).get(alias_name)
+                # Custom endpoints offer every alias their first model can serve only if listed.
+                if not model or model not in plan_models(spec, provider):
+                    continue
+                kind = spec["cliproxy"]["kind"]
+                upstream = upstream_model(provider, kind, model)
+                if upstream in seen:  # same OAuth model from two accounts: CLIProxyAPI rotates them
+                    continue
+                seen.add(upstream)
+                targets.append({"backend": "cliproxy", "model": upstream, "provider": provider.name,
+                                "tier": provider.tier, "privacy_ok": provider.privacy_ok})
+            if alias_spec.get("local_fallback"):
+                targets.append(dict(LOCAL_TARGET))
+        aliases[alias_name] = {"description": alias_spec.get("description", ""), "targets": targets}
+        if alias_spec.get("escalate_to"):
+            aliases[alias_name]["escalate_to"] = alias_spec["escalate_to"]
+    return {
+        "version": 1,
+        "default_alias": aliases_spec.get("default_alias", "thoth-coordinator"),
+        "aliases": aliases,
+        "match": aliases_spec.get("match") or {},
+    }
+
+
+def build_gemini_env(paths: Paths, providers: list[Provider], secrets: dict[str, str]) -> tuple[str, bool]:
+    """Gemini-FastAPI reads CONFIG_* env overrides; one client per gemini-web provider."""
+    lines = [
+        "CONFIG_SERVER__HOST=127.0.0.1",
+        "CONFIG_SERVER__PORT=8000",
+        f"CONFIG_SERVER__API_KEY={secrets.get('GEMINI_FASTAPI_KEY', '')}",
+        f"GEMINI_COOKIE_PATH={paths.var / 'gemini-fastapi' / 'cache'}",
+    ]
+    index = 0
+    for provider in providers:
+        if provider.type != "gemini-web" or not provider.enabled:
+            continue
+        cookie_file = paths.credentials_dir / f"{provider.name}.cookies.json"
+        if not cookie_file.exists():
+            continue
+        cookies = json.loads(cookie_file.read_text())
+        lines += [
+            f"CONFIG_GEMINI__CLIENTS__{index}__ID={provider.name}",
+            f"CONFIG_GEMINI__CLIENTS__{index}__SECURE_1PSID={cookies['secure_1psid']}",
+            f"CONFIG_GEMINI__CLIENTS__{index}__SECURE_1PSIDTS={cookies.get('secure_1psidts', '')}",
+        ]
+        index += 1
+    return "\n".join(lines) + "\n", index > 0
+
+
+# Hub cards. `component` keys match the installer's component names.
+SERVICES = [
+    {"name": "router", "component": "router", "title": "thoth-router + Hub", "port": 4000, "public": True,
+     "purpose": "Front door for every client; routes aliases to Ollama or CLIProxyAPI.",
+     "unit": "thoth-router", "login": "Router key per client (x-api-key or Bearer)",
+     "credential_path": "/etc/thoth/router-keys", "config": "/etc/thoth/routes.yaml",
+     "probe": "http://127.0.0.1:4000/v1/models", "docs": ""},
+    {"name": "ollama", "component": "ollama", "title": "Ollama", "port": 11434, "public": False, "bind": "127.0.0.1",
+     "purpose": "Local coordinator model, pinned in VRAM.", "unit": "thoth-ollama", "login": "none (local only)",
+     "config": "/etc/systemd/system/thoth-ollama.service", "probe": "http://127.0.0.1:11434/api/version",
+     "docs": "https://docs.ollama.com"},
+    {"name": "cliproxyapi", "component": "cliproxyapi", "title": "CLIProxyAPI", "port": 8317, "public": False,
+     "bind": "127.0.0.1", "purpose": "Single gateway to every cloud provider and subscription.",
+     "unit": "thoth-cliproxyapi", "login": "Client key (router only); OAuth per provider",
+     "credential_path": "/var/lib/thoth/cliproxyapi/auth", "config": "/etc/thoth/cliproxyapi/config.yaml",
+     "probe": "http://127.0.0.1:8317/", "docs": "https://help.router-for.me"},
+    {"name": "gemini-fastapi", "component": "gemini-fastapi", "title": "Gemini-FastAPI", "port": 8000,
+     "public": False, "bind": "127.0.0.1", "purpose": "Gemini Web (Plus) on browser cookies, behind CLIProxyAPI.",
+     "unit": "thoth-gemini-fastapi", "login": "Browser cookies: thoth provider add gemini-web",
+     "credential_path": "/etc/thoth/credentials/<name>.cookies.json", "config": "/etc/thoth/env/gemini-fastapi.env",
+     "probe": "http://127.0.0.1:8000/", "docs": "https://github.com/Nativu5/Gemini-FastAPI"},
+    {"name": "code-server", "component": "code-server", "title": "code-server", "port": 8080, "public": True,
+     "purpose": "VS Code in the browser with the Claude Code extension.", "unit": "thoth-code-server",
+     "login": "Password", "credential_path": "~dev/.config/code-server/config.yaml",
+     "config": "~dev/.local/share/code-server/User/settings.json", "probe": "http://127.0.0.1:8080/healthz",
+     "docs": "https://coder.com/docs/code-server"},
+    {"name": "claude-code", "component": "claude-code", "title": "Claude Code CLI", "public": False,
+     "purpose": "Coordinator-led sessions: claude (router) or claude-direct (native login).",
+     "unit": "(none: run claude in a terminal)", "login": "Router key in settings.json; claude-direct uses /login",
+     "config": "~dev/.claude/settings.json", "docs": "https://code.claude.com/docs"},
+    {"name": "open-webui", "component": "open-webui", "title": "Open WebUI", "port": 3000, "public": True,
+     "purpose": "Chat with sub-agents, timers and automations.", "unit": "thoth-open-webui",
+     "login": "First visitor creates the admin account", "credential_path": "/var/lib/thoth/open-webui",
+     "config": "/etc/thoth/env/open-webui.env", "probe": "http://127.0.0.1:3000/health",
+     "docs": "https://docs.openwebui.com"},
+    {"name": "cloudcli", "component": "cloudcli", "title": "CloudCLI", "port": 3001, "public": True,
+     "purpose": "Resume Claude Code sessions from a phone.", "unit": "thoth-cloudcli",
+     "login": "Account created on first visit", "config": "/etc/thoth/env/cloudcli.env",
+     "probe": "http://127.0.0.1:3001/", "docs": "https://github.com/siteboon/claudecodeui"},
+]
+
+
+def build_services(installed: set[str], bind: str, dev_user: str, gemini_active: bool) -> list[dict[str, Any]]:
+    cards = []
+    for svc in SERVICES:
+        if svc["component"] not in installed:
+            continue
+        card = {k: (v.replace("~dev", f"~{dev_user}") if isinstance(v, str) else v) for k, v in svc.items()}
+        card.setdefault("bind", bind)
+        if svc["name"] == "gemini-fastapi" and not gemini_active:
+            card["probe"] = ""
+            card["purpose"] += " Idle until a gemini-web provider is added."
+        cards.append(card)
+    return cards
+
+
+def _give_group(path: Path, group: str) -> None:
+    """Lets a service user read a root-written file (best effort outside the LXC)."""
+    try:
+        os.chown(path, -1, grp.getgrnam(group).gr_gid)
+    except (KeyError, PermissionError, FileNotFoundError):
+        pass
+
+
+def _systemctl(*args: str) -> None:
+    subprocess.run(["systemctl", *args], check=False, capture_output=True)
+
+
+def render_all(paths: Paths, reload: bool = True) -> dict[str, bool]:
+    """Writes every generated file. Returns which ones changed."""
+    catalog = load_catalog(paths)
+    providers = load_providers(paths)
+    secrets = read_env_file(paths.secrets_file)
+    thoth_env = read_env_file(paths.thoth_env)
+    aliases_spec = yaml.safe_load(paths.aliases_file.read_text()) or {}
+
+    cliproxy = build_cliproxy_config(paths, providers, catalog, secrets)
+    routes = build_routes(providers, catalog, aliases_spec)
+    gemini_env, gemini_active = build_gemini_env(paths, providers, secrets)
+
+    changed = {
+        "cliproxy": write_private(paths.cliproxy_config, "# Generated by thoth-admin render. Edit providers.yaml instead.\n"
+                                  + yaml.safe_dump(cliproxy, sort_keys=False), 0o640),
+        "routes": write_private(paths.routes_file, "# Generated by thoth-admin render.\n"
+                                + yaml.safe_dump(routes, sort_keys=False), 0o644),
+        "gemini": write_private(paths.gemini_env, gemini_env, 0o600),
+    }
+
+    _give_group(paths.cliproxy_config, "thoth-cliproxyapi")
+
+    state_file = paths.etc / "state.json"
+    installed = set(json.loads(state_file.read_text()).get("components", {})) if state_file.exists() else set()
+    bind = thoth_env.get("THOTH_BIND", "0.0.0.0")
+    services = build_services(installed, bind, thoth_env.get("THOTH_DEV_USER", "coder"), gemini_active)
+    write_private(paths.hub_dir / "services.json", json.dumps(services, indent=2), 0o644)
+    ports = [{"name": s["title"], "port": s["port"]} for s in services if s.get("public") and s.get("port")]
+    write_private(paths.hub_dir / "setup.json",
+                  json.dumps({"keys_file": str(paths.router_keys_file), "ports": ports}, indent=2), 0o644)
+
+    if reload:
+        # CLIProxyAPI watches its config file; the router reloads on SIGHUP.
+        _systemctl("reload", "thoth-router")
+        if gemini_active:
+            _systemctl("enable", "thoth-gemini-fastapi")
+            if changed["gemini"]:
+                _systemctl("restart", "thoth-gemini-fastapi")
+        else:
+            _systemctl("disable", "--now", "thoth-gemini-fastapi")
+    return changed

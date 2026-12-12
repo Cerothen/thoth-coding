@@ -1,0 +1,172 @@
+import hashlib
+import hmac
+import json
+
+import pytest
+import yaml
+
+from thoth_router.admin import cli, credcheck, notify, render
+from thoth_router.admin.store import load_providers
+
+
+@pytest.fixture
+def admin(thoth_dirs, monkeypatch):
+    """Runs CLI commands with systemctl and live tests stubbed out."""
+    monkeypatch.setattr(render, "_systemctl", lambda *a: None)
+    monkeypatch.setattr(cli.subprocess, "run", lambda *a, **k: None)
+    monkeypatch.setattr(credcheck, "live_test", lambda *a: (True, ""))
+
+    def run(*argv):
+        cli.main(list(argv))
+    return run
+
+
+def key_file(tmp_path, value="sk-test-123"):
+    path = tmp_path / "key.txt"
+    path.write_text(value)
+    return str(path)
+
+
+def test_render_with_no_providers_keeps_coordinator(thoth_dirs, monkeypatch):
+    monkeypatch.setattr(render, "_systemctl", lambda *a: None)
+    render.render_all(thoth_dirs)
+    routes = yaml.safe_load(thoth_dirs.routes_file.read_text())
+    assert routes["aliases"]["thoth-coordinator"]["targets"][0]["backend"] == "ollama"
+    # Cloud-only aliases are empty, local-fallback ones end on Ollama.
+    assert routes["aliases"]["opus"]["targets"] == []
+    assert routes["aliases"]["sonnet"]["targets"][-1]["provider"] == "ollama"
+    config = yaml.safe_load(thoth_dirs.cliproxy_config.read_text())
+    assert config["server"]["host"] == "127.0.0.1"
+    assert config["management"]["allow-remote"] is False
+    assert config["access"]["api-keys"] == ["client-key"]
+
+
+def test_add_orders_targets_by_tier_and_prefixes_compat_models(admin, thoth_dirs, tmp_path):
+    admin("provider", "add", "oneprovider", "--name", "op", "--api-key-file", key_file(tmp_path), "--no-test")
+    admin("provider", "add", "anthropic-api", "--name", "anth", "--api-key-file", key_file(tmp_path), "--no-test")
+    providers = {p.name: p for p in load_providers(thoth_dirs)}
+    assert providers["op"].tier == 2 and providers["op"].privacy_ok is False
+
+    routes = yaml.safe_load(thoth_dirs.routes_file.read_text())
+    opus = [t["model"] for t in routes["aliases"]["opus"]["targets"]]
+    assert opus == ["op/claude-opus-5-5", "anth/claude-opus-5-5"]
+
+    config = yaml.safe_load(thoth_dirs.cliproxy_config.read_text())
+    groups = {g["name"]: g for g in config["api-keys"]["claude"]}
+    assert groups["op"]["base-url"] == "https://api.oneprovider.dev"
+    assert groups["op"]["priority"] > groups["anth"]["priority"]
+    assert groups["op"]["keys"][0]["api-key"] == "sk-test-123"
+    assert (thoth_dirs.credentials_dir / "op.key").stat().st_mode & 0o777 == 0o600
+
+
+def test_remove_refuses_to_orphan_alias_then_undo(admin, thoth_dirs, tmp_path):
+    admin("provider", "add", "anthropic-api", "--name", "anth", "--api-key-file", key_file(tmp_path), "--no-test")
+    with pytest.raises(SystemExit):
+        admin("provider", "remove", "anth")
+    admin("provider", "remove", "anth", "--force")
+    assert load_providers(thoth_dirs) == []
+    assert not (thoth_dirs.credentials_dir / "anth.key").exists()
+    admin("provider", "undo")
+    assert [p.name for p in load_providers(thoth_dirs)] == ["anth"]
+    admin("provider", "undo")
+    assert load_providers(thoth_dirs) == []
+
+
+def test_set_and_disable(admin, thoth_dirs, tmp_path):
+    admin("provider", "add", "openai-api", "--name", "oai", "--api-key-file", key_file(tmp_path), "--no-test")
+    admin("provider", "set", "oai", "--tier", "1", "--weight", "5", "--models", "gpt-x")
+    provider = load_providers(thoth_dirs)[0]
+    assert (provider.tier, provider.weight, provider.models) == (1, 5, ["gpt-x"])
+    admin("provider", "disable", "oai", "--force")
+    config = yaml.safe_load(thoth_dirs.cliproxy_config.read_text())
+    assert "api-keys" not in config or not config["api-keys"]
+
+
+def test_gemini_web_cookies_render_env(admin, thoth_dirs, tmp_path):
+    cookies = tmp_path / "cookies.json"
+    cookies.write_text(json.dumps([{"name": "__Secure-1PSID", "value": "AAA"}, {"name": "__Secure-1PSIDTS", "value": "BBB"}]))
+    admin("provider", "add", "gemini-web", "--name", "gweb", "--cookie-file", str(cookies), "--no-test")
+    env = thoth_dirs.gemini_env.read_text()
+    assert "CONFIG_GEMINI__CLIENTS__0__SECURE_1PSID=AAA" in env
+    assert "CONFIG_SERVER__HOST=127.0.0.1" in env
+    config = yaml.safe_load(thoth_dirs.cliproxy_config.read_text())
+    compat = config["api-keys"]["openai-compatibility"][0]
+    assert compat["base-url"] == "http://127.0.0.1:8000/v1"
+    assert compat["models"][0]["alias"].startswith("gemini-web/")
+
+
+def test_openai_compatible_requires_url_and_models(admin, tmp_path):
+    with pytest.raises(SystemExit):
+        admin("provider", "add", "openai-compatible", "--api-key-file", key_file(tmp_path), "--no-test")
+
+
+def test_credcheck_states_and_hub_file(admin, thoth_dirs, tmp_path, monkeypatch):
+    admin("provider", "add", "anthropic-api", "--name", "anth", "--api-key-file", key_file(tmp_path), "--no-test")
+    rows = credcheck.run_check(thoth_dirs)
+    assert rows[0]["state"] == "ok" and rows[0]["last_ok"]
+    monkeypatch.setattr(credcheck, "live_test", lambda *a: (False, "HTTP 401"))
+    rows = credcheck.run_check(thoth_dirs)
+    assert rows[0]["state"] == "failing" and "401" in rows[0]["last_error"]
+    hub = json.loads((thoth_dirs.hub_dir / "credentials.json").read_text())
+    assert hub["providers"][0]["reauth_cmd"] == "thoth provider reauth anth"
+
+
+def test_oauth_missing_file_is_failing(thoth_dirs):
+    from thoth_router.admin.store import Provider
+    provider = Provider(name="c", type="claude", plan="max", tier=1, auth_files=["claude-x.json"])
+    spec = {"auth": "oauth", "cliproxy": {"kind": "oauth"}}
+    row = credcheck.check_provider(thoth_dirs, provider, spec, {}, {}, {}, run_live=False)
+    assert row["state"] == "failing"
+    thoth_dirs.cliproxy_auth_dir.mkdir(parents=True)
+    (thoth_dirs.cliproxy_auth_dir / "claude-x.json").write_text(json.dumps({"type": "claude", "refresh_token": "r"}))
+    row = credcheck.check_provider(thoth_dirs, provider, spec, {}, {}, {}, run_live=False)
+    assert row["state"] == "ok"
+
+
+def test_alert_dedupe():
+    row = {"name": "a", "type": "claude", "state": "failing"}
+    events, alerts = credcheck.decide_alerts([row], {}, now=1000)
+    assert len(events) == 1
+    events, alerts = credcheck.decide_alerts([row], alerts, now=1000 + 3600)
+    assert events == []  # unchanged within 24 h
+    events, alerts = credcheck.decide_alerts([row], alerts, now=1000 + 25 * 3600)
+    assert len(events) == 1  # daily reminder
+    events, alerts = credcheck.decide_alerts([dict(row, state="ok")], alerts, now=1000 + 26 * 3600)
+    assert events[0]["event"] == "credential.ok"  # recovery
+    events, _ = credcheck.decide_alerts([{"name": "new", "type": "x", "state": "ok"}], {}, now=0)
+    assert events == []  # a healthy new provider is not news
+
+
+def test_notify_hmac_and_formats(tmp_path):
+    secret = tmp_path / "s"
+    secret.write_text("topsecret")
+    event = {"event": "credential.failing", "name": "a", "state": "failing", "reauth_cmd": "thoth provider reauth a"}
+    headers, body = notify.build_request({"format": "generic", "secret_file": str(secret)}, event)
+    expected = hmac.new(b"topsecret", body, hashlib.sha256).hexdigest()
+    assert headers["x-thoth-signature"] == f"sha256={expected}"
+    _, discord = notify.build_request({"format": "discord"}, event)
+    assert "reauth a" in json.loads(discord)["content"]
+    headers, ntfy = notify.build_request({"format": "ntfy"}, event)
+    assert headers["content-type"] == "text/plain" and b"failing" in ntfy
+
+
+def test_notify_retries_then_records_failure(thoth_dirs, monkeypatch):
+    notify.save_config(thoth_dirs, "http://hook.test", "generic", None)
+    calls = []
+
+    def fake_post(*args, **kwargs):
+        calls.append(1)
+        raise notify.httpx.ConnectError("down")
+    monkeypatch.setattr(notify.httpx, "post", fake_post)
+    assert notify.send(thoth_dirs, {"event": "x"}, sleep=lambda s: None) is False
+    assert len(calls) == 3
+    status = json.loads((thoth_dirs.hub_dir / "notify.json").read_text())
+    assert "delivery failed" in status["last_error"] and "url" not in status
+
+
+def test_router_keys(admin, thoth_dirs, capsys):
+    admin("key", "add", "scripts")
+    assert "thk-" in capsys.readouterr().out
+    assert thoth_dirs.router_keys_file.read_text().startswith("scripts thk-")
+    admin("key", "remove", "scripts")
+    assert "scripts" not in thoth_dirs.router_keys_file.read_text()

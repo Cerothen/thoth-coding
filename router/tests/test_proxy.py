@@ -1,0 +1,130 @@
+import json
+
+import httpx
+import pytest
+import respx
+import yaml
+from fastapi.testclient import TestClient
+
+from thoth_router.app import create_app
+from thoth_router.config import Settings
+
+ROUTES = {
+    "default_alias": "thoth-coordinator",
+    "aliases": {
+        "thoth-coordinator": {"description": "local", "escalate_to": "sonnet",
+                              "targets": [{"backend": "ollama", "model": "thoth-coordinator", "provider": "ollama"}]},
+        "sonnet": {"description": "coder", "targets": [
+            {"backend": "cliproxy", "model": "claude-sonnet-5-5", "provider": "claude", "tier": 1},
+            {"backend": "cliproxy", "model": "op/claude-sonnet-5-5", "provider": "op", "tier": 2, "privacy_ok": False},
+            {"backend": "ollama", "model": "thoth-coordinator", "provider": "ollama"},
+        ]},
+    },
+    "match": {"claude-sonnet-*": "sonnet"},
+}
+
+
+@pytest.fixture
+def client(tmp_path):
+    routes = tmp_path / "routes.yaml"
+    routes.write_text(yaml.safe_dump(ROUTES))
+    keys = tmp_path / "keys"
+    keys.write_text("claude-code thk-test\n")
+    settings = Settings(etc_dir=tmp_path, var_dir=tmp_path, routes_file=routes, keys_file=keys,
+                        ledger_file=tmp_path / "ledger.db", state_file=tmp_path / "state.json",
+                        ollama_url="http://ollama.test", cliproxy_url="http://cliproxy.test", cliproxy_key="cpk")
+    with TestClient(create_app(settings)) as test_client:
+        yield test_client
+
+
+AUTH = {"x-api-key": "thk-test", "anthropic-version": "2023-06-01"}
+
+
+def test_rejects_missing_key(client):
+    assert client.post("/v1/messages", json={"model": "sonnet"}).status_code == 401
+
+
+@respx.mock
+def test_coordinator_goes_to_ollama_untranslated(client):
+    route = respx.post("http://ollama.test/v1/messages").mock(
+        return_value=httpx.Response(200, json={"type": "message", "usage": {"input_tokens": 5, "output_tokens": 2}}))
+    response = client.post("/v1/messages", headers=AUTH,
+                           json={"model": "thoth-coordinator", "max_tokens": 10, "messages": [{"role": "user", "content": "hi"}]})
+    assert response.status_code == 200
+    sent = json.loads(route.calls[0].request.content)
+    assert sent["model"] == "thoth-coordinator"
+    assert route.calls[0].request.headers["anthropic-version"] == "2023-06-01"
+    assert response.headers["x-thoth-target"] == "ollama/thoth-coordinator"
+
+
+@respx.mock
+def test_fails_over_on_429_and_sets_cooldown(client):
+    respx.post("http://cliproxy.test/v1/messages").mock(side_effect=[
+        httpx.Response(429, headers={"retry-after": "120"}, json={"error": "quota"}),
+        httpx.Response(200, json={"type": "message"}),
+        httpx.Response(200, json={"type": "message"}),
+    ])
+    body = {"model": "claude-sonnet-5-5-latest", "max_tokens": 10, "messages": [{"role": "user", "content": "hi"}]}
+    response = client.post("/v1/messages", headers=AUTH, json=body)
+    assert response.status_code == 200
+    assert response.headers["x-thoth-target"] == "op/op/claude-sonnet-5-5"
+    # The cooled-down target is skipped on the next request.
+    second = client.post("/v1/messages", headers=AUTH, json=body)
+    assert second.headers["x-thoth-target"] == "op/op/claude-sonnet-5-5"
+
+
+@respx.mock
+def test_privacy_filter_skips_oneprovider(client):
+    respx.post("http://cliproxy.test/v1/messages").mock(return_value=httpx.Response(500, json={}))
+    ollama = respx.post("http://ollama.test/v1/messages").mock(return_value=httpx.Response(200, json={}))
+    body = {"model": "sonnet", "messages": [{"role": "user", "content": "here is sk-ant-abcdefghijklmnopqrstu"}]}
+    response = client.post("/v1/messages", headers=AUTH, json=body)
+    assert response.status_code == 200
+    assert ollama.called
+    cliproxy_models = [json.loads(c.request.content)["model"] for c in respx.calls if "cliproxy" in str(c.request.url)]
+    assert "op/claude-sonnet-5-5" not in cliproxy_models
+
+
+@respx.mock
+def test_escalation_sends_looping_turn_to_sonnet(client):
+    route = respx.post("http://cliproxy.test/v1/messages").mock(return_value=httpx.Response(200, json={}))
+    failure = {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t", "content": "E1", "is_error": True}]}
+    body = {"model": "thoth-coordinator", "messages": [failure, {"role": "assistant", "content": "again"}, failure]}
+    response = client.post("/v1/messages", headers=AUTH, json=body)
+    assert response.headers["x-thoth-escalated"] == "1"
+    assert json.loads(route.calls[0].request.content)["model"] == "claude-sonnet-5-5"
+
+
+@respx.mock
+def test_streaming_passthrough(client):
+    sse = b'event: message_start\ndata: {"usage":{"input_tokens":7}}\n\nevent: message_delta\ndata: {"usage":{"output_tokens":3}}\n\n'
+    respx.post("http://ollama.test/v1/messages").mock(
+        return_value=httpx.Response(200, content=sse, headers={"content-type": "text/event-stream"}))
+    response = client.post("/v1/messages", headers=AUTH, json={"model": "thoth-coordinator", "stream": True, "messages": []})
+    assert response.content == sse
+    usage = client.get("/hub.json").json()["usage"]["rows"][0]
+    assert (usage["input_tokens"], usage["output_tokens"]) == (7, 3)
+
+
+@respx.mock
+def test_openai_endpoint_and_all_targets_failing(client):
+    respx.post("http://cliproxy.test/v1/chat/completions").mock(return_value=httpx.Response(503, json={}))
+    respx.post("http://ollama.test/v1/chat/completions").mock(side_effect=httpx.ConnectError("down"))
+    response = client.post("/v1/chat/completions", headers={"authorization": "Bearer thk-test"},
+                           json={"model": "sonnet", "messages": [{"role": "user", "content": "hi"}]})
+    assert response.status_code >= 500
+    assert "every target" in response.json()["error"]["message"]
+
+
+def test_models_and_count_tokens(client):
+    models = client.get("/v1/models", headers=AUTH).json()
+    assert {m["id"] for m in models["data"]} == {"thoth-coordinator", "sonnet"}
+    count = client.post("/v1/messages/count_tokens", headers=AUTH, json={"messages": [{"role": "user", "content": "x" * 400}]})
+    assert count.json()["input_tokens"] > 50
+
+
+def test_hub_page_and_json(client):
+    assert "Thoth Hub" in client.get("/").text
+    data = client.get("/hub.json").json()
+    assert data["credential_counts"] == {"ok": 0, "expiring": 0, "failing": 0, "disabled": 0}
+    assert any(a["name"] == "sonnet" for a in data["aliases"])
