@@ -1,0 +1,22 @@
+type: claude
+label: Claude subscription (Pro / Max) via CLIProxyAPI Claude OAuth
+auth: oauth
+default_tier: 1
+privacy_ok: true
+cliproxy:
+  kind: oauth
+  login_flag: -claude-login
+  auth_type: claude
+plans:
+  pro: [claude-sonnet-5-5, claude-haiku-5-5]
+  max: [claude-opus-5-5, claude-sonnet-5-5, claude-haiku-5-5, claude-fable-5-2]
+default_plan: max
+offers:
+  opus: claude-opus-5-5
+  sonnet: claude-sonnet-5-5
+  haiku: claude-haiku-5-5
+  thoth-multi-file: claude-opus-5-5
+  thoth-single-file: claude-sonnet-5-5
+  thoth-review: claude-opus-5-5
+  thoth-specialist: claude-fable-5-2
+test_model: claude-haiku-5-5

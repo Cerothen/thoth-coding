@@ -1,0 +1,8 @@
+[Unit]
+Description=thoth: react to repeated 401/403s seen by the router
+
+[Path]
+PathChanged=/var/lib/thoth/router/auth-alert
+
+[Install]
+WantedBy=paths.target

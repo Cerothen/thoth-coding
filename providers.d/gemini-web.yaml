@@ -1,0 +1,16 @@
+type: gemini-web
+label: Gemini Web (Plus) on browser cookies via Gemini-FastAPI
+auth: cookie
+default_tier: 1
+privacy_ok: true
+cliproxy:
+  kind: gemini-web
+  base_url: http://127.0.0.1:8000/v1
+plans:
+  plus: [gemini-4-hydrogen, gemini-4-hydrogen-flash]
+default_plan: plus
+# Tool calling is prompt-emulated: use for chat and research, not coding agents.
+offers:
+  thoth-research: gemini-4-hydrogen
+  gemini-web: gemini-4-hydrogen
+test_model: gemini-4-hydrogen-flash

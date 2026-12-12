@@ -1,0 +1,7 @@
+[Unit]
+Description=thoth: quick credential check after router auth failures
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/thoth provider test --quick
+SuccessExitStatus=2

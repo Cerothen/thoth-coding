@@ -1,0 +1,20 @@
+[Unit]
+Description=thoth: Open WebUI
+After=network-online.target thoth-router.service
+Wants=network-online.target
+
+[Service]
+User=thoth-openwebui
+Group=thoth-openwebui
+WorkingDirectory=/var/lib/thoth/open-webui
+EnvironmentFile=/etc/thoth/env/open-webui.env
+ExecStart={{OPEN_WEBUI_BIN}} serve --host {{BIND_ADDR}} --port 3000
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/thoth/open-webui
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

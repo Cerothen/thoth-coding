@@ -1,0 +1,64 @@
+# Operations
+
+## Files
+
+| Path | Contents |
+| --- | --- |
+| `/opt/thoth/app/<version>` | this repository at a release; `current` is active |
+| `/opt/thoth/<service>/<version>` | service binaries and venvs; `current` is active |
+| `/etc/thoth/secrets.env` | generated secrets (mode 600): router keys, CLIProxyAPI keys, code-server password |
+| `/etc/thoth/providers.yaml` | providers you added (no secrets) |
+| `/etc/thoth/credentials/` | API keys and Gemini cookies, one file per provider (mode 600) |
+| `/var/lib/thoth/cliproxyapi/auth` | OAuth tokens (mode 700, gateway user only) |
+| `/etc/thoth/routes.yaml` | generated alias chains (edit `/etc/thoth/aliases.yaml` to customise aliases) |
+| `/etc/thoth/backups/` | snapshots taken before every provider change |
+| `/var/lib/thoth/router/ledger.db` | per-request ledger shown on the hub |
+| `/var/log/thoth/` | install logs |
+
+## OAuth on a headless LXC
+
+`thoth provider add claude|chatgpt|grok|antigravity` prints a login link. If the
+browser is redirected to a `localhost` URL that does not load, forward the port
+it names and retry: `ssh -L <port>:127.0.0.1:<port> root@<lxc-ip>`.
+
+## Model names
+
+Provider model names change often. `thoth provider models <name>` shows what
+the gateway actually serves; fix a provider with
+`thoth provider set <name> --models a,b`.
+
+## Coordinator context
+
+The installer tries 64K context with a q8_0 KV cache and keeps it only if
+`ollama ps` shows 100% GPU, then falls back to 48K, q4_0 KV, and finally 32K.
+`thoth doctor` shows the result; `thoth update --models` re-runs the check.
+
+## Credential alerts
+
+`thoth-credcheck.timer` runs `thoth provider test --all` daily at 08:00 and at
+boot. The router also flags 3 consecutive 401/403s from one provider, which
+triggers an immediate check. Alerts go to the webhook on every state change
+and once a day while a provider stays expiring or failing.
+
+Generic webhooks receive JSON
+`{event, provider, name, state, expires_at, last_error, reauth_cmd, hub_url}`
+with an `x-thoth-signature: sha256=<hmac>` header when `--secret-file` is set.
+
+## Updates and rollback
+
+Each release pins every component in `versions.lock`. `thoth update` installs
+new versions beside the running ones, backs up each service's config and data
+to `/var/lib/thoth/backups/update-<ts>/`, flips `current`, restarts and health
+checks for 60 s. A failure rolls that service back, restores its data, and
+stops before touching the next one. Results go to the hub and the webhook.
+
+`thoth update --schedule weekly` adds a Sunday 04:00 check (add `--auto-apply`
+to install automatically).
+
+## Known limits
+
+- Gemini-FastAPI has no tagged releases; `versions.lock` follows `main` until a commit SHA is pinned.
+- The Grok OAuth login flag and default model names in `providers.d/` follow the
+  reference setup; adjust with `thoth provider set` if your gateway reports others.
+- OneProvider balance is not read; its live test only proves the key works.
+- VBA has no mature Linux language server; only syntax support is installed.

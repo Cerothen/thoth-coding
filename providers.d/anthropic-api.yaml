@@ -1,0 +1,19 @@
+type: anthropic-api
+label: Anthropic API key (metered)
+auth: api_key
+default_tier: 3
+privacy_ok: true
+cliproxy:
+  kind: claude-api
+  base_url: ""
+plans:
+  metered: [claude-opus-5-5, claude-sonnet-5-5, claude-haiku-5-5]
+default_plan: metered
+offers:
+  opus: claude-opus-5-5
+  sonnet: claude-sonnet-5-5
+  haiku: claude-haiku-5-5
+  thoth-multi-file: claude-opus-5-5
+  thoth-single-file: claude-sonnet-5-5
+  thoth-review: claude-opus-5-5
+test_model: claude-haiku-5-5

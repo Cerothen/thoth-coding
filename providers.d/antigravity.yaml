@@ -1,0 +1,17 @@
+type: antigravity
+label: Gemini Plus quota via CLIProxyAPI Antigravity OAuth
+auth: oauth
+default_tier: 1
+privacy_ok: true
+cliproxy:
+  kind: oauth
+  login_flag: -antigravity-login
+  auth_type: antigravity
+plans:
+  plus: [gemini-4-hydrogen-medium, gemini-4-hydrogen-flash]
+default_plan: plus
+offers:
+  thoth-research: gemini-4-hydrogen-medium
+  thoth-single-file: gemini-4-hydrogen-medium
+  gemini: gemini-4-hydrogen-medium
+test_model: gemini-4-hydrogen-flash

@@ -1,0 +1,22 @@
+[Unit]
+Description=thoth: router and Thoth Hub
+After=network-online.target thoth-ollama.service
+Wants=network-online.target
+
+[Service]
+User=thoth-router
+Group=thoth-router
+SupplementaryGroups=thoth
+EnvironmentFile=/etc/thoth/env/router.env
+ExecStart={{ROUTER_BIN}} thoth_router.app:app --host {{BIND_ADDR}} --port 4000 --no-access-log
+# SIGHUP reloads routes.yaml without dropping connections.
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/thoth/router
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

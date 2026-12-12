@@ -1,0 +1,14 @@
+[Unit]
+Description=thoth: code-server
+After=network-online.target thoth-router.service
+Wants=network-online.target
+
+[Service]
+User={{DEV_USER}}
+WorkingDirectory=~
+ExecStart={{CODE_SERVER_BIN}} --disable-telemetry
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

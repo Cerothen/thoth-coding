@@ -1,0 +1,19 @@
+[Unit]
+Description=thoth: CLIProxyAPI gateway
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=thoth-cliproxyapi
+Group=thoth-cliproxyapi
+WorkingDirectory=/var/lib/thoth/cliproxyapi
+ExecStart={{CLIPROXY_BIN}} -config /etc/thoth/cliproxyapi/config.yaml
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/thoth/cliproxyapi
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

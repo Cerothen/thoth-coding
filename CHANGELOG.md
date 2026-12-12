@@ -1,0 +1,29 @@
+# Changelog
+
+All user-facing changes are recorded here. Releases use `YY.MM.DDHHmm` (UTC) versions.
+
+## [Unreleased]
+
+### NEW
+- Project rules (`CLAUDE.md`) and MIT license.
+- Claude Code settings that disable AI attribution and deny reading `.env*` and `secrets/**`.
+- Test CI workflow for `dev` and `main` (skips docs-only changes).
+- CalVer release workflow that publishes GitHub Releases from `main`.
+- Versioned git hooks that block commits to `main`, blocked author names, and AI co-author trailers.
+- `install.sh` bootstrap (`curl | bash`): downloads a pinned release, checks its SHA-256 and runs `thoth install`.
+- `thoth install` with pre-flight checks (GPU via `nvidia-smi`, OS, RAM, disk, ports, network), profiles, dry run, repair and idempotent re-runs.
+- Native systemd installs, one user per service, versions side by side with a `current` symlink.
+- Ollama coordinator (`qwen3.5:9b`) with an automatic context fit check (64K down to 32K, kept 100% on GPU).
+- CLIProxyAPI gateway with a generated config, and Gemini-FastAPI for Gemini Web (Plus) behind it.
+- thoth-router: Anthropic and OpenAI endpoints, alias chains by tier, 429 cooldowns, failover, privacy filter for OneProvider, coordinator escalation after repeated tool failures, and a request ledger.
+- Thoth Hub landing page with service health, credential status summary, routing, usage and setup info.
+- Claude Code wired to the router with capability sub-agents, a guard hook, MCP baseline and a `claude-direct` fallback.
+- code-server with the Claude Code extension pinned to the coordinator, Open WebUI with sub-agents, and CloudCLI.
+- `thoth provider` catalog/add/remove/enable/disable/set/reauth/test/models/undo for plans and subscriptions.
+- Daily credential checks with webhook alerts (generic HMAC-signed JSON, Discord, Slack, ntfy).
+- `thoth update` with check, dry run, per-service auto-rollback and an optional weekly schedule; `thoth rollback`.
+- Release tarballs with SHA256SUMS, and CI that runs shellcheck, bats, pytest and a real no-GPU install.
+
+### IMPROVED
+
+### FIXED

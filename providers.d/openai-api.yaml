@@ -1,0 +1,19 @@
+type: openai-api
+label: OpenAI API key (metered)
+auth: api_key
+default_tier: 3
+privacy_ok: true
+cliproxy:
+  kind: openai-compat
+  base_url: https://api.openai.com/v1
+plans:
+  metered: [gpt-5.6-terra, gpt-6-luna]
+default_plan: metered
+offers:
+  opus: gpt-5.6-terra
+  sonnet: gpt-5.6-terra
+  thoth-single-file: gpt-5.6-terra
+  thoth-multi-file: gpt-5.6-terra
+  thoth-review: gpt-5.6-terra
+  gpt: gpt-5.6-terra
+test_model: gpt-6-luna

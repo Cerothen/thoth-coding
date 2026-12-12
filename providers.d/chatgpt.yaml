@@ -1,0 +1,23 @@
+type: chatgpt
+label: ChatGPT subscription (Plus / Pro) via CLIProxyAPI Codex OAuth
+auth: oauth
+default_tier: 1
+privacy_ok: true
+cliproxy:
+  kind: oauth
+  login_flag: -codex-login
+  auth_type: codex
+plans:
+  free: [gpt-6-luna]
+  plus: [gpt-5.6-terra, gpt-6-luna]
+  pro: [gpt-5.6-terra, gpt-6-luna]
+default_plan: plus
+offers:
+  opus: gpt-5.6-terra
+  sonnet: gpt-5.6-terra
+  thoth-single-file: gpt-5.6-terra
+  thoth-multi-file: gpt-5.6-terra
+  thoth-review: gpt-5.6-terra
+  thoth-research: gpt-5.6-terra
+  gpt: gpt-5.6-terra
+test_model: gpt-6-luna

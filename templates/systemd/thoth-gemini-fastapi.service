@@ -1,0 +1,20 @@
+[Unit]
+Description=thoth: Gemini-FastAPI (Gemini Web wrapper)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=thoth-gemini
+Group=thoth-gemini
+WorkingDirectory={{GEMINI_DIR}}
+EnvironmentFile=/etc/thoth/env/gemini-fastapi.env
+ExecStart={{GEMINI_DIR}}/.venv/bin/python run.py
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/thoth/gemini-fastapi
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Rejects commit messages that credit an AI co-author or a blocked name.
+# See .githooks/pre-commit for how blocked name patterns are configured.
+set -euo pipefail
+
+commit_message_file="$1"
+
+# Built from pieces so this file does not match its own check.
+coauthor_pattern="Co-Authored-By"": Claude"
+
+mapfile -t blocked_patterns < <(git config --get-all guard.blockedPattern || true)
+blocked_patterns+=("$coauthor_pattern")
+
+for pattern in "${blocked_patterns[@]}"; do
+  [[ -z "$pattern" ]] && continue
+  if grep -qiF -- "$pattern" "$commit_message_file"; then
+    echo "commit-msg: commit message contains a blocked pattern." >&2
+    exit 1
+  fi
+done

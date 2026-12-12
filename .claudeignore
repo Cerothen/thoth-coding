@@ -1,0 +1,20 @@
+# Note: Claude Code does not enforce this file natively.
+# The enforced guard is permissions.deny in .claude/settings.json.
+
+# Lockfiles
+package-lock.json
+go.sum
+*.lock
+
+# Build and coverage artifacts
+dist/
+build/
+coverage/
+*.min.*
+
+# Dependencies
+node_modules/
+vendor/
+
+# Git internals
+.git/
