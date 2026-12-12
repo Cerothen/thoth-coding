@@ -5,6 +5,14 @@ All user-facing changes are recorded here. Releases use `YY.MM.DDHHmm` (UTC) ver
 ## [Unreleased]
 
 ### NEW
+
+### IMPROVED
+
+### FIXED
+
+## [26.12.122203]
+
+### NEW
 - Project rules (`CLAUDE.md`) and MIT license.
 - Claude Code settings that disable AI attribution and deny reading `.env*` and `secrets/**`.
 - Test CI workflow for `dev` and `main` (skips docs-only changes).
