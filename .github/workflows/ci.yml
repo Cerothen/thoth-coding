@@ -19,6 +19,7 @@ on:
       - "LICENSE"
       - ".gitignore"
       - ".claude/**"
+  workflow_dispatch:
 
 # A newer push to the same ref makes older runs pointless, so cancel them.
 concurrency:
@@ -29,12 +30,74 @@ permissions:
   contents: read
 
 jobs:
-  test:
+  shell:
+    name: shellcheck + bats
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Install bats
+        run: sudo apt-get update -q && sudo apt-get install -y -q bats
+      - name: shellcheck
+        run: shellcheck -x -S warning install.sh bin/thoth lib/*.sh components/*.sh templates/claude/*.sh .githooks/*
+      - name: bats
+        run: bats tests/
 
-      # No application code yet. Replace this with the real test command
-      # once a language and toolchain are chosen.
-      - name: Placeholder tests
-        run: echo "No tests yet; repository has no application code."
+  router:
+    name: router + admin (pytest)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: pytest
+        working-directory: router
+        run: |
+          uv venv --python 3.12
+          uv pip install -e '.[test]'
+          .venv/bin/pytest -q
+
+  integration:
+    name: real install (no GPU, tiny model)
+    needs: [shell, router]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # A tiny model keeps the runner fast; the real pin stays in versions.lock.
+      THOTH_VERSIONS_OVERRIDE: OLLAMA_COORDINATOR_BASE=smollm2:135m
+    steps:
+      - uses: actions/checkout@v4
+      - name: Bootstrap from this checkout
+        run: |
+          sudo --preserve-env=THOTH_VERSIONS_OVERRIDE ./install.sh --from-source "$PWD" \
+            --profile minimal --components base,uv,node,ollama,router,cliproxyapi \
+            --no-gpu --skip-preflight --unattended --bind 127.0.0.1
+      - name: Doctor
+        run: sudo thoth doctor
+      - name: Router serves the hub and models
+        run: |
+          curl -fsS http://127.0.0.1:4000/ | grep -q "Thoth Hub"
+          curl -fsS http://127.0.0.1:4000/health | jq .
+          key="$(sudo awk '$1=="admin" {print $2}' /etc/thoth/router-keys)"
+          curl -fsS -H "x-api-key: $key" http://127.0.0.1:4000/v1/models | jq -e '.data[] | select(.id=="thoth-coordinator")'
+      - name: Coordinator answers on both APIs
+        run: |
+          key="$(sudo awk '$1=="admin" {print $2}' /etc/thoth/router-keys)"
+          curl -fsS -H "authorization: Bearer $key" http://127.0.0.1:4000/v1/chat/completions \
+            -d '{"model":"thoth-coordinator","max_tokens":8,"messages":[{"role":"user","content":"hi"}]}' | jq -e '.choices[0]'
+          curl -fsS -H "x-api-key: $key" -H "anthropic-version: 2023-06-01" http://127.0.0.1:4000/v1/messages \
+            -d '{"model":"thoth-coordinator","max_tokens":8,"messages":[{"role":"user","content":"hi"}]}' | jq -e '.content'
+      - name: Provider lifecycle with an API key
+        run: |
+          echo "sk-ci-not-real" > /tmp/key
+          sudo thoth provider add anthropic-api --name ci-anthropic --api-key-file /tmp/key --no-test
+          sudo grep -q "ci-anthropic" /etc/thoth/cliproxyapi/config.yaml
+          sudo thoth provider list
+          sudo thoth provider remove ci-anthropic --force
+          sudo thoth provider undo
+          sudo thoth provider list | grep -q ci-anthropic
+      - name: Idempotent re-run
+        run: |
+          sudo --preserve-env=THOTH_VERSIONS_OVERRIDE thoth install --profile minimal \
+            --components base,uv,node,ollama,router,cliproxyapi --no-gpu --skip-preflight --unattended --bind 127.0.0.1
+      - name: Service logs on failure
+        if: failure()
+        run: sudo journalctl -u 'thoth-*' --no-pager -n 200

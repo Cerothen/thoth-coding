@@ -26,6 +26,18 @@ jobs:
         id: notes
         run: .github/scripts/extract-release-notes.sh CHANGELOG.md release-notes.md
 
+      - name: Build release tarball
+        if: steps.notes.outputs.skip != 'true'
+        env:
+          VERSION: ${{ steps.notes.outputs.version }}
+        run: |
+          # The bootstrap and `thoth update` verify this tarball by SHA-256.
+          echo "$VERSION" > VERSION
+          git archive --format=tar --prefix="thoth-$VERSION/" HEAD > "thoth-$VERSION.tar"
+          tar --transform "s,^,thoth-$VERSION/," -rf "thoth-$VERSION.tar" VERSION
+          gzip -9 "thoth-$VERSION.tar"
+          sha256sum "thoth-$VERSION.tar.gz" > SHA256SUMS
+
       - name: Tag and publish
         if: steps.notes.outputs.skip != 'true'
         env:
@@ -40,4 +52,5 @@ jobs:
           gh release create "$VERSION" \
             --target "$GITHUB_SHA" \
             --title "$VERSION" \
-            --notes-file release-notes.md
+            --notes-file release-notes.md \
+            "thoth-$VERSION.tar.gz" SHA256SUMS

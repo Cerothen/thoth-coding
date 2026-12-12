@@ -1,0 +1,87 @@
+#!/usr/bin/env bats
+# Unit tests for lib/common.sh and lib/components.sh.
+
+load helpers
+
+setup() {
+  setup_thoth_env
+  source "$THOTH_HOME/lib/common.sh"
+  source "$THOTH_HOME/lib/components.sh"
+}
+
+teardown() { teardown_thoth_env; }
+
+@test "secrets are generated once, stored mode 600, and stable" {
+  first="$(secret_get_or_create TEST_KEY)"
+  second="$(secret_get_or_create TEST_KEY)"
+  [ "$first" = "$second" ]
+  [ "${#first}" -eq 64 ]
+  [ "$(stat -c %a "$THOTH_SECRETS_FILE")" = "600" ]
+}
+
+@test "state_set and state_get round-trip" {
+  state_set ollama version 0.40.21
+  state_set ollama context "65536/q8_0"
+  [ "$(state_get ollama version)" = "0.40.21" ]
+  [ "$(state_get ollama context)" = "65536/q8_0" ]
+  [ -z "$(state_get missing version)" ]
+}
+
+@test "flip_current points at the new version and remembers the old one" {
+  mkdir -p "$THOTH_PREFIX/svc/1.0" "$THOTH_PREFIX/svc/2.0"
+  flip_current svc 1.0
+  flip_current svc 2.0
+  [ "$(current_version svc)" = "2.0" ]
+  [ "$(state_get svc previous_version)" = "1.0" ]
+}
+
+@test "render_template replaces only the named placeholders" {
+  printf 'a={{ONE}} b={{TWO}} c={{UNSET}} d=${keep}\n' > "$TEST_ROOT/t"
+  ONE=1 TWO=2 render_template "$TEST_ROOT/t" "$TEST_ROOT/out" ONE TWO
+  [ "$(cat "$TEST_ROOT/out")" = 'a=1 b=2 c={{UNSET}} d=${keep}' ]
+}
+
+@test "write_if_changed reports changes and keeps a backup" {
+  write_if_changed "$TEST_ROOT/f" "one"
+  run write_if_changed "$TEST_ROOT/f" "one"
+  [ "$status" -eq 1 ]
+  write_if_changed "$TEST_ROOT/f" "two"
+  [ "$(cat "$TEST_ROOT/f")" = "two" ]
+  ls "$TEST_ROOT"/f.bak.* >/dev/null
+}
+
+@test "load_versions exports every pin" {
+  load_versions "$THOTH_HOME/versions.lock"
+  [ -n "$OLLAMA_VERSION" ]
+  [ -n "$CLIPROXYAPI_VERSION" ]
+  [ "$OLLAMA_COORDINATOR_BASE" = "qwen3.5:9b" ]
+}
+
+@test "dry run prints commands instead of running them" {
+  THOTH_DRY_RUN=1
+  run run_step touch "$TEST_ROOT/should-not-exist"
+  [ "$status" -eq 0 ]
+  [ ! -e "$TEST_ROOT/should-not-exist" ]
+}
+
+@test "profiles resolve in install order and honour --skip" {
+  run resolve_components minimal "" ""
+  [ "${lines[0]}" = "base" ]
+  [[ "$output" != *"open-webui"* ]]
+  run resolve_components full "" "toolchains,cloudcli"
+  [[ "$output" == *"open-webui"* ]]
+  [[ "$output" != *"toolchains"* ]]
+  run resolve_components full "router,base" ""
+  [ "${lines[0]}" = "base" ]
+  [ "${lines[1]}" = "router" ]
+}
+
+@test "every component defines the four required functions" {
+  export THOTH_VERSION=test
+  load_components
+  for name in "${COMPONENT_ORDER[@]}"; do
+    for fn in target install configure verify; do
+      has_fn "$name" "$fn" || { echo "missing comp_${name//-/_}_$fn"; return 1; }
+    done
+  done
+}
