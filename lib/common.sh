@@ -230,11 +230,14 @@ enable_and_restart() {
 wait_for_http() {
   local url="$1" timeout="${2:-60}" waited=0
   is_dry_run && return 0
-  until curl -fsS -o /dev/null --max-time 3 "$url"; do
+  until curl -fs -o /dev/null --max-time 3 "$url"; do
+    if [[ $waited -ge $timeout ]]; then
+      return 1
+    fi
     sleep 2
     waited=$((waited + 2))
-    [[ $waited -ge $timeout ]] && return 1
   done
+  return 0
 }
 
 port_in_use() {

@@ -101,9 +101,12 @@ restart_component() {
 healthy_within() {
   local name="$1" deadline=$((SECONDS + UPDATE_HEALTH_TIMEOUT))
   until call_fn "$name" verify >/dev/null 2>&1; do
-    [[ $SECONDS -ge $deadline ]] && return 1
+    if [[ $SECONDS -ge $deadline ]]; then
+      return 1
+    fi
     sleep 3
   done
+  return 0
 }
 
 rollback_component() {

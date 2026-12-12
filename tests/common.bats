@@ -85,3 +85,18 @@ teardown() { teardown_thoth_env; }
     done
   done
 }
+
+@test "wait_for_http returns success once the URL answers after a delay" {
+  port=$((20000 + RANDOM % 20000))
+  ( sleep 3; exec python3 -m http.server "$port" --bind 127.0.0.1 --directory "$TEST_ROOT" ) >/dev/null 2>&1 &
+  server_pid=$!
+  run wait_for_http "http://127.0.0.1:$port/" 20
+  kill "$server_pid" 2>/dev/null || true
+  pkill -f "http.server $port" 2>/dev/null || true
+  [ "$status" -eq 0 ]
+}
+
+@test "wait_for_http gives up after the timeout" {
+  run wait_for_http "http://127.0.0.1:1/" 2
+  [ "$status" -eq 1 ]
+}
