@@ -1,0 +1,7 @@
+# Keep dev-only files out of release tarballs.
+/.github export-ignore
+/.githooks export-ignore
+/.claude export-ignore
+/.claudeignore export-ignore
+/tests export-ignore
+/router/tests export-ignore

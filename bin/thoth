@@ -1,0 +1,227 @@
+#!/usr/bin/env bash
+# thoth: install, check, update and manage the thoth coding platform.
+# Everything runs inside the LXC; nothing here touches the Proxmox host.
+set -euo pipefail
+
+THOTH_HOME="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
+export THOTH_HOME
+THOTH_VERSION="$(cat "$THOTH_HOME/VERSION" 2>/dev/null || echo dev)"
+export THOTH_VERSION
+
+# shellcheck source=../lib/common.sh
+source "$THOTH_HOME/lib/common.sh"
+# shellcheck source=../lib/preflight.sh
+source "$THOTH_HOME/lib/preflight.sh"
+# shellcheck source=../lib/components.sh
+source "$THOTH_HOME/lib/components.sh"
+# shellcheck source=../lib/update.sh
+source "$THOTH_HOME/lib/update.sh"
+
+THOTH_ADMIN="${THOTH_ADMIN:-/usr/local/lib/thoth/thoth-admin}"
+
+# Settings chosen at install time are remembered in thoth.env.
+if [[ -f "$THOTH_ETC/thoth.env" ]]; then
+  BIND_ADDR="$(grep -E '^THOTH_BIND=' "$THOTH_ETC/thoth.env" | cut -d= -f2-)"
+  DEV_USER="$(grep -E '^THOTH_DEV_USER=' "$THOTH_ETC/thoth.env" | cut -d= -f2-)"
+fi
+BIND_ADDR="${BIND_ADDR:-0.0.0.0}"
+DEV_USER="${DEV_USER:-coder}"
+THOTH_PROFILE="${THOTH_PROFILE:-full}"
+export BIND_ADDR DEV_USER THOTH_PROFILE
+
+usage() {
+  cat <<'USAGE'
+Usage: thoth <command> [options]
+
+Install and health
+  install [--profile minimal|full] [--components a,b] [--skip c] [--repair]
+          [--dry-run] [--unattended] [--bind <LAN IP>] [--dev-user <name>]
+          [--no-gpu] [--install-nvidia-userspace] [--skip-preflight]
+  doctor                     health table for every component
+  status                     versions and service states
+  logs <service>             follow a service's journal
+  restart <service>          restart one service
+
+Providers (plans, subscriptions, keys)
+  provider catalog|list
+  provider add <type> [--name n] [--plan p] [--tier 1|2|3] [--weight N] [--models a,b]
+                      [--base-url u] [--api-key-file f] [--cookie-file f] [--yes]
+  provider remove <name> [--keep-credentials] [--force]
+  provider enable|disable <name>
+  provider set <name> [--tier] [--weight] [--models] [--plan] [--privacy-ok|--no-privacy-ok]
+  provider reauth|test|models <name>     (test --all checks everything)
+  provider undo
+  auth <name>                shortcut for provider reauth
+
+Alerts and keys
+  notify set --url <webhook> [--format generic|discord|slack|ntfy] [--secret-file f]
+  notify test|show|clear
+  key add|remove <client>, key list
+
+Updates
+  update --check | --dry-run
+  update [--only a,b] [--skip c] [--to <tag>] [--models] [--component-latest <c>] [--yes]
+  update --schedule weekly [--auto-apply] | --unschedule
+  rollback <service|all> [--to <version>]
+
+  uninstall [--purge]        remove services (keeps data unless --purge)
+  version
+USAGE
+}
+
+admin() {
+  [[ -x "$THOTH_ADMIN" ]] || die "thoth-admin is not installed yet" "run: thoth install"
+  THOTH_ETC="$THOTH_ETC" THOTH_VAR="$THOTH_VAR" THOTH_HOME="$THOTH_HOME" "$THOTH_ADMIN" "$@"
+}
+
+cmd_install() {
+  local profile="full" only="" skip="" force=0 skip_preflight=0 nvidia_userspace=0
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --profile) profile="$2"; shift 2 ;;
+      --components) only="$2"; shift 2 ;;
+      --skip) skip="$2"; shift 2 ;;
+      --repair) force=1; shift ;;
+      --dry-run) THOTH_DRY_RUN=1; shift ;;
+      --unattended) THOTH_UNATTENDED=1; shift ;;
+      --bind) BIND_ADDR="$2"; shift 2 ;;
+      --dev-user) DEV_USER="$2"; shift 2 ;;
+      --no-gpu) THOTH_NO_GPU=1; shift ;;
+      --install-nvidia-userspace) nvidia_userspace=1; shift ;;
+      --skip-preflight) skip_preflight=1; shift ;;
+      *) die "unknown install option: $1" "see: thoth --help" ;;
+    esac
+  done
+  [[ "$profile" == "minimal" || "$profile" == "full" ]] || die "--profile must be minimal or full"
+  export THOTH_DRY_RUN THOTH_UNATTENDED THOTH_NO_GPU="${THOTH_NO_GPU:-0}" BIND_ADDR DEV_USER
+  THOTH_PROFILE="$profile"
+  require_root
+
+  if ! is_dry_run; then
+    mkdir -p "$THOTH_LOG_DIR"
+    local log_file
+    log_file="$THOTH_LOG_DIR/install-$(date +%Y%m%d-%H%M%S).log"
+    exec > >(tee -a "$log_file") 2>&1
+    log_info "logging to $log_file"
+  fi
+
+  load_versions
+  load_components
+  [[ "$nvidia_userspace" == "1" ]] && install_nvidia_userspace
+  if [[ "$skip_preflight" == "0" ]]; then
+    if is_dry_run; then
+      log_info "[dry-run] pre-flight would check: GPU, OS, RAM/disk, ports, network"
+    else
+      run_preflight
+    fi
+  fi
+
+  local -a components
+  mapfile -t components < <(resolve_components "$profile" "$only" "$skip")
+  log_info "components: ${components[*]}"
+  install_components "$force" "${components[@]}"
+
+  is_dry_run && { log_ok "dry run finished; nothing changed"; return 0; }
+  run_step "$THOTH_ADMIN" render >/dev/null
+  cmd_doctor || true
+  print_summary
+}
+
+print_summary() {
+  local host
+  host="$BIND_ADDR"
+  [[ "$host" == "0.0.0.0" ]] && host="$(hostname -I | awk '{print $1}')"
+  cat <<SUMMARY
+
+thoth is installed.
+  Hub:          http://${host}:4000/
+  code-server:  http://${host}:8080/  (password in $THOTH_SECRETS_FILE as CODE_SERVER_PASSWORD)
+  Open WebUI:   http://${host}:3000/  (first visitor creates the admin account)
+  CloudCLI:     http://${host}:3001/
+Next steps:
+  thoth provider catalog            see what you can add
+  thoth provider add claude         log in to your first subscription
+  thoth notify set --url <webhook>  get credential expiry alerts
+Reverse proxy ports: 4000, 8080, 3000, 3001 (plain HTTP on the LAN).
+SUMMARY
+}
+
+cmd_doctor() {
+  load_versions
+  load_components
+  local name unit version active health failed=0
+  printf '%-16s %-14s %-10s %s\n' COMPONENT VERSION SERVICE HEALTH
+  for name in "${COMPONENT_ORDER[@]}"; do
+    version="$(state_get "$name" version)"
+    [[ -z "$version" ]] && continue
+    unit="-"
+    active="-"
+    if has_fn "$name" unit; then
+      unit="$(call_fn "$name" unit)"
+      active="$(systemctl is-active "$unit" 2>/dev/null || true)"
+    fi
+    if call_fn "$name" verify >/dev/null 2>&1; then
+      health="ok"
+    else
+      health="FAILING"
+      failed=1
+    fi
+    printf '%-16s %-14s %-10s %s\n' "$name" "${version:0:14}" "$active" "$health"
+  done
+  if command -v nvidia-smi >/dev/null; then
+    nvidia-smi --query-gpu=name,memory.used,memory.total --format=csv,noheader | sed 's/^/GPU: /'
+  fi
+  local ctx
+  ctx="$(state_get ollama context)"
+  [[ -n "$ctx" ]] && echo "Coordinator context: $ctx"
+  return "$failed"
+}
+
+cmd_status() {
+  [[ -f "$THOTH_STATE_FILE" ]] || die "thoth is not installed" "run: thoth install"
+  jq -r '.components | to_entries[] | "\(.key)\t\(.value.version // "-")\t(prev: \(.value.previous_version // "-"))"' \
+    "$THOTH_STATE_FILE" | column -t
+  systemctl list-units 'thoth-*' --no-legend --all | awk '{print $1, $3, $4}' | column -t
+}
+
+cmd_uninstall() {
+  require_root
+  local purge=0
+  [[ "${1:-}" == "--purge" ]] && purge=1
+  local unit
+  for unit in "$THOTH_SYSTEMD_DIR"/thoth-*; do
+    [[ -e "$unit" ]] || continue
+    systemctl disable --now "$(basename "$unit")" 2>/dev/null || true
+    rm -f "$unit"
+  done
+  systemctl daemon-reload
+  rm -f /usr/local/bin/{ollama,uv,code-server,claude-direct} /usr/local/lib/thoth/thoth-admin
+  if [[ "$purge" == "1" ]]; then
+    log_warn "purging $THOTH_PREFIX, $THOTH_ETC, $THOTH_VAR (models, chats, credentials)"
+    rm -rf "$THOTH_PREFIX" "$THOTH_ETC" "$THOTH_VAR"
+  else
+    log_info "services removed; data kept in $THOTH_ETC and $THOTH_VAR (use --purge to delete)"
+  fi
+}
+
+main() {
+  local command="${1:-help}"
+  shift || true
+  case "$command" in
+    install) cmd_install "$@" ;;
+    doctor) cmd_doctor ;;
+    status) cmd_status ;;
+    logs) journalctl -u "thoth-${1:?service name}" -f ;;
+    restart) require_root; systemctl restart "thoth-${1:?service name}" ;;
+    provider|notify|key|render) require_root; admin "$command" "$@" ;;
+    auth) require_root; admin provider reauth "$@" ;;
+    update) require_root; cmd_update "$@" ;;
+    rollback) require_root; cmd_rollback "$@" ;;
+    uninstall) cmd_uninstall "$@" ;;
+    version|--version) echo "thoth $THOTH_VERSION" ;;
+    help|-h|--help) usage ;;
+    *) usage; exit 1 ;;
+  esac
+}
+
+main "$@"
