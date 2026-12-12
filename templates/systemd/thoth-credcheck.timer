@@ -1,0 +1,10 @@
+[Unit]
+Description=thoth: daily credential check (08:00 local, and after boot)
+
+[Timer]
+OnCalendar=*-*-* 08:00:00
+OnBootSec=5min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

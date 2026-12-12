@@ -1,0 +1,14 @@
+type: gemini-api
+label: Gemini API key (metered)
+auth: api_key
+default_tier: 3
+privacy_ok: true
+cliproxy:
+  kind: gemini-api
+plans:
+  metered: [gemini-4-hydrogen-medium, gemini-4-hydrogen-flash]
+default_plan: metered
+offers:
+  thoth-research: gemini-4-hydrogen-medium
+  gemini: gemini-4-hydrogen-medium
+test_model: gemini-4-hydrogen-flash

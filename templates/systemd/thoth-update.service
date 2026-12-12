@@ -1,0 +1,7 @@
+[Unit]
+Description=thoth: scheduled update check
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/thoth update {{UPDATE_ARGS}}

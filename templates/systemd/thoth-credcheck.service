@@ -1,0 +1,8 @@
+[Unit]
+Description=thoth: credential check and expiry alerts
+After=network-online.target thoth-cliproxyapi.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/thoth provider test --all
+SuccessExitStatus=2

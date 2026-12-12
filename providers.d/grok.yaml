@@ -1,0 +1,17 @@
+type: grok
+label: Grok subscription (SuperGrok) via CLIProxyAPI Grok OAuth
+auth: oauth
+default_tier: 1
+privacy_ok: true
+cliproxy:
+  kind: oauth
+  login_flag: -grok-login
+  auth_type: grok
+plans:
+  supergrok: [grok-5, grok-5-mini]
+default_plan: supergrok
+offers:
+  thoth-research: grok-5
+  thoth-review: grok-5
+  grok: grok-5
+test_model: grok-5-mini

@@ -1,0 +1,20 @@
+type: oneprovider
+label: OneProvider prepaid credits (Anthropic-format API)
+auth: api_key
+default_tier: 2
+# Upstream sourcing is undisclosed, so content that looks secret never goes here.
+privacy_ok: false
+cliproxy:
+  kind: claude-api
+  base_url: https://api.oneprovider.dev
+plans:
+  credits: [claude-opus-5-5, claude-sonnet-5-5, claude-haiku-5-5]
+default_plan: credits
+offers:
+  opus: claude-opus-5-5
+  sonnet: claude-sonnet-5-5
+  haiku: claude-haiku-5-5
+  thoth-multi-file: claude-opus-5-5
+  thoth-single-file: claude-sonnet-5-5
+  thoth-review: claude-opus-5-5
+test_model: claude-haiku-5-5

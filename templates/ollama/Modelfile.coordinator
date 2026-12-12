@@ -1,0 +1,5 @@
+# thoth coordinator: routing and planning, not long code generation.
+FROM {{OLLAMA_COORDINATOR_BASE}}
+PARAMETER num_ctx {{OLLAMA_CTX}}
+PARAMETER temperature 0
+PARAMETER top_p 0.9

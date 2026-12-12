@@ -1,0 +1,48 @@
+# Router aliases. `thoth-admin render` fills each alias's target chain from
+# the providers that offer it, ordered by tier then weight.
+#   local: the alias is served by Ollama only.
+#   local_fallback: Ollama is appended as the last resort.
+#   escalate_to: after 2 identical tool failures, that turn goes to this alias.
+default_alias: thoth-coordinator
+aliases:
+  thoth-coordinator:
+    description: Local coordinator (Ollama); leads Claude Code and Open WebUI
+    local: true
+    escalate_to: sonnet
+  thoth-local:
+    description: Local model for lookups, git and running test plans
+    local: true
+  haiku:
+    description: Fast, cheap cloud model (Claude Code background tasks)
+    local_fallback: true
+  sonnet:
+    description: Strong general coder
+    local_fallback: true
+  opus:
+    description: Top-tier model for hard, multi-file work
+  thoth-single-file:
+    description: One-file implementation and bug fixes
+    local_fallback: true
+  thoth-multi-file:
+    description: Multi-file changes, refactors, migrations
+  thoth-research:
+    description: Web research and long-document summaries
+    local_fallback: true
+  thoth-review:
+    description: Read-only code review
+  thoth-specialist:
+    description: Rare, hardest problems (ask before using)
+  gpt:
+    description: ChatGPT family, direct
+  grok:
+    description: Grok family, direct
+  gemini:
+    description: Gemini family, direct
+  gemini-web:
+    description: Gemini Web (cookie) chat
+# Full model IDs that Claude Code may send map onto aliases.
+match:
+  "claude-opus-*": opus
+  "claude-sonnet-*": sonnet
+  "claude-haiku-*": haiku
+  "claude-fable-*": thoth-specialist
