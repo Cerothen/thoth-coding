@@ -105,12 +105,25 @@ def parse_journal_json(text: str) -> list[Entry]:
     return entries
 
 
+# Lines that mention a problem word without reporting one: table headers
+# (thoth provider test prints "LAST ERROR") and systemd's normal endings.
+_NOT_PROBLEM = re.compile(
+    r"\bLAST ERROR\b|^NAME\s+\S+.*\bSTATE\b"
+    r"|Deactivated successfully|^Finished \S+|^Started \S+|^Starting \S+"
+    r"|\berrors?=0\b|\b0 (?:errors|failed)\b|\[(?:info|debug) ?\]"
+)
+
+
 def _is_error(entry: Entry) -> bool:
-    return entry.priority <= _ERROR_PRIORITY or bool(_PROBLEM.search(entry.message))
+    if entry.priority <= _ERROR_PRIORITY:
+        return True
+    return bool(_PROBLEM.search(entry.message)) and not _NOT_PROBLEM.search(entry.message)
 
 
 def _is_warning(entry: Entry) -> bool:
-    return entry.priority == _WARNING_PRIORITY or bool(_WARNING.search(entry.message))
+    if entry.priority == _WARNING_PRIORITY:
+        return True
+    return bool(_WARNING.search(entry.message)) and not _NOT_PROBLEM.search(entry.message)
 
 
 def _is_problem(entry: Entry) -> bool:

@@ -198,8 +198,43 @@ def test_preselect_and_remap():
     available = ["gemini-3.0-pro", "gemini-3.0-flash"]
     assert discover.preselect(available, ["gemini-4-hydrogen"]) == available
     assert discover.preselect(available, ["gemini-3.0-pro"]) == ["gemini-3.0-pro"]
-    mapped = discover.remap_offers({"thoth-research": "gemini-4-hydrogen", "fast": "gemini-4-hydrogen-flash"}, available)
-    assert mapped == {"thoth-research": "gemini-3.0-pro", "fast": "gemini-3.0-flash"}
+    # A newer release of the same family takes over; an unrelated model does not.
+    mapped = discover.remap_offers({"pro": "gemini-2.5-pro", "fast": "gemini-2.5-flash", "other": "grok-5"}, available)
+    assert mapped == {"pro": "gemini-3.0-pro", "fast": "gemini-3.0-flash"}
+    # Candidate lists: first one chosen wins; "*" is the first chosen model.
+    assert discover.remap_offers({"a": ["x", "gemini-3.0-flash"], "b": ["x", "*"]}, available) == \
+        {"a": "gemini-3.0-flash", "b": "gemini-3.0-pro"}
+    # A Fable alias must not quietly become Haiku.
+    assert discover.remap_offers({"thoth-specialist": "claude-fable-5-2"}, ["claude-haiku-5-5", "claude-opus-5-5"]) == {}
+
+
+def test_picker_accepts_star_and_credential_files_are_checked(tmp_path):
+    assert discover.parse_selection("*", ["a", "b"], ["b"]) == ["b"]
+    auth = tmp_path / "auth"
+    auth.mkdir()
+    (auth / "user.json").write_text('{"type": "codex", "refresh_token": "r"}')
+    (auth / "user.json.lock").write_text("")
+    (auth / "broken.json").write_text("")
+    assert cli._new_credential_files(auth, set(), wait_seconds=0) == ["user.json"]
+
+
+def test_credcheck_survives_a_broken_auth_file(thoth_dirs):
+    from thoth_router.admin.store import Provider
+    thoth_dirs.cliproxy_auth_dir.mkdir(parents=True, exist_ok=True)
+    (thoth_dirs.cliproxy_auth_dir / "empty.json").write_text("")
+    provider = Provider(name="gpt", type="chatgpt", plan="free", tier=1, auth_files=["empty.json"])
+    expiry, error = credcheck.oauth_files_state(thoth_dirs, provider)
+    assert expiry is None and "not JSON" in error
+
+
+def test_equal_tier_and_weight_keep_the_provider_added_first(admin, thoth_dirs, tmp_path):
+    admin("provider", "add", "anthropic-api", "--name", "zz-claude", "--api-key-file", key_file(tmp_path), "--no-test")
+    admin("provider", "add", "openai-api", "--name", "aa-gpt", "--api-key-file", key_file(tmp_path), "--no-test",
+          "--tier", "3")
+    admin("provider", "set", "zz-claude", "--tier", "3")
+    routes = yaml.safe_load(thoth_dirs.routes_file.read_text())["aliases"]
+    assert routes["thoth-single-file"]["targets"][0]["provider"] == "zz-claude"
+    assert all(t["provider"] != "aa-gpt" for t in routes["sonnet"]["targets"])
 
 
 def test_add_uses_detected_models_and_remaps_aliases(admin, thoth_dirs, tmp_path, monkeypatch):
@@ -209,9 +244,9 @@ def test_add_uses_detected_models_and_remaps_aliases(admin, thoth_dirs, tmp_path
     admin("provider", "add", "gemini-web", "--name", "gweb", "--cookie-file", str(cookies), "--yes", "--no-test")
     provider = load_providers(thoth_dirs)[0]
     assert provider.models == ["gemini-3.0-flash", "gemini-3.0-pro"]
-    assert provider.offers["thoth-research"] == "gemini-3.0-pro"
+    assert provider.offers["thoth-research"] == "gemini-3.0-flash"
     routes = yaml.safe_load(thoth_dirs.routes_file.read_text())
-    assert routes["aliases"]["thoth-research"]["targets"][0]["model"] == "gemini-web/gemini-3.0-pro"
+    assert routes["aliases"]["thoth-research"]["targets"][0]["model"] == "gemini-web/gemini-3.0-flash"
     config = yaml.safe_load(thoth_dirs.cliproxy_config.read_text())
     names = [m["name"] for m in config["api-keys"]["openai-compatibility"][0]["models"]]
     assert names == ["gemini-3.0-flash", "gemini-3.0-pro"]

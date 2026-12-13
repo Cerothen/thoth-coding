@@ -9,11 +9,10 @@ cliproxy:
 plans:
   metered: [gpt-5.6-terra, gpt-6-luna]
 default_plan: metered
+# opus/sonnet/haiku mean Claude models, so GPT only serves the role aliases.
 offers:
-  opus: gpt-5.6-terra
-  sonnet: gpt-5.6-terra
-  thoth-single-file: gpt-5.6-terra
-  thoth-multi-file: gpt-5.6-terra
-  thoth-review: gpt-5.6-terra
-  gpt: gpt-5.6-terra
+  thoth-single-file: [gpt-5.6-terra, gpt-6-luna]
+  thoth-multi-file: [gpt-5.6-terra, gpt-6-luna]
+  thoth-review: [gpt-5.6-terra, gpt-6-luna]
+  gpt: [gpt-5.6-terra, gpt-6-luna]
 test_model: gpt-6-luna

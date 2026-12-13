@@ -133,7 +133,12 @@ def oauth_files_state(paths: Paths, provider: Provider) -> tuple[str | None, str
         file = paths.cliproxy_auth_dir / name
         if not file.exists():
             return None, f"auth file {name} is missing"
-        data = json.loads(file.read_text())
+        try:
+            data = json.loads(file.read_text())
+        except (OSError, ValueError):
+            return None, f"auth file {name} is empty or not JSON; run the reauth command"
+        if not isinstance(data, dict):
+            return None, f"auth file {name} is not a credential; run the reauth command"
         if data.get("disabled"):
             return None, f"auth file {name} is disabled in CLIProxyAPI"
         if not data.get("refresh_token"):

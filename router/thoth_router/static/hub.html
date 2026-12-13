@@ -493,6 +493,7 @@ async function showDebugReport() {
   const modal = openModal("Debug report", `<p class="muted" id="r-state">Collecting logs and status from every service…</p>
     <textarea class="report" id="r-text" readonly></textarea>
     <div class="actions"><button class="btn primary" id="r-copy" disabled>Copy</button>
+      <button class="btn" id="r-copy-clear" disabled title="Copy, then start the next report from now so reports never overlap">Copy and clear recorded reports</button>
       <select id="r-window" title="Which logs to download">
         <option value="reset">Logs since the last reset</option>
         <option value="15m">Logs from the last 15 minutes</option>
@@ -507,11 +508,25 @@ async function showDebugReport() {
     $("r-text").value = report;
     $("r-state").textContent = `Errors recorded since ${data.since ? new Date(data.since * 1000).toLocaleString() : "the start of the logs (last 7 days)"}.`;
     $("r-copy").disabled = false;
+    $("r-copy-clear").disabled = false;
   }
-  $("r-copy").onclick = async () => {
+  async function copyReport() {
     try { await navigator.clipboard.writeText(report); }
     catch (e) { $("r-text").select(); document.execCommand("copy"); }  // plain-HTTP pages may lack the clipboard API
+  }
+  $("r-copy").onclick = async () => {
+    await copyReport();
     toast("Debug report copied");
+  };
+  // Clearing after copying means the next report only holds errors that happened after this one.
+  $("r-copy-clear").onclick = async () => {
+    await copyReport();
+    try {
+      await api("debug/reset", {method: "POST"});
+      $("r-copy-clear").disabled = true;
+      $("r-state").textContent = "Copied. Recorded errors cleared: the next report starts from now.";
+      toast("Copied; recorded errors cleared");
+    } catch (e) { toast("Copied, but could not clear: " + e.message); }
   };
   // Full logs go in a file; the prompt then points to it instead of carrying log excerpts.
   $("r-logs").onclick = async () => {

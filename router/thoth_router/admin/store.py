@@ -52,7 +52,11 @@ def load_catalog(paths: Paths) -> dict[str, dict[str, Any]]:
 
 
 def provider_offers(spec: dict[str, Any], provider: Provider) -> dict[str, str]:
-    return provider.offers or dict(spec.get("offers") or {})
+    if provider.offers:
+        return provider.offers
+    # Template offers can list candidates; take the first this provider has.
+    from .discover import remap_offers
+    return remap_offers(spec.get("offers") or {}, plan_models(spec, provider))
 
 
 def test_model(spec: dict[str, Any], provider: Provider) -> str:

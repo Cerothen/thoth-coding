@@ -12,13 +12,13 @@ plans:
   plus: [gpt-5.6-terra, gpt-6-luna]
   pro: [gpt-5.6-terra, gpt-6-luna]
 default_plan: plus
+# opus/sonnet/haiku mean Claude models, so GPT only serves the role aliases.
+# Each lists models in order of preference; the first one the plan has wins.
 offers:
-  opus: gpt-5.6-terra
-  sonnet: gpt-5.6-terra
-  thoth-single-file: gpt-5.6-terra
-  thoth-multi-file: gpt-5.6-terra
-  thoth-review: gpt-5.6-terra
-  thoth-research: gpt-5.6-terra
-  gpt: gpt-5.6-terra
+  thoth-single-file: [gpt-5.6-terra, gpt-6-luna]
+  thoth-multi-file: [gpt-5.6-terra, gpt-6-luna]
+  thoth-review: [gpt-5.6-terra, gpt-6-luna]
+  thoth-research: [gpt-5.6-terra, gpt-6-luna]
+  gpt: [gpt-5.6-terra, gpt-6-luna]
 model_filter: "^(gpt|o[0-9]|codex)"
 test_model: gpt-6-luna

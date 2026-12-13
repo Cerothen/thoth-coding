@@ -31,6 +31,7 @@ comp_cliproxyapi_configure() {
 
   CLIPROXY_BIN="$(current_link cliproxyapi)/cli-proxy-api" \
     install_unit thoth-cliproxyapi.service CLIPROXY_BIN
+  install_unit_dropins
   enable_and_restart thoth-cliproxyapi
 }
 

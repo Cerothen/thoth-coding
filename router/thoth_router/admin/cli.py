@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import time
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -62,12 +63,32 @@ def _oauth_login(paths: Paths, spec: dict[str, Any], unattended: bool) -> list[s
     process.wait()
     if process.returncode != 0:
         raise AdminError(f"login exited with code {process.returncode}", "re-run it, or check the CLIProxyAPI docs for this provider")
-    after = set(os.listdir(paths.cliproxy_auth_dir))
-    created = sorted(after - before)
+    created = _new_credential_files(paths.cliproxy_auth_dir, before)
     if not created:
         raise AdminError("login finished but no new credential file appeared",
                          f"check {paths.cliproxy_auth_dir}; if the account was already logged in, remove it first")
     return created
+
+
+def _new_credential_files(auth_dir: Path, before: set[str], wait_seconds: float = 5.0) -> list[str]:
+    """New *.json files the login wrote, once they hold JSON: a login can leave
+    a lock or temporary file beside the credential, or finish writing a moment late."""
+    deadline = time.monotonic() + wait_seconds
+    while True:
+        created, pending = [], False
+        for name in sorted(set(os.listdir(auth_dir)) - before):
+            if not name.endswith(".json"):
+                continue
+            try:
+                if isinstance(json.loads((auth_dir / name).read_text()), dict):
+                    created.append(name)
+                    continue
+            except (OSError, ValueError):
+                pass
+            pending = True
+        if not pending or time.monotonic() >= deadline:
+            return created
+        time.sleep(0.5)
 
 
 def deliver_callback(pasted: str) -> str:
@@ -245,7 +266,7 @@ def _pick_models(paths: Paths, provider: Provider, spec: dict[str, Any], interac
     preferred = list((spec.get("plans") or {}).get(provider.plan, []))
     chosen = discover.choose(available, discover.preselect(available, preferred), interactive)
     provider.models = chosen
-    provider.offers = discover.remap_offers(dict(spec.get("offers") or {}), chosen)
+    provider.offers = discover.remap_offers(spec.get("offers") or {}, chosen)
     print(f"Using {len(chosen)} model(s): {', '.join(chosen)}")
     if provider.offers:
         print("Router aliases: " + ", ".join(f"{a} -> {m}" for a, m in sorted(provider.offers.items())))

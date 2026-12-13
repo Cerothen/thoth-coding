@@ -6,9 +6,19 @@ All user-facing changes are recorded here. Releases use `YY.MM.DDHHmm` (UTC) ver
 
 ### NEW
 
+- Debug popup: "Copy and clear recorded reports" copies the report and starts the next one from now, so reports never overlap.
+
 ### IMPROVED
 
+- Provider templates offer role aliases as ordered candidate lists; a model you chose that matches no candidate no longer takes an alias it does not fit (ChatGPT no longer claims `opus`/`sonnet`, Claude's `thoth-specialist` no longer falls to Haiku).
+- With equal tier and weight, the provider added first keeps an alias.
+
 ### FIXED
+
+- `thoth provider add` no longer crashes when a login leaves an empty or non-JSON auth file; such files are ignored and the credential check reports them with the reauth command.
+- The model picker accepts `*` as its prompt suggests.
+- CLIProxyAPI no longer warns that it cannot create its `static` directory.
+- The debug report no longer flags the credential check's status table (`LAST ERROR` header) and normal start/finish lines as errors.
 
 ## [26.12.131639]
 

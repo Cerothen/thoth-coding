@@ -67,3 +67,13 @@ def test_os_errors_are_caught_even_without_an_error_level():
 
 def test_clean_exits_are_not_errors():
     assert logscan.summarize(journal(("systemd", "Main process exited, code=exited, status=0/SUCCESS", 6))) == ""
+
+
+def test_authalert_status_table_is_not_an_error():
+    text = logscan.summarize(journal(
+        ("thoth", "NAME          STATE   EXPIRES   LAST ERROR", 6),
+        ("thoth", "claude        ok      12d       -", 6),
+        ("systemd", "thoth-authalert.service: Deactivated successfully.", 6),
+        ("systemd", "Finished thoth-authalert.service - Thoth credential check.", 6),
+    ))
+    assert text == ""

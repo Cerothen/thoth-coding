@@ -102,7 +102,10 @@ def build_cliproxy_config(paths: Paths, providers: list[Provider], catalog: dict
 
 
 def build_routes(providers: list[Provider], catalog: dict[str, Any], aliases_spec: dict[str, Any]) -> dict[str, Any]:
-    ordered = sorted((p for p in providers if p.enabled), key=lambda p: (p.tier, -p.weight, p.name))
+    # Ties on tier and weight go to the provider added first (its place in
+    # providers.yaml), so a newly added account never silently takes over.
+    position = {p.name: index for index, p in enumerate(providers)}
+    ordered = sorted((p for p in providers if p.enabled), key=lambda p: (p.tier, -p.weight, position[p.name]))
     aliases: dict[str, Any] = {}
     for alias_name, alias_spec in (aliases_spec.get("aliases") or {}).items():
         targets: list[dict[str, Any]] = []

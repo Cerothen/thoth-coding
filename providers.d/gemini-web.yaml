@@ -10,7 +10,8 @@ plans:
   plus: [gemini-4-hydrogen, gemini-4-hydrogen-flash]
 default_plan: plus
 # Tool calling is prompt-emulated: use for chat and research, not coding agents.
+# Model names differ per account: "*" falls back to the first model you pick.
 offers:
-  thoth-research: gemini-4-hydrogen
-  gemini-web: gemini-4-hydrogen
+  thoth-research: [gemini-4-hydrogen, "*"]
+  gemini-web: [gemini-4-hydrogen, "*"]
 test_model: gemini-4-hydrogen-flash

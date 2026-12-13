@@ -98,7 +98,7 @@ def preselect(available: list[str], preferred: list[str]) -> list[str]:
 def parse_selection(answer: str, available: list[str], default: list[str]) -> list[str]:
     """'' keeps the default, 'all' takes everything, '1,3-5' picks by number."""
     answer = answer.strip().lower()
-    if not answer:
+    if not answer or answer == "*":
         return default
     if answer in ("a", "all"):
         return list(available)
@@ -126,7 +126,7 @@ def choose(available: list[str], default: list[str], interactive: bool,
     for index, model in enumerate(available, 1):
         print(f"  {'*' if model in default else ' '} {index:>2}) {model}", file=out)
     while True:
-        answer = ask("Use which? Enter keeps the * ones, 'all', or numbers like 1,3-5: ")
+        answer = ask("Use which? Enter (or *) keeps the * ones, 'all', or numbers like 1,3-5: ")
         try:
             picked = parse_selection(answer, available, default)
         except ValueError as exc:
@@ -137,13 +137,29 @@ def choose(available: list[str], default: list[str], interactive: bool,
         print("  pick at least one model", file=out)
 
 
-def remap_offers(offers: dict[str, str], chosen: list[str]) -> dict[str, str]:
-    """Keeps each router alias on its template model when chosen, otherwise
-    moves it to the most similar chosen model (e.g. a renamed release)."""
+def _stem(model: str) -> str:
+    """A model's family without version numbers: gpt-5.6-terra -> gpt-terra."""
+    return re.sub(r"-+", "-", re.sub(r"[\d.]+", "", model)).strip("-")
+
+
+def remap_offers(offers: dict[str, Any], chosen: list[str]) -> dict[str, str]:
+    """Router alias -> model, from the template's offers and the chosen models.
+
+    A template offer is one model or a list in order of preference. The first
+    chosen one wins ("*" = the first chosen model); else a chosen model of the
+    same family (a newer release of it); else the alias is left out, rather than handed to an unrelated model
+    (a Fable alias must not quietly become Haiku)."""
     mapped = {}
-    for alias, model in offers.items():
-        if model in chosen:
+    for alias, wanted in offers.items():
+        candidates = [wanted] if isinstance(wanted, str) else list(wanted or [])
+        # "*" stands for the first chosen model (for providers whose model
+        # names differ per account, like Gemini Web).
+        model = next((m for m in candidates if m in chosen or (m == "*" and chosen)), None)
+        if model == "*":
+            model = chosen[0]
+        if model is None:
+            stems = {_stem(m) for m in candidates if m != "*"}
+            model = next((m for m in chosen if _stem(m) in stems), None)
+        if model:
             mapped[alias] = model
-        elif chosen:
-            mapped[alias] = (difflib.get_close_matches(model, chosen, n=1, cutoff=0.0) or chosen)[0]
     return mapped
