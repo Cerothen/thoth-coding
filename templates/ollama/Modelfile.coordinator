@@ -3,3 +3,5 @@ FROM {{OLLAMA_COORDINATOR_BASE}}
 PARAMETER num_ctx {{OLLAMA_CTX}}
 PARAMETER temperature 0
 PARAMETER top_p 0.9
+# CPUs this LXC may use (Ollama counts the host's cores and oversubscribes).
+PARAMETER num_thread {{OLLAMA_THREADS}}

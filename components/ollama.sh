@@ -168,12 +168,30 @@ ask_ollama_model() {
   state_set ollama base_model "$answer"
 }
 
+# CPUs this container may really use: the cpuset (nproc) capped by a cgroup
+# CPU quota. Ollama reads the host's core count, which in an LXC can be far
+# more (32 threads on 8 allowed CPUs), and then oversubscribes them.
+ollama_threads() {
+  local cpus quota period
+  cpus="$(nproc 2>/dev/null || echo 4)"
+  if [[ -r /sys/fs/cgroup/cpu.max ]] && read -r quota period < /sys/fs/cgroup/cpu.max && [[ "$quota" =~ ^[0-9]+$ && "$period" -gt 0 ]]; then
+    quota=$(( (quota + period - 1) / period ))
+    (( quota > 0 && quota < cpus )) && cpus="$quota"
+  fi
+  printf '%s' "$cpus"
+}
+
+# Renders the Modelfile and (re)creates the coordinator when it changed.
+# `ollama create` reuses the pulled weights, so this takes seconds.
 ollama_build_coordinator() {
-  local ctx="$1" modelfile="$THOTH_ETC/ollama/Modelfile.coordinator"
-  OLLAMA_COORDINATOR_BASE="$(ollama_base_model)" OLLAMA_CTX="$ctx" \
+  local ctx="$1" force="${2:-1}" modelfile="$THOTH_ETC/ollama/Modelfile.coordinator" before=""
+  [[ -f "$modelfile" ]] && before="$(cat "$modelfile")"
+  OLLAMA_COORDINATOR_BASE="$(ollama_base_model)" OLLAMA_CTX="$ctx" OLLAMA_THREADS="$(ollama_threads)" \
     render_template "$THOTH_HOME/templates/ollama/Modelfile.coordinator" "$modelfile" \
-    OLLAMA_COORDINATOR_BASE OLLAMA_CTX
-  run_step ollama create "$COORDINATOR_MODEL" -f "$modelfile"
+    OLLAMA_COORDINATOR_BASE OLLAMA_CTX OLLAMA_THREADS
+  if [[ "$force" == "1" ]] || is_dry_run || [[ "$(cat "$modelfile")" != "$before" ]]; then
+    run_step ollama create "$COORDINATOR_MODEL" -f "$modelfile"
+  fi
 }
 
 # One-token request so the model loads, then reports where it landed.
@@ -242,7 +260,9 @@ ollama_resume_fit() {
   systemctl is-active --quiet thoth-ollama || systemctl restart thoth-ollama
   wait_for_http "$OLLAMA_URL/api/version" 60 || return 1
   ollama list 2>/dev/null | awk '{print $1}' | grep -q "^${COORDINATOR_MODEL}:" || return 1
-  log_info "[ollama] keeping the proven fit: ${ctx} tokens, ${kv} KV cache"
+  # A release can change the Modelfile (e.g. the thread count): rebuild only then.
+  ollama_build_coordinator "$ctx" 0 || return 1
+  log_info "[ollama] keeping the proven fit: ${ctx} tokens, ${kv} KV cache, $(ollama_threads) CPU threads"
 }
 
 comp_ollama_verify() {

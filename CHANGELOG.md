@@ -6,6 +6,16 @@ All user-facing changes are recorded here. Releases use `YY.MM.DDHHmm` (UTC) ver
 
 ### NEW
 
+### IMPROVED
+
+### FIXED
+
+- Ollama ran 32 CPU threads on an LXC allowed 8 (it counts the host's cores): the coordinator's Modelfile now sets `num_thread` from the CPUs the container may use (cpuset and cgroup quota), and updates rebuild it when that changes.
+
+## [26.12.131944]
+
+### NEW
+
 - Thoth MCP tab shows whether Claude Code has the `thoth` server (with the current key) and has a Register now button; `thoth doctor` reports it too.
 
 ### IMPROVED
