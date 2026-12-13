@@ -10,6 +10,14 @@ All user-facing changes are recorded here. Releases use `YY.MM.DDHHmm` (UTC) ver
 
 ### FIXED
 
+## [26.12.131946]
+
+### NEW
+
+### IMPROVED
+
+### FIXED
+
 - Ollama ran 32 CPU threads on an LXC allowed 8 (it counts the host's cores): the coordinator's Modelfile now sets `num_thread` from the CPUs the container may use (cpuset and cgroup quota), and updates rebuild it when that changes.
 
 ## [26.12.131944]
