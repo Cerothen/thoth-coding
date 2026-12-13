@@ -39,9 +39,11 @@ Install and health
   install [--profile minimal|full] [--components a,b] [--skip c] [--repair]
           [--dry-run] [--unattended] [--bind <LAN IP>] [--dev-user <name>]
           [--no-gpu] [--install-nvidia-userspace] [--skip-preflight] [--no-system-upgrade]
+          [--keep-alive 5m|15m|30m|60m|forever]   (default 30m)
           Safe to re-run at any point: it resumes where it stopped.
   doctor                     health table for every component
   status                     versions and service states
+  ollama keep-alive [5m|15m|30m|60m|forever]   how long the model stays in VRAM
   logs <service>             follow a service's journal
   restart <service>          restart one service
 
@@ -78,7 +80,7 @@ admin() {
 }
 
 cmd_install() {
-  local profile="full" only="" skip="" force=0 skip_preflight=0 nvidia_userspace=0 upgrade_system=1
+  local profile="full" only="" skip="" force=0 skip_preflight=0 nvidia_userspace=0 upgrade_system=1 keep_alive=""
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --profile) profile="$2"; shift 2 ;;
@@ -93,6 +95,7 @@ cmd_install() {
       --install-nvidia-userspace) nvidia_userspace=1; shift ;;
       --skip-preflight) skip_preflight=1; shift ;;
       --no-system-upgrade) upgrade_system=0; shift ;;
+      --keep-alive) keep_alive="$2"; shift 2 ;;
       *) die "unknown install option: $1" "see: thoth --help" ;;
     esac
   done
@@ -112,6 +115,11 @@ cmd_install() {
 
   load_versions
   load_components
+  if [[ -n "$keep_alive" ]]; then
+    keep_alive="$(normalize_keep_alive "$keep_alive")" \
+      || die "unknown --keep-alive value" "choose one of: ${OLLAMA_KEEP_ALIVE_CHOICES[*]}"
+    state_set ollama keep_alive "$keep_alive"
+  fi
   [[ "$nvidia_userspace" == "1" ]] && install_nvidia_userspace
   if [[ "$skip_preflight" == "0" ]]; then
     if is_dry_run; then
@@ -181,7 +189,7 @@ cmd_doctor() {
   fi
   local ctx
   ctx="$(state_get ollama context)"
-  [[ -n "$ctx" ]] && echo "Coordinator context: $ctx"
+  [[ -n "$ctx" ]] && echo "Coordinator context: $ctx, kept loaded $(keep_alive_setting) after the last request"
   return "$failed"
 }
 
@@ -223,6 +231,14 @@ main() {
     restart) require_root; systemctl restart "thoth-${1:?service name}" ;;
     provider|notify|key|render) require_root; admin "$command" "$@" ;;
     auth) require_root; admin provider reauth "$@" ;;
+    ollama)
+      [[ "${1:-}" == "keep-alive" ]] || die "usage: thoth ollama keep-alive [5m|15m|30m|60m|forever]"
+      shift
+      [[ $# -gt 0 ]] && require_root
+      load_versions
+      load_components
+      cmd_ollama_keep_alive "$@"
+      ;;
     update) require_root; cmd_update "$@" ;;
     rollback) require_root; cmd_rollback "$@" ;;
     uninstall) cmd_uninstall "$@" ;;

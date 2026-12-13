@@ -40,3 +40,25 @@ teardown() { teardown_thoth_env; }
   THOTH_ADMIN="$TEST_ROOT/none" run "$THOTH_HOME/bin/thoth" provider list
   [ "$status" -ne 0 ]
 }
+
+@test "keep-alive defaults to 30m and accepts only the listed choices" {
+  run "$THOTH_HOME/bin/thoth" ollama keep-alive
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"30m"* ]]
+  run "$THOTH_HOME/bin/thoth" install --dry-run --keep-alive 2h
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"unknown --keep-alive"* ]]
+}
+
+@test "keep-alive maps to Ollama's own syntax" {
+  export THOTH_VERSION=test
+  source "$THOTH_HOME/lib/common.sh"
+  source "$THOTH_HOME/lib/components.sh"
+  load_versions
+  load_components
+  [ "$(keep_alive_for_ollama)" = "30m" ]
+  state_set ollama keep_alive "$(normalize_keep_alive 1h)"
+  [ "$(keep_alive_setting)" = "60m" ]
+  state_set ollama keep_alive forever
+  [ "$(keep_alive_for_ollama)" = "-1" ]
+}

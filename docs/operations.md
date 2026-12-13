@@ -33,6 +33,13 @@ The installer tries 64K context with a q8_0 KV cache and keeps it only if
 `ollama ps` shows 100% GPU, then falls back to 48K, q4_0 KV, and finally 32K.
 `thoth doctor` shows the result; `thoth update --models` re-runs the check.
 
+## Keeping the model loaded
+
+The coordinator unloads from VRAM 30 minutes after its last request; the next
+request waits a few seconds while it loads again. Change it with
+`thoth ollama keep-alive 5m|15m|30m|60m|forever` (or `--keep-alive` at install).
+`thoth ollama keep-alive` with no value shows the current setting.
+
 ## Credential alerts
 
 `thoth-credcheck.timer` runs `thoth provider test --all` daily at 08:00 and at
