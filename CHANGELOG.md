@@ -6,6 +6,14 @@ All user-facing changes are recorded here. Releases use `YY.MM.DDHHmm` (UTC) ver
 
 ### NEW
 
+### IMPROVED
+
+### FIXED
+
+## [26.12.132337]
+
+### NEW
+
 - Gemini Web browser sign-in: sign in to Google once in a browser thoth keeps (Hub: Sign in with browser, shown on the virtual screen; CLI: `thoth provider browser-login <name>`). When Google refuses the cookies, thoth takes fresh ones from that browser by itself, at most once a day per provider (`thoth provider cookie-refresh`, Hub: Refresh cookies).
 
 ### IMPROVED
