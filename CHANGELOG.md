@@ -5,6 +5,16 @@ All user-facing changes are recorded here. Releases use `YY.MM.DDHHmm` (UTC) ver
 ## [Unreleased]
 
 ### NEW
+
+### IMPROVED
+
+### FIXED
+- The pre-flight disk check counts space thoth already uses (from an earlier or interrupted run) as available, so re-runs no longer fail on free space.
+- The pre-flight port check accepts ports held by thoth's own processes in any state (restarting, failed, or left over from an interrupted run) and only fails for other programs.
+
+## [26.12.130450]
+
+### NEW
 - Ollama keep-alive choice: `--keep-alive 5m|15m|30m|60m|forever` at install (asked interactively), and `thoth ollama keep-alive <choice>` to change it later. Default is 30m.
 
 ### IMPROVED

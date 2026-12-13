@@ -48,6 +48,13 @@ if [[ ",$components," == *",open-webui,"* ]]; then
 fi
 echo "::endgroup::"
 
-echo "::group::second run is a no-op that still passes"
-in_box thoth install "${install_args[@]}"
+echo "::group::second run, with pre-flight, while every service is still running"
+# Real pre-flight on a re-run: ports are held by thoth, Ollama is loaded and
+# the disk holds thoth's earlier downloads. Limits are lowered for the runner.
+preflight_args=()
+for arg in "${install_args[@]}"; do
+  [[ "$arg" == "--skip-preflight" ]] || preflight_args+=("$arg")
+done
+docker exec -e THOTH_VERSIONS_OVERRIDE="${THOTH_VERSIONS_OVERRIDE:-}" \
+  -e PREFLIGHT_MIN_DISK_GB=1 -e PREFLIGHT_MIN_RAM_GB=1 "$name" thoth install "${preflight_args[@]}"
 echo "::endgroup::"
