@@ -8,7 +8,12 @@ All user-facing changes are recorded here. Releases use `YY.MM.DDHHmm` (UTC) ver
 
 ### IMPROVED
 
+- CI loads Gemini-FastAPI the way its service does (its user, working directory and rendered settings) on every distro, and checks its restart limit is installed.
+
 ### FIXED
+
+- Gemini-FastAPI no longer fails at start with `Read-only file system: 'data'`: its conversation store and media now live in `/var/lib/thoth/gemini-fastapi`.
+- The Gemini-FastAPI restart limit now also reaches installs updated from an older release.
 
 ## [26.12.131527]
 

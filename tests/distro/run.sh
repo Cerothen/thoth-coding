@@ -58,6 +58,14 @@ in_box curl -fsS -H "authorization: Bearer $key" http://127.0.0.1:4000/v1/chat/c
 if [[ ",$components," == *",gemini-fastapi,"* ]]; then
   in_box /opt/thoth/gemini-fastapi/current/.venv/bin/python -c 'import sys; assert sys.version_info >= (3, 13), sys.version; print(sys.version)'
 fi
+if [[ ",$components," == *",gemini-fastapi,"* ]]; then
+  # No cookies in CI, so the service stays off; still load the app the way the
+  # unit runs it (its user, its working directory, the rendered env) to catch
+  # start-up errors such as writes into the read-only install dir.
+  in_box bash -c 'cd /opt/thoth/gemini-fastapi/current && set -a && . /etc/thoth/env/gemini-fastapi.env && set +a \
+    && runuser -u thoth-gemini -- .venv/bin/python -c "import app.main; print(\"gemini-fastapi imports ok\")"'
+  in_box systemctl cat thoth-gemini-fastapi | grep -q StartLimitBurst
+fi
 if [[ ",$components," == *",open-webui,"* ]]; then
   in_box curl -fsS http://127.0.0.1:3000/health
 fi

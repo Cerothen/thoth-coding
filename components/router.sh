@@ -115,6 +115,10 @@ CLIPROXY_KEY=$(secret_get_or_create CLIPROXY_CLIENT_KEY)
 THOTH_HUB_AGENT_SOCKET=/run/thoth-hub/agent.sock
 THOTH_HUB_STATIC=$(current_link router)/static" 600 || true
 
+  # Router is updated by every release, so this also brings new unit drop-ins
+  # to components whose version did not change (older updaters lack the call).
+  install_unit_dropins
+
   # First render: routes.yaml, CLIProxyAPI config and hub data.
   run_step "$THOTH_ADMIN_BIN" render
 

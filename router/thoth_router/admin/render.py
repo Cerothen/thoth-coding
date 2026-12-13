@@ -157,6 +157,9 @@ def build_gemini_env(paths: Paths, providers: list[Provider], secrets: dict[str,
         "CONFIG_SERVER__PORT=8000",
         f"CONFIG_SERVER__API_KEY={secrets.get('GEMINI_FASTAPI_KEY', '')}",
         f"GEMINI_COOKIE_PATH={paths.var / 'gemini-fastapi' / 'cache'}",
+        # Its defaults are relative to the working directory, the read-only install dir.
+        f"CONFIG_STORAGE__PATH={paths.var / 'gemini-fastapi' / 'lmdb'}",
+        f"CONFIG_STORAGE__MEDIA_PATH={paths.var / 'gemini-fastapi' / 'media'}",
     ]
     index = 0
     for provider in providers:

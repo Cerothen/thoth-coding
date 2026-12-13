@@ -93,6 +93,7 @@ def test_gemini_web_cookies_render_env(admin, thoth_dirs, tmp_path):
     env = thoth_dirs.gemini_env.read_text()
     assert 'CONFIG_GEMINI__CLIENTS__0__COOKIES="__Secure-1PSID=AAA; __Secure-1PSIDTS=BBB"' in env
     assert "SECURE_1PSID" not in env
+    assert f"CONFIG_STORAGE__MEDIA_PATH={thoth_dirs.var}/gemini-fastapi/media" in env
     assert "CONFIG_SERVER__HOST=127.0.0.1" in env
     config = yaml.safe_load(thoth_dirs.cliproxy_config.read_text())
     compat = config["api-keys"]["openai-compatibility"][0]
