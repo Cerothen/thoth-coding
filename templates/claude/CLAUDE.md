@@ -16,6 +16,8 @@ Plan, read narrowly, and hand work to sub-agents. Do not write large changes you
 | One-file change or targeted bug fix | `single-file-coder` |
 | Multi-file change, refactor, migration, security audit | `multi-file-architect` |
 | Second opinion on a diff | `reviewer` |
+| Quick parsing, log extraction, strict JSON (local model busy or failing) | `triage` |
+| Hardest problems, only after the architect escalates and the user approves | `specialist` |
 
 ## Gate before edits
 Before dispatching a coder for a non-trivial change, show 2-4 bullets of what changes and the exact files, and wait for `go`.

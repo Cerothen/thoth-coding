@@ -293,3 +293,12 @@ def test_gemini_live_test_reports_why_the_service_is_down(monkeypatch):
     ok, detail = credcheck.live_test(provider, spec, {}, sleep=lambda s: None)
     assert not ok
     assert "Google refused the cookies of gweb" in detail and "reauth gweb" in detail
+
+
+def test_shipped_subagents_have_valid_yaml_front_matter():
+    # Claude Code skips an agent whose front matter does not parse.
+    from pathlib import Path
+    for path in (Path(__file__).parents[2] / "templates" / "claude" / "agents").glob("*.md"):
+        header = path.read_text().split("---")[1]
+        meta = yaml.safe_load(header)
+        assert meta["name"] == path.stem and meta["description"] and meta["model"], path.name

@@ -6,9 +6,18 @@ All user-facing changes are recorded here. Releases use `YY.MM.DDHHmm` (UTC) ver
 
 ### NEW
 
+- Hub tabs: Overview (default), Providers, Services, Routing and usage, Sub-agents, MCP, Clients, Updates and alerts. The tab is kept in the address (#providers etc.), and tabs with problems show a count.
+- Overview dashboard: services, providers, 24 h requests and errors, GPU memory, sub-agents, MCP health and release at a glance, a "Needs attention" list with one-click fixes, and links to every service.
+- Hub Sub-agents tab: list Claude Code's sub-agents with the model alias each uses and where that alias routes now; edit description, model, tool limits and prompt; add, remove, reset to thoth's version; and chat with an agent (its prompt and model, through the router as Claude Code would).
+- Two more sub-agents, covering the rest of the original set: `triage` (fast read-only parsing on `haiku`) and `specialist` (hardest problems on `thoth-specialist`, only after an approved escalation).
+
 ### IMPROVED
 
+- thoth updates no longer overwrite sub-agents edited in the Hub, or bring back ones removed there.
+
 ### FIXED
+
+- The `lookup` sub-agent's description was not valid YAML, so Claude Code could skip it.
 
 ## [26.12.131628]
 

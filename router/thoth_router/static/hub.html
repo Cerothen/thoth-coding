@@ -75,6 +75,18 @@
     background:var(--bg); color:var(--text); font:inherit; }
   textarea.report { width:100%; height:55vh; resize:vertical; padding:10px; border-radius:8px; border:1px solid var(--line);
                     background:var(--term); color:#d7dae0; font:12px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; }
+  nav.tabs { display:flex; flex-wrap:wrap; gap:4px; border-bottom:1px solid var(--line); margin:4px 0 14px; position:sticky; top:0;
+             background:var(--bg); z-index:5; padding-top:6px; }
+  nav.tabs button { background:none; border:0; border-bottom:2px solid transparent; color:var(--muted, #9aa3b2); padding:8px 12px;
+                    font:inherit; cursor:pointer; }
+  nav.tabs button.active { color:var(--text); border-bottom-color:var(--ok); }
+  nav.tabs .badge { display:inline-block; min-width:1.4em; margin-left:5px; padding:0 5px; border-radius:9px; font-size:11px;
+                    background:#c0392b; color:#fff; text-align:center; }
+  section.tab[hidden] { display:none; }
+  .stats .card { text-align:left; cursor:pointer; }
+  .stats .big { font-size:28px; font-weight:600; margin:4px 0; }
+  .attention-item { display:flex; gap:10px; align-items:center; padding:8px 10px; border:1px solid var(--line); border-radius:8px; margin-bottom:6px; }
+  .attention-item .grow { flex:1; }
   #vnc { height:68vh; background:#000; border-radius:8px; overflow:hidden; }
   #terminal { height:62vh; background:#000; border-radius:8px; padding:6px; }
 </style>
@@ -90,15 +102,39 @@
 </header>
 <div id="toast" hidden></div>
 <main>
+  <nav class="tabs" id="tabs">
+    <button data-tab="overview">Overview</button>
+    <button data-tab="providers">Providers</button>
+    <button data-tab="services">Services</button>
+    <button data-tab="routing">Routing and usage</button>
+    <button data-tab="agents">Sub-agents</button>
+    <button data-tab="mcp">MCP</button>
+    <button data-tab="clients">Clients</button>
+    <button data-tab="updates">Updates and alerts</button>
+  </nav>
+
+  <section class="tab" data-tab="overview">
+    <div class="grid stats" id="overview-stats"></div>
+    <h2>Needs attention</h2>
+    <div id="attention"><p class="muted">loading…</p></div>
+    <h2>Open</h2>
+    <div class="strip" id="quick-links"></div>
+  </section>
+
+  <section class="tab" data-tab="providers">
   <h2>Providers <button class="btn primary" id="add-provider">Add provider</button></h2>
   <div class="strip" id="cred-counts"></div>
   <p class="muted" id="cred-checked"></p>
   <table><thead><tr><th>Provider</th><th>Type</th><th>Tier</th><th>Expires / age</th><th>Last OK test</th><th>Last error</th><th>Actions</th></tr></thead>
   <tbody id="creds"></tbody></table>
+  </section>
 
+  <section class="tab" data-tab="services">
   <h2>Services</h2>
   <div class="grid" id="services"></div>
+  </section>
 
+  <section class="tab" data-tab="routing">
   <h2>Models and routing</h2>
   <p class="muted" id="gpu"></p>
   <table><thead><tr><th>Alias</th><th>Target chain (first answer wins)</th><th>Purpose</th></tr></thead>
@@ -107,7 +143,16 @@
   <h2>Usage, last 24 h</h2>
   <table><thead><tr><th>Alias</th><th>Provider</th><th>Requests</th><th>Tokens in / out</th><th>Errors</th><th>Avg latency</th><th>Escalations</th></tr></thead>
   <tbody id="usage"></tbody></table>
+  </section>
 
+  <section class="tab" data-tab="agents">
+  <h2>Sub-agents (Claude Code) <button class="btn primary" id="agent-add">Add sub-agent</button></h2>
+  <p class="muted">The coordinator hands work to these. Each one's model is a router alias, so it follows your providers.</p>
+  <table><thead><tr><th>Agent</th><th>Model</th><th>Tools</th><th>State</th><th>Actions</th></tr></thead>
+  <tbody id="agents"><tr><td colspan="5" class="muted">loading…</td></tr></tbody></table>
+  </section>
+
+  <section class="tab" data-tab="mcp">
   <h2>MCP servers (Claude Code)
     <button class="btn" id="mcp-check">Check health</button>
     <button class="btn primary" id="mcp-add">Add MCP server</button>
@@ -115,12 +160,17 @@
   <p class="muted" id="mcp-note">Started by each Claude Code session for itself; health is Claude Code's own check.</p>
   <table><thead><tr><th>Server</th><th>Type</th><th>Status</th><th>Runs</th><th>Actions</th></tr></thead>
   <tbody id="mcp"><tr><td colspan="5" class="muted">loading…</td></tr></tbody></table>
+  </section>
 
+  <section class="tab" data-tab="clients">
   <h2>Connect a client <button class="btn" id="manage-keys">Manage keys</button></h2>
   <div class="grid" id="setup"></div>
+  </section>
 
+  <section class="tab" data-tab="updates">
   <h2>Updates and alerts</h2>
   <div class="grid" id="ops"></div>
+  </section>
 </main>
 <div id="modal-root"></div>
 <script>
@@ -492,20 +542,24 @@ async function showDebugReport() {
 
 // ---------- chat with one provider's models (history lives only in this popup) ----------
 
-async function openChat(provider) {
-  const modal = openModal(`Chat with ${provider}`, `
+// One chat popup for providers and sub-agents. opts: title, note, models (list or
+// null for none), url, extra (fields added to each request body).
+async function openChatWindow({title, note, loadModels = null, url, extra = {}}) {
+  const modal = openModal(title, `
     <div class="actions" style="margin-top:0">
-      <label>Model <select id="ch-model"><option>loading…</option></select></label>
+      ${loadModels ? `<label>Model <select id="ch-model"><option>loading…</option></select></label>` : ""}
       <button class="btn" id="ch-clear">New chat</button></div>
-    <div class="chat-log" id="ch-log"><p class="muted">Messages go through CLIProxyAPI to ${esc(provider)} only (no router fallback). Nothing is saved.</p></div>
+    <div class="chat-log" id="ch-log"><p class="muted">${note} Nothing is saved.</p></div>
     <div class="chat-input"><textarea id="ch-text" placeholder="Message (Enter sends, Shift+Enter for a new line)"></textarea>
       <button class="btn primary" id="ch-send">Send</button></div>`, {wide: true, onClose: () => controller && controller.abort()});
   const $ = id => modal.element.querySelector("#" + id);
   let history = [], controller = null;
-  try {
-    const {models} = await api("chat/models?provider=" + encodeURIComponent(provider));
-    $("ch-model").innerHTML = models.map(m => `<option>${esc(m)}</option>`).join("") || "<option value=''>no models</option>";
-  } catch (e) { $("ch-model").innerHTML = "<option value=''>error</option>"; bubble("error", e.message); }
+  if (loadModels) {
+    try {
+      const models = await loadModels();
+      $("ch-model").innerHTML = models.map(m => `<option>${esc(m)}</option>`).join("") || "<option value=''>no models</option>";
+    } catch (e) { $("ch-model").innerHTML = "<option value=''>error</option>"; bubble("error", e.message); }
+  }
 
   function bubble(role, text) {
     const el = document.createElement("div");
@@ -521,7 +575,7 @@ async function openChat(provider) {
 
   async function send() {
     const text = $("ch-text").value.trim();
-    if (!text || controller || !$("ch-model").value) return;
+    if (!text || controller || (loadModels && !$("ch-model").value)) return;
     $("ch-text").value = "";
     history.push({role: "user", content: text});
     bubble("user", text);
@@ -530,9 +584,9 @@ async function openChat(provider) {
     controller = new AbortController();
     $("ch-send").disabled = true;
     try {
-      const response = await fetch("hub/api/chat/stream", {method: "POST", signal: controller.signal,
-        headers: {"x-thoth-hub": "1", "content-type": "application/json"},
-        body: JSON.stringify({provider, model: $("ch-model").value, messages: history})});
+      const body = {...extra, messages: history, ...(loadModels ? {model: $("ch-model").value} : {})};
+      const response = await fetch(url, {method: "POST", signal: controller.signal,
+        headers: {"x-thoth-hub": "1", "content-type": "application/json"}, body: JSON.stringify(body)});
       if (!response.ok) throw new Error((await response.json().catch(() => ({}))).detail || `HTTP ${response.status}`);
       // OpenAI-style server-sent events: "data: {...}" lines, ending with "data: [DONE]".
       const reader = response.body.getReader(), decoder = new TextDecoder();
@@ -570,6 +624,99 @@ async function openChat(provider) {
       $("ch-text").focus();
     }
   }
+}
+
+function openChat(provider) {
+  return openChatWindow({
+    title: `Chat with ${provider}`,
+    note: `Messages go through CLIProxyAPI to ${esc(provider)} only (no router fallback).`,
+    loadModels: async () => (await api("chat/models?provider=" + encodeURIComponent(provider))).models,
+    url: "hub/api/chat/stream", extra: {provider}});
+}
+
+// ---------- Claude Code sub-agents ----------
+
+let agentState = null;
+async function loadAgents() {
+  try {
+    agentState = await api("agents");
+    renderAgents();
+  } catch (e) {
+    document.getElementById("agents").innerHTML = `<tr><td colspan="5" class="err">${esc(e.message)}</td></tr>`;
+  }
+}
+
+function agentRoute(model) {
+  const choice = (agentState.models || []).find(m => m.name === model);
+  return choice ? choice.routes_to : "matched by the router's model patterns, or sent as is";
+}
+
+function renderAgents() {
+  document.getElementById("agents").innerHTML = agentState.agents.map(a => {
+    const state = a.removed ? `<span class="muted">removed</span>` : a.modified ? "edited" : a.shipped ? "thoth default" : "yours";
+    const limits = [a.tools && `only: ${a.tools}`, a.disallowedTools && `no: ${a.disallowedTools}`].filter(Boolean).join("; ");
+    const buttons = a.removed
+      ? `<button class="btn" data-agent="${esc(a.name)}" data-agent-action="reset">Restore</button>`
+      : `<button class="btn" data-agent="${esc(a.name)}" data-agent-action="chat">Chat</button>
+         <button class="btn" data-agent="${esc(a.name)}" data-agent-action="edit">Edit</button>
+         ${a.modified ? `<button class="btn" data-agent="${esc(a.name)}" data-agent-action="reset">Reset</button>` : ""}
+         <button class="btn danger" data-agent="${esc(a.name)}" data-agent-action="remove">Remove</button>`;
+    return `<tr><td><b>${esc(a.name)}</b><div class="muted">${esc(a.description)}</div></td>
+      <td>${code(a.model || "inherit")}<div class="muted">${esc(agentRoute(a.model || "inherit"))}</div></td>
+      <td class="muted">${esc(limits || "all tools")}</td><td>${state}</td>
+      <td><div class="actions" style="margin:0">${buttons}</div></td></tr>`;
+  }).join("") || `<tr><td colspan="5" class="muted">No sub-agents.</td></tr>`;
+}
+
+async function agentAction(name, action) {
+  if (action === "chat") {
+    const agent = agentState.agents.find(a => a.name === name);
+    return openChatWindow({
+      title: `Chat with sub-agent ${name}`,
+      note: `Sent through the router as Claude Code would: this agent's prompt, model alias ${code(agent.model || "inherit")}. No tools run here.`,
+      url: `hub/api/agents/${encodeURIComponent(name)}/chat/stream`});
+  }
+  if (action === "edit") return editAgent(agentState.agents.find(a => a.name === name));
+  if (action === "remove" && !confirm(`Remove sub-agent ${name}? Claude Code stops using it in new sessions.`)) return;
+  if (action === "reset" && !confirm(`Put back thoth's own version of ${name}? Your edits to it are lost.`)) return;
+  try {
+    await api(`agents/${encodeURIComponent(name)}/${action}`, {method: "POST"});
+    toast(`${name}: ${action === "reset" ? "restored" : "removed"}`);
+    loadAgents();
+  } catch (e) { alert(e.message); }
+}
+
+function editAgent(agent = null) {
+  const creating = !agent;
+  agent = agent || {name: "", description: "", model: "thoth-single-file", tools: "", disallowedTools: "", prompt: ""};
+  const field = "width:100%;border-radius:7px;border:1px solid var(--line);background:var(--bg);color:var(--text);padding:7px;font:inherit";
+  const options = (agentState.models || []).map(m =>
+    `<option value="${esc(m.name)}" ${m.name === (agent.model || "inherit") ? "selected" : ""}>${esc(m.name)}: ${esc(m.routes_to)}</option>`).join("");
+  const known = (agentState.models || []).some(m => m.name === (agent.model || "inherit"));
+  const modal = openModal(creating ? "Add sub-agent" : `Edit sub-agent ${agent.name}`, `
+    <label>Name<input id="g-name" style="${field}" value="${esc(agent.name)}" ${creating ? "" : "disabled"} placeholder="e.g. sql-reviewer"></label>
+    <label>Description (Claude Code picks agents by it)<input id="g-desc" style="${field}" value="${esc(agent.description)}"></label>
+    <label>Model (router alias)<select id="g-model" style="${field}">${options}
+      <option value="__custom" ${known ? "" : "selected"}>other…</option></select></label>
+    <input id="g-custom" style="${field}" placeholder="model name or alias" value="${known ? "" : esc(agent.model)}" ${known ? "hidden" : ""}>
+    <label>Only these tools (comma-separated; empty = all)<input id="g-tools" style="${field}" value="${esc(agent.tools)}"></label>
+    <label>Never these tools (comma-separated)<input id="g-deny" style="${field}" value="${esc(agent.disallowedTools)}" placeholder="e.g. Edit, Write, WebSearch"></label>
+    <label>Prompt<textarea id="g-prompt" rows="12" style="${field};font:12.5px ui-monospace, monospace">${esc(agent.prompt)}</textarea></label>
+    <div class="actions"><button class="btn primary" id="g-save">${creating ? "Add" : "Save"}</button></div>
+    <p class="muted">Saved to the dev user's ~/.claude/agents; new Claude Code sessions use it. thoth updates leave edited agents alone.</p>`, {wide: true});
+  const $ = id => modal.element.querySelector("#" + id);
+  $("g-model").onchange = () => { $("g-custom").hidden = $("g-model").value !== "__custom"; };
+  $("g-save").onclick = async () => {
+    const model = $("g-model").value === "__custom" ? $("g-custom").value.trim() : $("g-model").value;
+    const body = {name: $("g-name").value.trim(), description: $("g-desc").value.trim(), model: model === "inherit" ? "" : model,
+                  tools: $("g-tools").value.trim(), disallowedTools: $("g-deny").value.trim(), prompt: $("g-prompt").value};
+    try {
+      await api(creating ? "agents/create" : `agents/${encodeURIComponent(agent.name)}/save`, {method: "POST", body});
+      modal.close();
+      toast(creating ? `Added ${body.name}` : `Saved ${agent.name}`);
+      loadAgents();
+    } catch (e) { alert(e.message); }
+  };
 }
 
 let lastReset = 0;
@@ -906,6 +1053,7 @@ document.addEventListener("click", event => {
   else if (b.dataset.service) serviceAction(b.dataset.service, b.dataset.action, b);
   else if (b.dataset.job === "chat") openChat(b.dataset.provider);
   else if (b.dataset.job) providerJob(b.dataset.job, b.dataset.provider);
+  else if (b.dataset.agentAction) agentAction(b.dataset.agent, b.dataset.agentAction);
   else if (b.dataset.mcpLogs) mcpLogs(b.dataset.mcpLogs);
   else if (b.dataset.mcpConfig) configureMcp(b.dataset.mcpConfig);
   else if (b.dataset.mcpAction) mcpAction(b.dataset.mcp, b.dataset.mcpAction);
@@ -915,23 +1063,109 @@ document.getElementById("terminal-button").onclick = openTerminal;
 document.getElementById("manage-keys").onclick = manageKeys;
 document.getElementById("mcp-check").onclick = () => loadMcp(true);
 document.getElementById("mcp-add").onclick = addMcp;
+document.getElementById("agent-add").onclick = () => agentState ? editAgent() : alert("sub-agents are still loading");
 document.getElementById("browser-view").onclick = watchBrowser;
 document.getElementById("logout").onclick = async () => {
   await fetch("hub/logout", {method: "POST"});
   location.reload();
 };
 
+// ---------- tabs (the URL's #name keeps the tab across reloads) ----------
+
+const TAB_LOADERS = {agents: () => agentState || loadAgents(), mcp: () => mcpState || loadMcp()};
+function showTab(name) {
+  const tabs = [...document.querySelectorAll("section.tab")].map(t => t.dataset.tab);
+  if (!tabs.includes(name)) name = "overview";
+  document.querySelectorAll("section.tab").forEach(t => { t.hidden = t.dataset.tab !== name; });
+  document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("active", b.dataset.tab === name));
+  if (location.hash.slice(1) !== name) history.replaceState(null, "", "#" + name);
+  if (TAB_LOADERS[name]) TAB_LOADERS[name]();
+}
+document.getElementById("tabs").addEventListener("click", e => {
+  const b = e.target.closest("button[data-tab]");
+  if (b) showTab(b.dataset.tab);
+});
+window.addEventListener("hashchange", () => showTab(location.hash.slice(1)));
+
+function setBadge(tab, count) {
+  const button = document.querySelector(`#tabs button[data-tab="${tab}"]`);
+  if (!button) return;
+  let badge = button.querySelector(".badge");
+  if (!count) { if (badge) badge.remove(); return; }
+  if (!badge) { badge = document.createElement("span"); badge.className = "badge"; button.appendChild(badge); }
+  badge.textContent = count;
+}
+
+// ---------- overview: the state of everything at a glance, problems first ----------
+
+function renderOverview() {
+  if (!hub) return;
+  const d = hub;
+  const services = d.services.filter(s => s.probe);
+  const down = services.filter(s => !(s.health && s.health.ok));
+  const providers = d.credentials.providers || [];
+  const badProviders = providers.filter(p => p.state === "failing" || p.state === "expiring");
+  const totals = d.usage.rows.reduce((t, r) => ({requests: t.requests + r.requests, errors: t.errors + r.errors,
+    tokens: t.tokens + r.input_tokens + r.output_tokens}), {requests: 0, errors: 0, tokens: 0});
+  const noTarget = d.aliases.filter(a => !a.targets.length);
+  const mcpBad = mcpState && mcpState.servers ? mcpState.servers.filter(m => m.state === "failing") : [];
+  const g = d.health.gpu;
+  const stat = (tab, title, big, sub, bad) => `<div class="card" data-goto="${tab}"><h3><span class="dot ${bad ? "failing" : "ok"}"></span>${title}</h3>
+      <div class="big">${big}</div><div class="muted">${sub}</div></div>`;
+  document.getElementById("overview-stats").innerHTML = [
+    stat("services", "Services", `${services.length - down.length} / ${services.length}`, "running and answering", down.length),
+    stat("providers", "Providers", `${providers.length - badProviders.length} / ${providers.length}`,
+         providers.length ? "credentials OK" : "none yet: Ollama only", badProviders.length),
+    stat("routing", "Requests, 24 h", totals.requests, `${totals.errors} errors · ${totals.tokens.toLocaleString()} tokens`,
+         totals.requests && totals.errors / totals.requests > 0.2),
+    stat("routing", "GPU", g ? `${Math.round(g.memory_used_mb / 1024 * 10) / 10} / ${Math.round(g.memory_total_mb / 1024)} GiB` : "n/a",
+         (d.health.ollama_loaded || []).length ? "model loaded: " + d.health.ollama_loaded.map(m => esc(m.name)).join(", ") : "no model loaded", false),
+    stat("agents", "Sub-agents", agentState ? agentState.agents.filter(a => !a.removed).length : "…", "for Claude Code", false),
+    stat("mcp", "MCP servers", mcpState && mcpState.servers ? `${mcpState.servers.length - mcpBad.length} / ${mcpState.servers.length}` : "…",
+         "healthy at last check", mcpBad.length),
+    stat("updates", "Release", esc(d.versions.app || "from source"),
+         d.updates && d.updates.last_run ? `last update ${esc(d.updates.last_run)} ${esc(d.updates.last_outcome || "")}` : "no update run yet", false),
+  ].join("");
+
+  const items = [
+    ...down.map(s => [`Service ${esc(s.title)} is not answering`, "services", `<button class="btn" data-details="${esc(s.name)}">Details and log</button>`]),
+    ...badProviders.map(p => [`Provider ${esc(p.name)} is ${esc(p.state)}${p.last_error ? `: <span class="muted">${esc(p.last_error.slice(0, 160))}</span>` : ""}`,
+                              "providers", `<button class="btn" data-provider="${esc(p.name)}" data-job="reauth">Re-auth</button>`]),
+    ...noTarget.map(a => [`Alias ${code(a.name)} has no target`, "providers", ""]),
+    ...mcpBad.map(m => [`MCP server ${esc(m.name)} is failing`, "mcp", `<button class="btn" data-mcp-logs="${esc(m.name)}">Logs</button>`]),
+  ];
+  document.getElementById("attention").innerHTML = items.map(([text, tab, action]) =>
+    `<div class="attention-item"><span class="dot failing"></span><span class="grow">${text}</span>${action}
+      <button class="btn" data-goto="${tab}">Open tab</button></div>`).join("") ||
+    `<p class="muted"><span class="dot ok"></span> Nothing needs attention.</p>`;
+  document.getElementById("quick-links").innerHTML = d.services.filter(s => s.port && s.public).map(s =>
+    `<a class="btn" href="http://${esc(host)}:${s.port}${esc(s.path || "/")}" target="_blank" rel="noopener">${esc(s.title)}</a>`).join("");
+
+  setBadge("services", down.length);
+  setBadge("providers", badProviders.length);
+  setBadge("mcp", mcpBad.length);
+}
+
+document.addEventListener("click", e => {
+  const target = e.target.closest("[data-goto]");
+  if (target && !e.target.closest("button:not([data-goto])")) showTab(target.dataset.goto);
+});
+
 async function refresh() {
   try {
     const r = await fetch("hub.json", {cache: "no-store"});
     if (r.status === 401) { location.reload(); return; }
     render(await r.json());
+    renderOverview();
   } catch (e) {
     document.getElementById("summary").textContent = "router unreachable: " + e;
   }
 }
+showTab(location.hash.slice(1) || "overview");
 refresh();
-loadMcp();
+// Both feed the overview, so load them up front too.
+loadMcp().then(renderOverview);
+loadAgents().then(renderOverview);
 setInterval(refresh, 15000);
 </script>
 </body>

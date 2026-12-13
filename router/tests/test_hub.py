@@ -589,3 +589,55 @@ def collect_text(sse_text):
         if line.startswith("data:") and line[5:].strip() not in ("", "[DONE]"):
             text += json.loads(line[5:])["choices"][0]["delta"].get("content", "")
     return text
+
+
+def test_subagents_list_edit_remove_reset_and_chat(hub, tmp_path, monkeypatch):
+    import os
+    import pwd
+    import shutil
+    from types import SimpleNamespace
+    from thoth_router.agent import chat, subagents
+    home = tmp_path / "devhome"
+    me = pwd.getpwuid(os.getuid())
+    monkeypatch.setattr(subagents, "_owner", lambda paths: SimpleNamespace(pw_dir=str(home), pw_uid=me.pw_uid, pw_gid=me.pw_gid))
+    agents = home / ".claude" / "agents"
+    agents.mkdir(parents=True)
+    for template in (hub.paths.home / "templates" / "claude" / "agents").glob("*.md"):
+        shutil.copy(template, agents / template.name)
+    sign_in(hub)
+
+    listed = {a["name"]: a for a in hub.get("/hub/api/agents").json()["agents"]}
+    assert {"lookup", "triage", "specialist", "single-file-coder"} <= set(listed)
+    assert listed["triage"]["model"] == "haiku" and not listed["triage"]["modified"]
+
+    edit = dict(listed["triage"], model="thoth-review", description="Faster triage")
+    assert hub.post("/hub/api/agents/triage/save", json=edit, headers=CSRF).status_code == 200
+    listed = {a["name"]: a for a in hub.get("/hub/api/agents").json()["agents"]}
+    assert listed["triage"]["model"] == "thoth-review" and listed["triage"]["modified"]
+
+    assert hub.post("/hub/api/agents/triage/remove", headers=CSRF).status_code == 200
+    listed = {a["name"]: a for a in hub.get("/hub/api/agents").json()["agents"]}
+    assert listed["triage"].get("removed")
+    assert "triage" in (agents / ".thoth-removed").read_text()
+    assert hub.post("/hub/api/agents/triage/reset", headers=CSRF).status_code == 200
+    assert (agents / "triage.md").exists() and "triage" not in (agents / ".thoth-removed").read_text()
+
+    new = {"name": "sql-reviewer", "description": "Reviews SQL", "model": "thoth-review", "disallowedTools": "Edit, Write",
+           "prompt": "You review SQL."}
+    assert hub.post("/hub/api/agents/create", json=new, headers=CSRF).status_code == 200
+    assert hub.post("/hub/api/agents/create", json=new, headers=CSRF).status_code == 409
+    assert hub.post("/hub/api/agents/create", json=dict(new, name="Bad Name"), headers=CSRF).status_code == 400
+    text = (agents / "sql-reviewer.md").read_text()
+    assert text.startswith("---\nname: sql-reviewer\n") and "disallowedTools: Edit, Write" in text
+
+    seen = {}
+
+    async def fake_stream(paths, model, messages, transport=None, url="", key=None):
+        seen.update(model=model, messages=messages, url=url)
+        yield b'data: {"choices":[{"delta":{"content":"ok"}}]}\n\n'
+    monkeypatch.setattr(chat, "stream", fake_stream)
+    response = hub.post("/hub/api/agents/sql-reviewer/chat/stream", headers=CSRF,
+                        json={"messages": [{"role": "user", "content": "check this"}]})
+    assert response.status_code == 200 and '"ok"' in response.text
+    assert seen["model"] == "thoth-review" and seen["url"] == chat.ROUTER_CHAT_URL
+    assert seen["messages"][0] == {"role": "system", "content": "You review SQL."}

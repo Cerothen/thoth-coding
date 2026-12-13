@@ -175,3 +175,17 @@ teardown() { teardown_thoth_env; }
   install_unit_dropins
   [ ! -d "$THOTH_SYSTEMD_DIR/thoth-gemini-fastapi.service.d" ]
 }
+
+@test "sub-agent sync keeps edited and removed agents, updates untouched ones" {
+  load_components
+  dir="$BATS_TEST_TMPDIR/agents"
+  claude_sync_agents "$dir"
+  [ -f "$dir/lookup.md" ] && [ -f "$dir/triage.md" ]
+  echo "edited" >> "$dir/lookup.md"
+  rm "$dir/triage.md"; echo triage > "$dir/.thoth-removed"
+  echo "stale" > "$dir/reviewer.md"; cp "$dir/reviewer.md" "$dir/.thoth-shipped/reviewer.md"
+  claude_sync_agents "$dir"
+  tail -1 "$dir/lookup.md" | grep -q edited
+  [ ! -f "$dir/triage.md" ]
+  cmp -s "$dir/reviewer.md" "$THOTH_HOME/templates/claude/agents/reviewer.md"
+}

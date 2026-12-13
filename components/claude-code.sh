@@ -34,6 +34,28 @@ claude_router_settings() {
   }'
 }
 
+# Installs the shipped sub-agents without undoing changes made in the Hub:
+#  - an agent edited since thoth shipped it is left as it is;
+#  - an agent removed in the Hub (listed in .thoth-removed) is not put back.
+# .thoth-shipped/ keeps the copy thoth last installed, to tell the two apart.
+claude_sync_agents() {
+  local agents_dir="$1" shipped_dir="$1/.thoth-shipped" template name dest
+  run_step mkdir -p "$shipped_dir"
+  for template in "$THOTH_HOME"/templates/claude/agents/*.md; do
+    name="$(basename "$template")"
+    dest="$agents_dir/$name"
+    if grep -qx "${name%.md}" "$agents_dir/.thoth-removed" 2>/dev/null; then
+      continue
+    fi
+    if [[ -f "$dest" && -f "$shipped_dir/$name" ]] && ! cmp -s "$dest" "$shipped_dir/$name"; then
+      log_info "[claude-code] keeping your edited sub-agent ${name%.md}"
+      continue
+    fi
+    run_step cp "$template" "$dest"
+    run_step cp "$template" "$shipped_dir/$name"
+  done
+}
+
 comp_claude_code_configure() {
   local home claude_dir settings
   home="$(user_home "$DEV_USER")"
@@ -43,7 +65,7 @@ comp_claude_code_configure() {
   run_step mkdir -p "$claude_dir/agents" "$claude_dir/hooks"
   run_step cp "$THOTH_HOME/templates/claude/pre-tool-use-guard.sh" "$claude_dir/hooks/"
   run_step chmod 755 "$claude_dir/hooks/pre-tool-use-guard.sh"
-  run_step cp "$THOTH_HOME"/templates/claude/agents/*.md "$claude_dir/agents/"
+  claude_sync_agents "$claude_dir/agents"
   # Keep a CLAUDE.md the user already edited.
   [[ -f "$claude_dir/CLAUDE.md" ]] || run_step cp "$THOTH_HOME/templates/claude/CLAUDE.md" "$claude_dir/CLAUDE.md"
 

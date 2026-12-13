@@ -50,15 +50,33 @@ def clean_messages(raw: Any) -> list[dict[str, str]]:
     return messages
 
 
+ROUTER_CHAT_URL = "http://127.0.0.1:4000/v1/chat/completions"
+
+
+def router_admin_key(paths: Paths) -> str:
+    try:
+        for line in paths.router_keys_file.read_text().splitlines():
+            parts = line.split()
+            if len(parts) == 2 and parts[0] == "admin":
+                return parts[1]
+    except OSError:
+        pass
+    return ""
+
+
 async def stream(paths: Paths, upstream: str, messages: list[dict[str, str]],
-                 transport: httpx.AsyncBaseTransport | None = None) -> AsyncIterator[bytes]:
-    """Relays the gateway's OpenAI-style SSE stream; errors become one SSE event."""
-    key = read_env_file(paths.secrets_file).get("CLIPROXY_CLIENT_KEY", "")
+                 transport: httpx.AsyncBaseTransport | None = None,
+                 url: str = "", key: str | None = None) -> AsyncIterator[bytes]:
+    """Relays an OpenAI-style SSE stream (the gateway by default, or the router
+    for sub-agents); errors become one SSE event."""
+    if key is None:
+        key = read_env_file(paths.secrets_file).get("CLIPROXY_CLIENT_KEY", "")
+    url = url or CLIPROXY_CHAT_URL
     body = {"model": upstream, "messages": messages, "stream": True}
     timeout = httpx.Timeout(connect=5, read=300, write=30, pool=5)
     try:
         async with httpx.AsyncClient(timeout=timeout, transport=transport) as client:
-            async with client.stream("POST", CLIPROXY_CHAT_URL, json=body,
+            async with client.stream("POST", url, json=body,
                                      headers={"authorization": f"Bearer {key}"}) as response:
                 if response.status_code >= 300:
                     detail = (await response.aread()).decode("utf-8", "replace")[:500]
@@ -73,7 +91,7 @@ async def stream(paths: Paths, upstream: str, messages: list[dict[str, str]],
                 async for chunk in response.aiter_bytes():
                     yield chunk
     except httpx.HTTPError as exc:
-        yield _error_event(f"gateway unreachable: {type(exc).__name__}")
+        yield _error_event(f"{'router' if url == ROUTER_CHAT_URL else 'gateway'} unreachable: {type(exc).__name__}")
 
 
 def _json_reply_as_events(raw: bytes) -> bytes:

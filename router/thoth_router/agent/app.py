@@ -24,7 +24,7 @@ from fastapi.responses import StreamingResponse
 from .. import hubconfig
 from ..admin.paths import Paths
 from ..admin.store import load_catalog, load_providers
-from . import chat, debug, mcp, pty, services
+from . import chat, debug, mcp, pty, services, subagents
 from .auth import LoginLimiter, Sessions, check_password
 
 log = logging.getLogger("thoth.hub")
@@ -418,6 +418,63 @@ def create_app(paths: Paths | None = None, password_check=check_password) -> Fas
         audit(user, request, f"chatted with {provider} ({upstream})")
         return StreamingResponse(chat.stream(paths, upstream, messages), media_type="text/event-stream",
                                  headers={"cache-control": "no-store", "x-accel-buffering": "no"})
+
+    # ---------- Claude Code sub-agents ----------
+
+    def agent_call(fn, *args):
+        try:
+            return fn(*args)
+        except subagents.AgentError as exc:
+            raise HTTPException(status_code=exc.status, detail=exc.message) from exc
+
+    @app.get("/agents")
+    async def agents_list(request: Request):
+        whoami(request)
+        return {"agents": await run_in_threadpool(agent_call, subagents.list_agents, paths),
+                "models": await run_in_threadpool(subagents.model_choices, paths)}
+
+    @app.post("/agents/create")
+    async def agents_create(request: Request):
+        user = whoami(request)
+        body = await request.json()
+        name = str(body.get("name", ""))
+        audit(user, request, f"created sub-agent {name}")
+        return await run_in_threadpool(agent_call, subagents.save, paths, name, body, True)
+
+    @app.post("/agents/{name}/{action}")
+    async def agents_action(name: str, action: str, request: Request):
+        user = whoami(request)
+        if action == "save":
+            body = await request.json()
+            audit(user, request, f"edited sub-agent {name}")
+            return await run_in_threadpool(agent_call, subagents.save, paths, name, body, False)
+        if action == "remove":
+            audit(user, request, f"removed sub-agent {name}")
+            await run_in_threadpool(agent_call, subagents.remove, paths, name)
+            return {"ok": True}
+        if action == "reset":
+            audit(user, request, f"reset sub-agent {name} to thoth's version")
+            return await run_in_threadpool(agent_call, subagents.reset, paths, name)
+        raise HTTPException(status_code=400, detail="action must be save, remove or reset")
+
+    @app.post("/agents/{name}/chat/stream")
+    async def agents_chat(name: str, request: Request):
+        # Through the router, like Claude Code: the agent's prompt as the system
+        # message and its model alias, so the reply comes from where it would.
+        user = whoami(request)
+        agent = await run_in_threadpool(agent_call, subagents.get, paths, name)
+        body = await request.json()
+        try:
+            messages = chat.clean_messages(body.get("messages"))
+        except chat.ChatError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        model = agent["model"] if agent["model"] not in ("", "inherit") else "thoth-coordinator"
+        audit(user, request, f"chatted with sub-agent {name} ({model})")
+        system = [{"role": "system", "content": agent["prompt"]}] if agent["prompt"] else []
+        return StreamingResponse(
+            chat.stream(paths, model, system + [m for m in messages if m["role"] != "system"],
+                        url=chat.ROUTER_CHAT_URL, key=chat.router_admin_key(paths)),
+            media_type="text/event-stream", headers={"cache-control": "no-store", "x-accel-buffering": "no"})
 
     # ---------- Debug button ----------
 
