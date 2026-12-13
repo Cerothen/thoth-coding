@@ -153,7 +153,7 @@ def check_provider(paths: Paths, provider: Provider, spec: dict[str, Any], secre
     row: dict[str, Any] = {
         "name": provider.name, "type": provider.type, "auth": spec["auth"], "tier": provider.tier,
         "reauth_cmd": reauth_command(provider), "last_ok": previous.get("last_ok"),
-        "expires_at": None, "cookie_age": None, "last_error": "",
+        "expires_at": None, "cookie_age": None, "last_error": "", "last_live": previous.get("last_live"),
     }
     if not provider.enabled:
         row["state"] = "disabled"
@@ -188,6 +188,7 @@ def check_provider(paths: Paths, provider: Provider, spec: dict[str, Any], secre
 
     if run_live and not errors:
         ok, detail = live_test(provider, spec, secrets)
+        row["last_live"] = _now().isoformat(timespec="minutes")
         if ok:
             row["last_ok"] = _now().isoformat(timespec="minutes")
         else:
@@ -231,7 +232,30 @@ def decide_alerts(rows: list[dict[str, Any]], alerts: dict[str, Any], now: float
     return events, new_alerts
 
 
-def run_check(paths: Paths, only: list[str] | None = None, quick: bool = False) -> list[dict[str, Any]]:
+# Subscription logins (OAuth, Gemini Web cookies) are checked the way a person
+# uses them, not like a bot: a scheduled run sends no test prompt when real
+# traffic already proved the login works, and otherwise at most one every few
+# days. A test after auth failures waits an hour between tries.
+SUBSCRIPTION_AUTH = ("oauth", "cookie")
+SCHEDULED_LIVE_EVERY = timedelta(days=3)
+QUICK_LIVE_EVERY = timedelta(hours=1)
+
+
+def should_run_live(spec: dict[str, Any], previous: dict[str, Any], scheduled: bool, quick: bool,
+                    recent_ok_ts: float | None) -> tuple[bool, str | None]:
+    """(send a live test?, last_ok to record instead)."""
+    last_live = _parse_time(previous.get("last_live"))
+    if quick:
+        return not (last_live and _now() - last_live < QUICK_LIVE_EVERY), None
+    if not scheduled or spec["auth"] not in SUBSCRIPTION_AUTH:
+        return True, None
+    if recent_ok_ts:
+        return False, datetime.fromtimestamp(recent_ok_ts, timezone.utc).isoformat(timespec="minutes")
+    return not (last_live and _now() - last_live < SCHEDULED_LIVE_EVERY), None
+
+
+def run_check(paths: Paths, only: list[str] | None = None, quick: bool = False,
+              scheduled: bool = False) -> list[dict[str, Any]]:
     catalog = load_catalog(paths)
     providers = load_providers(paths)
     secrets = read_env_file(paths.secrets_file)
@@ -242,14 +266,22 @@ def run_check(paths: Paths, only: list[str] | None = None, quick: bool = False) 
     if status_file.exists():
         previous_rows = {r["name"]: r for r in json.loads(status_file.read_text()).get("providers", [])}
 
+    from .usage import LEDGER_FILE, ledger_totals
+    recent = ledger_totals(LEDGER_FILE, time.time() - 86400) if scheduled else {}
     rows = []
     for provider in providers:
         wanted = (not only or provider.name in only) and (not quick or failures.get(provider.name, 0) > 0)
         if not wanted and provider.name in previous_rows:
             rows.append(previous_rows[provider.name])
             continue
-        rows.append(check_provider(paths, provider, catalog[provider.type], secrets, failures,
-                                   previous_rows.get(provider.name, {})))
+        previous = previous_rows.get(provider.name, {})
+        spec = catalog[provider.type]
+        live, proven_ok = should_run_live(spec, previous, scheduled, quick,
+                                          recent.get(provider.name, {}).get("last_ok_ts"))
+        row = check_provider(paths, provider, spec, secrets, failures, previous, run_live=live)
+        if proven_ok and row["state"] != "failing":
+            row["last_ok"] = proven_ok
+        rows.append(row)
 
     write_private(status_file, json.dumps({"checked_at": _now().isoformat(timespec="seconds"),
                                             "providers": rows}, indent=2), 0o644)

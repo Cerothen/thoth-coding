@@ -5,6 +5,8 @@ Description=thoth: daily credential check (08:00 local, and after boot)
 OnCalendar=*-*-* 08:00:00
 OnBootSec=5min
 Persistent=true
+# A different minute every day, so checks never look like clockwork.
+RandomizedDelaySec=45min
 
 [Install]
 WantedBy=timers.target

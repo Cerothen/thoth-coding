@@ -325,6 +325,12 @@ def create_app(paths: Paths | None = None, password_check=check_password) -> Fas
         except mcp.McpError as exc:
             raise HTTPException(status_code=exc.status, detail=exc.message) from exc
 
+    @app.get("/usage")
+    async def provider_usage(request: Request):
+        whoami(request)
+        from ..admin import usage
+        return {"providers": await run_in_threadpool(usage.collect, paths)}
+
     @app.get("/mcp")
     async def mcp_list(request: Request, check: bool = False):
         whoami(request)

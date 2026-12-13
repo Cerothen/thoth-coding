@@ -36,6 +36,11 @@ class Provider:
     # Router alias -> model, when the chosen models differ from the template's.
     offers: dict[str, str] = field(default_factory=dict)
     added_at: str = ""
+    # Metered pricing in USD per 1M tokens, and a prepaid balance to count down (both optional).
+    price_in: float = 0.0
+    price_out: float = 0.0
+    prepaid: float = 0.0
+    prepaid_since: str = ""
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "Provider":

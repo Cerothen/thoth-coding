@@ -4,5 +4,5 @@ After=network-online.target thoth-cliproxyapi.service
 
 [Service]
 Type=oneshot
-ExecStart=/usr/local/bin/thoth provider test --all
+ExecStart=/usr/local/bin/thoth provider test --all --scheduled
 SuccessExitStatus=2

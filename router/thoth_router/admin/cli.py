@@ -321,6 +321,14 @@ def cmd_set(paths: Paths, args) -> None:
         provider.plan = args.plan
     if args.privacy_ok is not None:
         provider.privacy_ok = args.privacy_ok
+    if args.price_in is not None:
+        provider.price_in = args.price_in
+    if args.price_out is not None:
+        provider.price_out = args.price_out
+    if args.prepaid is not None:
+        # Counting starts now: the amount is what is left on the account today.
+        provider.prepaid = args.prepaid
+        provider.prepaid_since = time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime()) if args.prepaid else ""
     if args.offer:
         spec = load_catalog(paths)[provider.type]
         offers = provider_offers(spec, provider)
@@ -356,7 +364,7 @@ def cmd_reauth(paths: Paths, args) -> None:
 
 def cmd_test(paths: Paths, args) -> None:
     only = None if args.all or not args.name else [args.name]
-    rows = credcheck.run_check(paths, only=only, quick=args.quick)
+    rows = credcheck.run_check(paths, only=only, quick=args.quick, scheduled=args.scheduled)
     _print_table([[r["name"], r["state"], r.get("expires_at") or r.get("cookie_age") or "", (r.get("last_error") or "")[:80]]
                   for r in rows if not only or r["name"] in only], ["NAME", "STATE", "EXPIRES", "LAST ERROR"])
     if any(r["state"] == "failing" for r in rows if not only or r["name"] in only):
@@ -693,6 +701,9 @@ def build_parser() -> argparse.ArgumentParser:
     st.add_argument("--offer", action="append", metavar="ALIAS=MODEL", help="point a router alias at a model")
     st.add_argument("--privacy-ok", dest="privacy_ok", action="store_true", default=None)
     st.add_argument("--no-privacy-ok", dest="privacy_ok", action="store_false")
+    st.add_argument("--price-in", type=float, help="USD per 1M input tokens (metered cost on the Hub)")
+    st.add_argument("--price-out", type=float, help="USD per 1M output tokens")
+    st.add_argument("--prepaid", type=float, help="balance left on a prepaid account now (0 clears)")
     re_ = psub.add_parser("reauth")
     re_.add_argument("name")
     re_.add_argument("--api-key-file")
@@ -702,6 +713,8 @@ def build_parser() -> argparse.ArgumentParser:
     te.add_argument("name", nargs="?")
     te.add_argument("--all", action="store_true")
     te.add_argument("--quick", action="store_true", help="only providers the router saw failing")
+    te.add_argument("--scheduled", action="store_true",
+                    help="timer run: no test prompt to subscriptions that real traffic already proved")
     mo = psub.add_parser("models")
     mo.add_argument("name", nargs="?")
     mo.add_argument("--choose", action="store_true", help="detect this provider's models and pick again")

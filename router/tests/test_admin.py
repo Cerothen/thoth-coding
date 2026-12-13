@@ -383,3 +383,54 @@ def test_thoth_mcp_cli_shows_and_adds_presets(thoth_dirs, monkeypatch, capsys):
     assert calls == {"preset": "docker", "name": "docker-ro", "values": {"read_only": "true", "confirm_risk": "yes"}}
     with pytest.raises(SystemExit):
         cli.main(["mcp", "add", "no-such-preset", "--yes"])
+
+
+def test_usage_reads_limits_from_observed_headers_and_costs_from_the_ledger(admin, thoth_dirs, tmp_path, monkeypatch):
+    import sqlite3
+    import time as time_module
+    from datetime import datetime, timezone
+    from thoth_router.admin import usage
+    claude = usage.windows_from_signals({"Anthropic-Ratelimit-Unified-5h-Utilization": "0.23",
+                                         "Anthropic-Ratelimit-Unified-5h-Status": "allowed",
+                                         "Anthropic-Ratelimit-Unified-5h-Reset": "1787296800",
+                                         "Anthropic-Ratelimit-Unified-7d-Utilization": "0.91",
+                                         "Anthropic-Ratelimit-Unified-7d-Status": "allowed_warning"})
+    assert [w["label"] for w in claude["windows"]] == ["5-hour window", "Weekly window"]
+    assert claude["windows"][0]["used_percent"] == 23.0 and claude["windows"][0]["resets_at"].startswith("2026-08-21")
+    codex = usage.windows_from_signals({"X-Codex-Primary-Used-Percent": "81", "X-Codex-Primary-Window-Minutes": "300",
+                                        "X-Codex-Secondary-Used-Percent": "12", "X-Codex-Secondary-Reset-At": "1787588999",
+                                        "X-Codex-Credits-Balance": "0", "X-Codex-Credits-Unlimited": "false"})
+    assert codex["windows"][0] == {"label": "5-hour window", "used_percent": 81.0, "status": "", "resets_at": None}
+    assert codex["credits"] == {"balance": "0", "unlimited": False}
+
+    monkeypatch.setattr(cli, "_oauth_login", lambda *a: ["claude-a.json"])
+    admin("provider", "add", "claude", "--name", "claude", "--plan", "max", "--yes", "--no-test")
+    admin("provider", "add", "anthropic-api", "--name", "api", "--api-key-file", key_file(tmp_path), "--no-test")
+    admin("provider", "set", "api", "--price-in", "3", "--price-out", "15", "--prepaid", "20")
+    ledger = tmp_path / "ledger.db"
+    db = sqlite3.connect(ledger)
+    db.execute("CREATE TABLE requests (ts REAL, provider TEXT, status INTEGER, input_tokens INTEGER, output_tokens INTEGER)")
+    db.execute("INSERT INTO requests VALUES (?, 'api', 200, 1000000, 100000)", (time_module.time() + 5,))
+    db.execute("INSERT INTO requests VALUES (?, 'claude', 200, 10, 10)", (time_module.time(),))
+    db.commit()
+    db.close()
+    monkeypatch.setattr(usage, "gateway_quotas", lambda secrets: {"claude-a.json": {
+        "observed_at": "2026-12-13T17:00:00Z", "signals": {"anthropic-ratelimit-unified-5h-utilization": "0.5"}}})
+    rows = {r["name"]: r for r in usage.collect(thoth_dirs, ledger)}
+    assert rows["claude"]["windows"][0]["used_percent"] == 50.0 and rows["claude"]["requests_24h"] == 1
+    assert rows["api"]["cost"]["month"] == 4.5 and rows["api"]["prepaid"]["remaining"] == 15.5
+
+
+def test_scheduled_checks_send_no_test_prompt_to_subscriptions_already_proven_by_traffic():
+    from datetime import datetime, timedelta, timezone
+    oauth, keyed = {"auth": "oauth"}, {"auth": "api_key"}
+    now = datetime.now(timezone.utc)
+    live, proven = credcheck.should_run_live(oauth, {}, scheduled=True, quick=False, recent_ok_ts=now.timestamp())
+    assert not live and proven
+    recent = {"last_live": (now - timedelta(days=1)).isoformat()}
+    assert credcheck.should_run_live(oauth, recent, True, False, None) == (False, None)
+    old = {"last_live": (now - timedelta(days=4)).isoformat()}
+    assert credcheck.should_run_live(oauth, old, True, False, None) == (True, None)
+    assert credcheck.should_run_live(keyed, recent, True, False, None) == (True, None)
+    assert credcheck.should_run_live(oauth, {"last_live": now.isoformat()}, False, True, None) == (False, None)
+    assert credcheck.should_run_live(oauth, recent, False, False, None) == (True, None)  # a manual test always runs

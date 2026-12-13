@@ -6,9 +6,15 @@ All user-facing changes are recorded here. Releases use `YY.MM.DDHHmm` (UTC) ver
 
 ### NEW
 
+- Hub usage cards on the Providers tab: Claude's 5-hour and weekly windows and ChatGPT's short and weekly windows (percent left, reset time), Codex credits, metered cost this month and in 24 h, and an estimated prepaid balance. Everything is read on this machine: limits come from the rate-limit headers of your own recent requests (kept by CLIProxyAPI), costs from the router's token count.
+- `thoth provider set <name> --price-in X --price-out Y` (USD per 1M tokens) and `--prepaid Z` for metered and prepaid accounts.
+
 ### IMPROVED
 
+- Credential checks behave like a person, not a bot: the daily run sends no test prompt to a subscription login that real traffic proved in the last 24 h, otherwise at most one every 3 days; checks after auth failures wait an hour between tries; the daily timer starts at a random minute within 45 min. Manual tests still run on request.
+
 ### FIXED
+
 
 ## [26.12.131707]
 

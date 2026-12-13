@@ -40,6 +40,9 @@
   .err { color:var(--bad); }
   .risk { display:inline-block; padding:1px 8px; border-radius:9px; font-size:11px; font-weight:600; border:1px solid currentColor; }
   .risk.low { color:var(--ok); } .risk.moderate { color:var(--accent); } .risk.high { color:var(--warn); } .risk.critical { color:var(--bad); }
+  .meter { height:8px; border-radius:4px; background:var(--line); overflow:hidden; margin:4px 0 2px; }
+  .meter > span { display:block; height:100%; background:var(--ok); }
+  .meter > span.warn { background:var(--warn); } .meter > span.bad { background:var(--bad); }
   .preset-card { cursor:pointer; } .preset-card:hover { border-color:var(--accent); }
   .preset-facts dt { color:var(--muted); font-size:12px; margin-top:8px; } .preset-facts dd { margin:2px 0 0; }
   pre.setup { white-space:pre-wrap; background:var(--bg); border:1px solid var(--line); border-radius:8px; padding:8px 10px; font-size:12.5px; }
@@ -132,6 +135,10 @@
   <p class="muted" id="cred-checked"></p>
   <table><thead><tr><th>Provider</th><th>Type</th><th>Tier</th><th>Expires / age</th><th>Last OK test</th><th>Last error</th><th>Actions</th></tr></thead>
   <tbody id="creds"></tbody></table>
+  <h3 style="margin-top:22px">Usage <button class="btn" id="usage-refresh">Refresh</button></h3>
+  <p class="muted">Read from this machine only: subscription limits come from the headers of your own recent requests,
+    costs from the router's token count and the prices you set. Nothing here contacts a provider.</p>
+  <div class="grid" id="usage"><p class="muted">loading…</p></div>
   </section>
 
   <section class="tab" data-tab="services">
@@ -1176,7 +1183,42 @@ document.getElementById("logout").onclick = async () => {
 
 // ---------- tabs (the URL's #name keeps the tab across reloads) ----------
 
-const TAB_LOADERS = {agents: () => agentState || loadAgents(), mcp: () => mcpState || loadMcp()};
+
+// ---------- usage ----------
+let usageState = null;
+function ago(iso) {
+  if (!iso) return "";
+  const minutes = Math.round((Date.now() - new Date(iso).getTime()) / 60000);
+  return minutes < 60 ? `${minutes} min ago` : minutes < 2880 ? `${Math.round(minutes / 60)} h ago` : `${Math.round(minutes / 1440)} days ago`;
+}
+function money(value) { return "$" + Number(value).toFixed(2); }
+async function loadUsage() {
+  const grid = document.getElementById("usage");
+  try { usageState = (await api("usage")).providers; }
+  catch (e) { grid.innerHTML = `<p class="err">${esc(e.message)}</p>`; return; }
+  grid.innerHTML = usageState.map(u => {
+    const parts = [];
+    for (const w of u.windows || []) {
+      const used = w.used_percent;
+      const cls = used >= 90 || /reject|reached/.test(w.status) ? "bad" : used >= 70 || /warning/.test(w.status) ? "warn" : "";
+      parts.push(`<div><b>${esc(w.label)}</b>: ${used === null ? esc(w.status) : `${Math.max(0, 100 - used).toFixed(0)}% left`}
+        <div class="meter"><span class="${cls}" style="width:${Math.min(100, used || 0)}%"></span></div>
+        <span class="muted" style="font-size:12px">${w.resets_at ? "resets " + new Date(w.resets_at).toLocaleString() : ""}</span></div>`);
+    }
+    if (u.credits) parts.push(`<p>Credits: ${u.credits.unlimited ? "unlimited" : esc(u.credits.balance || "0")}</p>`);
+    if (u.prepaid) parts.push(`<p>Prepaid: <b>${money(u.prepaid.remaining)}</b> left of ${money(u.prepaid.loaded)}
+      <span class="muted">(${money(u.prepaid.spent)} used since ${new Date(u.prepaid.since).toLocaleDateString()}${u.prepaid.estimate ? "; set prices for an estimate" : ", estimated"})</span></p>`);
+    if (u.cost) parts.push(`<p>Metered cost: <b>${money(u.cost.month)}</b> this month, ${money(u.cost.last_24h)} in 24 h
+      <span class="muted">(at ${u.cost.price_in}/${u.cost.price_out} USD per 1M in/out tokens)</span></p>`);
+    if (!parts.length) parts.push(`<p class="muted">${esc(u.note || `No usage figures. Metered or prepaid? Run: thoth provider set ${u.name} --price-in X --price-out Y [--prepaid Z]`)}</p>`);
+    return `<div class="card"><h3>${esc(u.name)}</h3><div class="muted" style="font-size:12px">${esc(u.type)} · ${u.requests_24h} requests in 24 h
+      ${u.observed_at ? ` · limits seen ${ago(u.observed_at)}` : ""}</div>${parts.join("")}</div>`;
+  }).join("") || `<p class="muted">No providers yet.</p>`;
+}
+document.getElementById("usage-refresh").onclick = loadUsage;
+
+const TAB_LOADERS = {agents: () => agentState || loadAgents(), mcp: () => mcpState || loadMcp(),
+                     providers: () => usageState || loadUsage()};
 function showTab(name) {
   const tabs = [...document.querySelectorAll("section.tab")].map(t => t.dataset.tab);
   if (!tabs.includes(name)) name = "overview";
