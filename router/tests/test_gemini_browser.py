@@ -40,3 +40,10 @@ def test_cookie_refresh_stores_browser_cookies(thoth_dirs, monkeypatch, capsys):
     # The same day again: skipped, no second browser visit.
     cli.cmd_cookie_refresh(thoth_dirs, args)
     assert "skipped" in capsys.readouterr().out and len(applied) == 1
+
+
+def test_ready_says_whether_the_install_failed_or_never_ran(thoth_dirs, monkeypatch):
+    monkeypatch.setenv("THOTH_PREFIX", str(thoth_dirs.var / "prefix"))
+    assert "not installed" in geminibrowser.ready(thoth_dirs)
+    (thoth_dirs.etc / "state.json").write_text(json.dumps({"components": {"browser-view": {"version": "1"}}}))
+    assert "did not finish" in geminibrowser.ready(thoth_dirs)

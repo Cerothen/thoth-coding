@@ -7,6 +7,8 @@ Requires=thoth-xvfb.service
 User={{DEV_USER}}
 # No VNC password: it listens on 127.0.0.1 only, and the router relays it
 # to signed-in Hub users.
+# Xvfb takes a moment to open its socket; x11vnc gives up at once without it.
+ExecStartPre=/bin/sh -c 'for i in $(seq 1 30); do [ -S /tmp/.X11-unix/X{{DISPLAY_NUMBER}} ] && exit 0; sleep 0.5; done; echo "thoth: no X socket for {{DISPLAY_NUM}}; see journalctl -u thoth-xvfb" >&2; exit 1'
 ExecStart=/usr/bin/x11vnc -display {{DISPLAY_NUM}} -localhost -rfbport 5900 -forever -shared -nopw -quiet
 Restart=on-failure
 RestartSec=3

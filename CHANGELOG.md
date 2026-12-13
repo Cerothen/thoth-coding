@@ -8,7 +8,13 @@ All user-facing changes are recorded here. Releases use `YY.MM.DDHHmm` (UTC) ver
 
 ### IMPROVED
 
+- "Sign in with browser" errors say whether the browser view's install failed, was never run, or its virtual screen is down, with the fix.
+
 ### FIXED
+
+- `thoth install --components <x>` no longer stops Ollama unless Ollama is part of the run, and an install that stops it always starts it again, even when a later step fails.
+- The browser view's Chromium download failed with EACCES (npx ran as the dev user inside /root); commands run as another user now start in that user's home.
+- Xvfb crashed at start (segfault) in LXCs with the NVIDIA userspace driver: it now runs without GLX, which Chromium does not need. x11vnc waits for Xvfb's socket instead of failing.
 
 ## [26.12.132337]
 

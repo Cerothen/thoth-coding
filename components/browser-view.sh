@@ -29,7 +29,10 @@ comp_browser_view_install() {
 
 comp_browser_view_configure() {
   DEV_USER="$DEV_USER" DISPLAY_NUM="$BROWSER_VIEW_DISPLAY" install_unit thoth-xvfb.service DEV_USER DISPLAY_NUM
-  DEV_USER="$DEV_USER" DISPLAY_NUM="$BROWSER_VIEW_DISPLAY" install_unit thoth-x11vnc.service DEV_USER DISPLAY_NUM
+  DEV_USER="$DEV_USER" DISPLAY_NUM="$BROWSER_VIEW_DISPLAY" DISPLAY_NUMBER="${BROWSER_VIEW_DISPLAY#:}" \
+    install_unit thoth-x11vnc.service DEV_USER DISPLAY_NUM DISPLAY_NUMBER
+  # Clear an earlier crash loop's start limit, or systemd refuses the restart.
+  run_step systemctl reset-failed thoth-xvfb thoth-x11vnc 2>/dev/null || true
   enable_and_restart thoth-xvfb
   enable_and_restart thoth-x11vnc
 }

@@ -166,13 +166,24 @@ cmd_install() {
   log_info "components: ${components[*]}"
   # If anything fails, say how to resume: every step is safe to repeat and
   # finished components are skipped.
-  trap 'if [[ $? -ne 0 ]]; then log_err "install stopped. Fix the error above, then re-run the same command to resume; finished steps are skipped."; fi' EXIT
+  # shellcheck disable=SC2154  # install_status is set inside the trap
+  trap 'install_status=$?; restart_stopped_ollama; if [[ $install_status -ne 0 ]]; then log_err "install stopped. Fix the error above, then re-run the same command to resume; finished steps are skipped."; fi' EXIT
   install_components "$force" "${components[@]}"
 
   is_dry_run && { log_ok "dry run finished; nothing changed"; return 0; }
   run_step "$THOTH_ADMIN" render >/dev/null
   cmd_doctor || true
   print_summary
+}
+
+# Pre-flight stops thoth-ollama to free the GPU; bring it back whatever
+# happened since (an install that failed before Ollama's step left it down).
+restart_stopped_ollama() {
+  [[ "${THOTH_OLLAMA_STOPPED:-0}" == "1" ]] || return 0
+  is_dry_run && return 0
+  systemctl is-active --quiet thoth-ollama && return 0
+  log_info "starting thoth-ollama again"
+  systemctl start thoth-ollama || log_warn "thoth-ollama did not start; see: journalctl -u thoth-ollama -n 50"
 }
 
 print_summary() {

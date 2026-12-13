@@ -185,6 +185,8 @@ preflight_release_ollama() {
       else
         log_info "stopping thoth-ollama during pre-flight (it restarts later in the install)"
         run_step systemctl stop thoth-ollama.service
+        # cmd_install starts it again at the end, even if the install fails.
+        export THOTH_OLLAMA_STOPPED=1
       fi
       stopped=1
     fi
@@ -223,7 +225,10 @@ preflight_release_ollama() {
 
 run_preflight() {
   log_info "running pre-flight checks"
-  preflight_release_ollama
+  # Free the GPU only when this run installs or reconfigures Ollama.
+  if [[ -z "${THOTH_SELECTED:-}" || " $THOTH_SELECTED " == *" ollama "* ]]; then
+    preflight_release_ollama
+  fi
   preflight_gpu
   preflight_os
   preflight_resources

@@ -3,7 +3,11 @@ Description=thoth: virtual screen {{DISPLAY_NUM}} for the Playwright browser
 
 [Service]
 User={{DEV_USER}}
-ExecStart=/usr/bin/Xvfb {{DISPLAY_NUM}} -screen 0 1600x1000x24 -nolisten tcp
+# No GLX: Chromium renders without it, and in an LXC with the NVIDIA
+# userspace driver Xvfb's GLX setup can load NVIDIA's GLX library and crash
+# at start (segfault at address 0x8). Pin GLVND to Mesa for the same reason.
+Environment=__GLX_VENDOR_LIBRARY_NAME=mesa
+ExecStart=/usr/bin/Xvfb {{DISPLAY_NUM}} -screen 0 1600x1000x24 -nolisten tcp -extension GLX -noreset
 Restart=on-failure
 RestartSec=3
 

@@ -165,7 +165,12 @@ ensure_service_user() {
 run_as() {
   local user="$1"
   shift
-  run_step runuser -u "$user" -- "$@"
+  # From the user's home: tools such as npx fail with EACCES when the
+  # working directory is one the user cannot enter (root's /root).
+  (
+    cd "$(user_home "$user")" 2>/dev/null || cd /
+    run_step runuser -u "$user" -- "$@"
+  )
 }
 
 # Falls back to /home/<user> so dry runs work before the user exists.

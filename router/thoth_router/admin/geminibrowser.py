@@ -54,14 +54,26 @@ def _script(paths: Paths) -> Path:
     return paths.home / "templates" / "gemini-browser" / "cookies.mjs"
 
 
+def _component_installed(paths: Paths, name: str) -> bool:
+    try:
+        state = json.loads((paths.etc / "state.json").read_text())
+    except (OSError, ValueError):
+        return False
+    return bool(((state.get("components") or {}).get(name) or {}).get("version"))
+
+
 def ready(paths: Paths) -> str:
-    """Empty when a browser sign-in can run, else what is missing."""
+    """Empty when a browser sign-in can run, else what is wrong and how to fix it."""
     if not (playwright_dir(paths) / "node_modules" / "playwright").is_dir():
+        if _component_installed(paths, "browser-view"):
+            return ("the browser view's install did not finish (no Playwright library): "
+                    "re-run thoth install --components browser-view and check its output")
         return "the browser view is not installed: thoth install --components browser-view"
     if shutil.which("node") is None:
         return "node is not installed: thoth install --components node"
     if subprocess.run(["systemctl", "is-active", "--quiet", "thoth-xvfb"], check=False).returncode != 0:
-        return "the virtual screen is not running: systemctl start thoth-xvfb"
+        return ("the virtual screen (thoth-xvfb) is not running: see journalctl -u thoth-xvfb -n 30, "
+                "then systemctl reset-failed thoth-xvfb && systemctl restart thoth-xvfb thoth-x11vnc")
     return ""
 
 
