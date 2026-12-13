@@ -399,10 +399,19 @@ async function chooseModels(name) {
   let data;
   try { data = await api(`providers/${encodeURIComponent(name)}/models`); }
   catch (e) { $("m-state").innerHTML = `<span class="err">${esc(e.message)}</span>`; return; }
+  const blocked = data.blocked || {}, extra = data.extra || {};
   const ticked = new Set(data.current.filter(m => data.available.includes(m)).length ? data.current : data.suggested);
-  $("m-state").textContent = `${data.available.length} models served. Ticked: what ${name} uses now. Router aliases follow the choice.`;
-  $("m-list").innerHTML = data.available.map(m => `<label class="check"><input type="checkbox" data-model="${esc(m)}" ${ticked.has(m) ? "checked" : ""}>
-    ${esc(m)}${data.suggested.includes(m) ? ` <span class="muted">(suggested)</span>` : ""}</label>`).join("");
+  const usable = data.available.filter(m => !(m in blocked)).length;
+  $("m-state").textContent = `${data.available.length} models listed, ${usable} usable on this account` +
+    (data.plan_detected ? ` (plan: ${data.plan}, read from the account)` : "") +
+    `. Ticked: what ${name} uses now. Greyed: not on this account. $: costs extra beyond the plan. Router aliases follow the choice.`;
+  $("m-list").innerHTML = data.available.map(m => {
+    if (m in blocked) return `<label class="check" style="opacity:.45" title="${esc(blocked[m])}"><input type="checkbox" disabled>
+      ${esc(m)} <span class="muted">(${esc(blocked[m])})</span></label>`;
+    const tags = [extra[m] ? `<span class="err">$ ${esc(extra[m])}</span>` : "",
+                  data.suggested.includes(m) ? `<span class="muted">(suggested)</span>` : ""].join(" ");
+    return `<label class="check"><input type="checkbox" data-model="${esc(m)}" ${ticked.has(m) ? "checked" : ""}> ${esc(m)} ${tags}</label>`;
+  }).join("");
   const boxes = () => [...modal.element.querySelectorAll("[data-model]")];
   for (const id of ["m-suggested", "m-none", "m-save"]) $(id).disabled = false;
   $("m-suggested").onclick = () => boxes().forEach(b => { b.checked = data.suggested.includes(b.dataset.model); });

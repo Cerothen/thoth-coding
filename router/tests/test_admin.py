@@ -1,6 +1,8 @@
 import hashlib
 import hmac
 import json
+import io
+import httpx
 from pathlib import Path
 
 import pytest
@@ -453,3 +455,46 @@ def test_copilot_login_failure_explains_the_403():
     spec = yaml.safe_load(open(Path(__file__).resolve().parents[2] / "providers.d" / "copilot.yaml"))
     help_text = spec["cliproxy"]["login_help"]
     assert "github.com/settings/copilot" in help_text and "403" in help_text
+
+
+def test_copilot_access_reads_plan_limits_and_premium_models(thoth_dirs, monkeypatch, capsys):
+    from thoth_router.admin.store import Provider
+    thoth_dirs.cliproxy_auth_dir.mkdir(parents=True, exist_ok=True)
+    (thoth_dirs.cliproxy_auth_dir / "copilot-1.json").write_text(json.dumps({
+        "type": "copilot", "refresh_token": "gho_x", "access_token": "tid=1",
+        "base_url": "https://api.individual.githubcopilot.com", "expired": "2999-01-01T00:00:00Z"}))
+    directory = {"data": [
+        {"id": "fusion-standard", "billing": {"multiplier": 0}},
+        {"id": "claude-haiku-5.5", "billing": {"is_premium": True, "multiplier": 0.33}},
+        {"id": "claude-opus-5.5", "billing": {"is_premium": True, "multiplier": 3, "restricted_to": ["pro_plus", "max"]}},
+        {"id": "gpt-6.1-terra", "policy": {"state": "unconfigured"}},
+        {"id": "text-embedding-4", "capabilities": {"type": "embeddings"}}]}
+    seen = []
+
+    def fake_get(url, headers, **kwargs):
+        seen.append((url, headers.get("authorization")))
+        body = {"copilot_plan": "free"} if url.endswith("/copilot_internal/user") else directory
+        return httpx.Response(200, json=body, request=httpx.Request("GET", url))
+
+    monkeypatch.setattr(discover.httpx, "get", fake_get)
+    monkeypatch.setattr(discover, "discover", lambda *a: ["claude-haiku-5.5", "fusion-standard"])
+    spec = yaml.safe_load((thoth_dirs.home / "providers.d" / "copilot.yaml").read_text())
+    provider = Provider(name="cp", type="copilot", plan="pro", tier=2, auth_files=["copilot-1.json"])
+    found = discover.detect(thoth_dirs, provider, spec, {})
+    assert found.access.plan == "free"
+    assert found.available == ["claude-haiku-5.5", "claude-opus-5.5", "fusion-standard", "gpt-6.1-terra"]
+    assert found.access.blocked["claude-opus-5.5"] == "needs Pro+, Max"
+    assert "settings/copilot" in found.access.blocked["gpt-6.1-terra"]
+    assert found.access.extra == {"claude-haiku-5.5": "uses premium requests x0.33"}
+    assert found.suggested == ["fusion-standard"]  # included in the plan; premium is opt-in
+    # The saved token was fresh, so no exchange; the directory got the gateway's identity.
+    assert [u for u, _ in seen] == ["https://api.github.com/copilot_internal/user",
+                                    "https://api.individual.githubcopilot.com/models"]
+    # The CLI shows blocked models without a number, so they can't be picked.
+    answers = iter(["2"])
+    out = io.StringIO()
+    picked = discover.choose(found.available, found.suggested, True, ask=lambda _: next(answers), out=out,
+                             access=found.access)
+    assert picked == ["fusion-standard"]  # numbers skip the blocked models
+    assert "x     claude-opus-5.5  (needs Pro+, Max)" in out.getvalue()
+    assert "$  1) claude-haiku-5.5  (uses premium requests x0.33)" in out.getvalue()

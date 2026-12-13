@@ -769,7 +769,7 @@ def test_models_job_passes_hub_checkboxes_and_detection_endpoint(hub, monkeypatc
         {"name": "op", "type": "oneprovider", "plan": "standard", "tier": 2}]}))
     monkeypatch.setattr(discover, "discover", lambda *a: ["m1", "m2"])
     detected = hub.get("/hub/api/providers/op/models").json()
-    assert detected["available"] == ["m1", "m2"] and "current" in detected and "suggested" in detected
+    assert detected["available"] == ["m1", "m2"] and detected["blocked"] == {} and detected["suggested"]
     assert hub.get("/hub/api/providers/ghost/models").status_code == 404
     bad = hub.post("/hub/api/jobs", headers=CSRF, json={"action": "models", "name": "op", "models": ["m1; rm"]})
     assert bad.status_code == 400

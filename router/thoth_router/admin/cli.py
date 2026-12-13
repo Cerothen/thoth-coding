@@ -267,21 +267,31 @@ def _pick_models(paths: Paths, provider: Provider, spec: dict[str, Any], interac
     On failure the template's plan models stay, with a hint to retry."""
     secrets = read_env_file(paths.secrets_file)
     try:
-        available = discover.discover(paths, provider, spec, secrets)
+        found = discover.detect(paths, provider, spec, secrets)
     except discover.DiscoveryError as exc:
         print(f"Could not detect models ({exc}); keeping the plan's defaults.")
         print(f"Retry later with: thoth provider models {provider.name} --choose")
         return
-    preferred = list((spec.get("plans") or {}).get(provider.plan, []))
+    access = found.access
+    if access.plan and access.plan != provider.plan and access.plan in (spec.get("plans") or {}):
+        print(f"The account's plan is {access.plan} (was set to {provider.plan}); using {access.plan}.")
+        provider.plan = access.plan
     if picked:
-        # A choice made elsewhere (the Hub's checkboxes): no prompt, but only models that exist.
-        unknown = [m for m in picked if m not in available]
+        # A choice made elsewhere (the Hub's checkboxes): no prompt, but only models this account can use.
+        unknown = [m for m in picked if m not in found.available]
         if unknown:
             raise AdminError(f"{', '.join(unknown)} not served by {provider.name}",
                              f"see: thoth provider models {provider.name}")
-        chosen = [m for m in available if m in picked]
+        blocked = [m for m in picked if m in access.blocked]
+        if blocked:
+            raise AdminError(f"this account can't use {', '.join(blocked)}",
+                             "; ".join(f"{m}: {access.blocked[m]}" for m in blocked))
+        chosen = [m for m in found.available if m in picked]
     else:
-        chosen = discover.choose(available, discover.preselect(available, preferred), interactive)
+        chosen = discover.choose(found.available, found.suggested, interactive, access=access)
+    extra = [m for m in chosen if m in access.extra]
+    if extra:
+        print("Costs extra beyond the plan: " + ", ".join(f"{m} ({access.extra[m]})" for m in extra))
     provider.models = chosen
     provider.offers = discover.remap_offers(spec.get("offers") or {}, chosen)
     print(f"Using {len(chosen)} model(s): {', '.join(chosen)}")

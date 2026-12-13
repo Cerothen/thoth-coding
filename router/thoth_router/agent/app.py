@@ -256,12 +256,13 @@ def create_app(paths: Paths | None = None, password_check=check_password) -> Fas
         provider = providers[name]
         spec = load_catalog(paths)[provider.type]
         try:
-            available = await run_in_threadpool(discovery.discover, paths, provider, spec, read_env_file(paths.secrets_file))
+            found = await run_in_threadpool(discovery.detect, paths, provider, spec, read_env_file(paths.secrets_file))
         except discovery.DiscoveryError as exc:
             raise HTTPException(status_code=502, detail=f"could not detect models: {exc}") from exc
-        preferred = list((spec.get("plans") or {}).get(provider.plan, []))
-        return {"available": available, "current": plan_models(spec, provider),
-                "suggested": discovery.preselect(available, preferred)}
+        current = [m for m in plan_models(spec, provider) if m not in found.access.blocked]
+        return {"available": found.available, "current": current, "suggested": found.suggested,
+                "blocked": found.access.blocked, "extra": found.access.extra,
+                "plan": found.access.plan or provider.plan, "plan_detected": bool(found.access.plan)}
 
     @app.post("/jobs")
     async def start_job(request: Request):

@@ -12,10 +12,14 @@ Each provider kind is asked in its own way:
 from __future__ import annotations
 
 import difflib
+import json
 import re
 import sys
 import time
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from typing import Any, Callable
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -99,6 +103,155 @@ def preselect(available: list[str], preferred: list[str]) -> list[str]:
     return chosen or list(available)
 
 
+# ---------- what this account may use ----------
+
+@dataclass
+class Access:
+    """What the account itself says about each model, where the provider tells us.
+
+    blocked: model -> why this account can't use it (shown, but not selectable).
+    extra:   model -> what it costs beyond the plan (selectable, never preselected).
+    plan:    the account's real plan, in the template's plan names, when known."""
+    blocked: dict[str, str] = field(default_factory=dict)
+    extra: dict[str, str] = field(default_factory=dict)
+    plan: str | None = None
+
+
+@dataclass
+class Detection:
+    available: list[str]          # every model the provider lists, usable or not
+    access: Access
+    suggested: list[str]          # the plan's usable models, ticked by default
+
+    @property
+    def usable(self) -> list[str]:
+        return [m for m in self.available if m not in self.access.blocked]
+
+
+# GitHub's copilot_plan -> thoth's copilot plan names.
+COPILOT_PLANS = {"free": "free", "individual": "pro", "individual_pro": "pro-plus",
+                 "individual_max": "max", "business": "business", "enterprise": "business"}
+# GitHub's copilot_plan -> the names its billing.restricted_to lists use
+# (the same mapping CLIProxyAPI's auto.go applies).
+COPILOT_BILLING_NAMES = {"individual": "pro", "individual_pro": "pro_plus", "individual_max": "max"}
+COPILOT_PLAN_LABELS = {"free": "Free", "pro": "Pro", "pro_plus": "Pro+", "max": "Max",
+                       "business": "Business", "enterprise": "Enterprise", "edu": "Education"}
+# CLIProxyAPI 8.1.24 presents itself to GitHub as this Copilot CLI release; use the
+# same identity so these calls look like the gateway's own. Keep in step with the pin.
+COPILOT_CLI_VERSION = "1.0.117"
+COPILOT_DEFAULT_API = "https://api.individual.githubcopilot.com"
+
+
+def _copilot_headers(bearer: str, directory: bool = False) -> dict[str, str]:
+    headers = {"user-agent": f"copilot/{COPILOT_CLI_VERSION} (linux v24.22.3) term/unknown",
+               "accept": "application/json", "authorization": f"Bearer {bearer}"}
+    if directory:
+        headers.update({"editor-version": f"copilot-cli/{COPILOT_CLI_VERSION}",
+                        "copilot-integration-id": "copilot-sdk", "x-github-api-version": "2026-09-21"})
+    return headers
+
+
+def _trusted_copilot_api(url: str) -> bool:
+    parts = urlsplit(url)
+    return parts.scheme == "https" and (parts.hostname or "").endswith(".githubcopilot.com") and not parts.username
+
+
+def _copilot_get(url: str, bearer: str, directory: bool = False) -> Any:
+    response = httpx.get(url, headers=_copilot_headers(bearer, directory), timeout=15, follow_redirects=False)
+    response.raise_for_status()
+    return response.json()
+
+
+def _copilot_credential(paths: Paths, provider: Provider) -> dict[str, Any]:
+    for name in provider.auth_files:
+        try:
+            data = json.loads((paths.cliproxy_auth_dir / name).read_text())
+        except (OSError, ValueError):
+            continue
+        if isinstance(data, dict) and data.get("refresh_token"):
+            return data
+    return {}
+
+
+def _copilot_session(credential: dict[str, Any]) -> tuple[str, str]:
+    """A Copilot API token and base URL: the one the gateway saved while it is
+    still fresh, otherwise a new exchange (as the gateway itself does)."""
+    token, base = credential.get("access_token", ""), credential.get("base_url", "") or COPILOT_DEFAULT_API
+    try:
+        expires = datetime.fromisoformat(str(credential.get("expired", "")).replace("Z", "+00:00"))
+    except ValueError:
+        expires = datetime.min.replace(tzinfo=timezone.utc)
+    if not token or expires.timestamp() < time.time() + 60:
+        exchanged = _copilot_get("https://api.github.com/copilot_internal/v2/token", credential["refresh_token"])
+        token = exchanged.get("token", "")
+        base = (exchanged.get("endpoints") or {}).get("api") or base
+    if not token or not _trusted_copilot_api(base):
+        raise ValueError("no usable Copilot token")
+    return token, base.rstrip("/")
+
+
+def copilot_access(paths: Paths, provider: Provider) -> tuple[Access, list[str]]:
+    """Reads the account's plan and its model directory straight from GitHub.
+
+    Only called when a person adds the provider or picks models (never on a
+    timer), with the gateway's own credential and identity. Returns the access
+    notes and the chat models the directory lists."""
+    credential = _copilot_credential(paths, provider)
+    if not credential:
+        raise ValueError("no Copilot credential file")
+    raw_plan = str(_copilot_get("https://api.github.com/copilot_internal/user",
+                                credential["refresh_token"]).get("copilot_plan") or "")
+    token, base = _copilot_session(credential)
+    directory = _copilot_get(f"{base}/models", token, directory=True).get("data") or []
+    billing_name = COPILOT_BILLING_NAMES.get(raw_plan, raw_plan)
+    access = Access(plan=COPILOT_PLANS.get(raw_plan))
+    listed = []
+    for model in directory:
+        model_id = str(model.get("id") or "")
+        capabilities = model.get("capabilities") or {}
+        if not model_id or capabilities.get("type", "chat") != "chat" or model.get("model_picker_enabled") is False:
+            continue
+        listed.append(model_id)
+        billing = model.get("billing") or {}
+        restricted = billing.get("restricted_to") or []
+        state = (model.get("policy") or {}).get("state", "")
+        if restricted and billing_name and billing_name not in restricted:
+            names = ", ".join(COPILOT_PLAN_LABELS.get(r, r) for r in restricted)
+            access.blocked[model_id] = f"needs {names}"
+        elif state not in ("", "enabled"):
+            access.blocked[model_id] = "off for this account: enable it at github.com/settings/copilot (or ask your org admin)"
+        elif billing.get("is_premium") or float(billing.get("multiplier") or 0) > 0:
+            multiplier = billing.get("multiplier")
+            access.extra[model_id] = f"uses premium requests x{multiplier:g}" if isinstance(multiplier, (int, float)) \
+                else "uses premium requests"
+    return access, listed
+
+
+def detect(paths: Paths, provider: Provider, spec: dict[str, Any], secrets: dict[str, str]) -> Detection:
+    """The models a provider serves, which ones this account may use, and the
+    plan-based default ticks. Raises DiscoveryError when nothing can be listed."""
+    available = discover(paths, provider, spec, secrets)
+    access = Access()
+    if spec["cliproxy"]["kind"] == "copilot":
+        try:
+            access, listed = copilot_access(paths, provider)
+            # The gateway drops models the account can't use; list them too, disabled.
+            available = sorted(set(available) | {m for m in listed if m in access.blocked})
+        except (httpx.HTTPError, ValueError, KeyError) as exc:
+            print(f"Could not read this Copilot account's plan details ({type(exc).__name__}); "
+                  "all listed models are treated as usable.", file=sys.stderr)
+    plan = access.plan or provider.plan
+    usable = [m for m in available if m not in access.blocked]
+    included = [m for m in usable if m not in access.extra]
+    if spec["cliproxy"]["kind"] == "copilot" and (access.blocked or access.extra or access.plan):
+        # GitHub's own directory already tells what this plan includes.
+        suggested = included or usable
+    else:
+        preferred = list((spec.get("plans") or {}).get(plan, []))
+        suggested = [m for m in preselect(usable, preferred) if m not in access.extra] or included or usable
+    return Detection(available=available, access=access, suggested=suggested)
+
+
 def parse_selection(answer: str, available: list[str], default: list[str]) -> list[str]:
     """'' keeps the default, 'all' takes everything, '1,3-5' picks by number."""
     answer = answer.strip().lower()
@@ -122,17 +275,27 @@ def parse_selection(answer: str, available: list[str], default: list[str]) -> li
 
 
 def choose(available: list[str], default: list[str], interactive: bool,
-           ask: Callable[[str], str] = input, out=None) -> list[str]:
+           ask: Callable[[str], str] = input, out=None, access: Access | None = None) -> list[str]:
     if not interactive:
         return default
     out = out or sys.stdout
-    print("Models this provider serves (* = preselected):", file=out)
-    for index, model in enumerate(available, 1):
-        print(f"  {'*' if model in default else ' '} {index:>2}) {model}", file=out)
+    access = access or Access()
+    # Models the account can't use are shown without a number, so they can't be picked.
+    selectable = [m for m in available if m not in access.blocked]
+    print("Models this provider serves (* = preselected, $ = costs extra, x = not on this account):", file=out)
+    index = 0
+    for model in available:
+        if model in access.blocked:
+            print(f"  x     {model}  ({access.blocked[model]})", file=out)
+            continue
+        index += 1
+        mark = "*" if model in default else "$" if model in access.extra else " "
+        note = f"  ({access.extra[model]})" if model in access.extra else ""
+        print(f"  {mark} {index:>2}) {model}{note}", file=out)
     while True:
         answer = ask("Use which? Enter (or *) keeps the * ones, 'all', or numbers like 1,3-5: ")
         try:
-            picked = parse_selection(answer, available, default)
+            picked = parse_selection(answer, selectable, default)
         except ValueError as exc:
             print(f"  {exc}; try again", file=out)
             continue

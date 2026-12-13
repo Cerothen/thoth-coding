@@ -6,9 +6,14 @@ All user-facing changes are recorded here. Releases use `YY.MM.DDHHmm` (UTC) ver
 
 ### NEW
 
+- Model picker (CLI and Hub) shows what this account can really use. For Copilot it reads the account's plan and GitHub's per-model rules once, when you add the provider or pick models (never on a timer): models outside your plan are greyed out and can't be picked (with the plan they need), and models that spend premium requests are marked `$` with their multiplier and are never ticked by default.
+
 ### IMPROVED
 
+- Copilot: the plan is detected from the account and corrected if you chose a different one; the default ticks follow what that plan includes instead of a fixed list.
+
 ### FIXED
+
 
 ## [26.12.131726]
 

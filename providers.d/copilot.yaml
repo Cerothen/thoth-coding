@@ -21,8 +21,10 @@ cliproxy:
     your paid plan is active. 2) If a Business/Enterprise org manages that
     account's Copilot, an org admin must allow it for you. 3) Then run:
     thoth provider add copilot --plan free (or your plan).
-# The account's own catalog decides what is really there; these are only the
-# preselection. Free (and Student) only get automatic model selection.
+# The account's own catalog decides what is really there. When thoth can read
+# the account's plan and model directory from GitHub, that decides the ticks:
+# models outside the plan are shown disabled, premium-request models are
+# selectable but never preselected. These lists are only the fallback.
 plans:
   free: [fusion-standard]
   pro: [claude-sonnet-5.5, claude-haiku-5.5, gpt-6.1-terra, gemini-4-hydrogen]
