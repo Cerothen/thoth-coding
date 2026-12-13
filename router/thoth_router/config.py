@@ -19,6 +19,11 @@ class Settings:
     cliproxy_url: str = field(default_factory=lambda: os.environ.get("CLIPROXY_URL", "http://127.0.0.1:8317"))
     cliproxy_key: str = field(default_factory=lambda: os.environ.get("CLIPROXY_KEY", ""))
     bind: str = field(default_factory=lambda: os.environ.get("THOTH_BIND", "0.0.0.0"))
+    hub_agent_socket: Path = field(default_factory=lambda: Path(os.environ.get(
+        "THOTH_HUB_AGENT_SOCKET", "/run/thoth-hub/agent.sock")))
+    # xterm.js for the optional root terminal, fetched by the installer.
+    hub_static_dir: Path = field(default_factory=lambda: Path(os.environ.get(
+        "THOTH_HUB_STATIC", "/opt/thoth/router/current/static")))
 
     @property
     def hub_dir(self) -> Path:

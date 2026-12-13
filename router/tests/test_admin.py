@@ -238,9 +238,10 @@ def test_live_test_retries_while_gateway_reloads(monkeypatch):
 def test_render_restarts_gateway_only_when_its_config_changes(thoth_dirs, monkeypatch):
     # CLIProxyAPI does not notice an atomically replaced config, so a change must restart it.
     calls = []
-    monkeypatch.setattr(render, "_systemctl", lambda *a: calls.append(a))
+    monkeypatch.setattr(render, "_systemctl", lambda *a: calls.append(a) or 0)
     render.render_all(thoth_dirs)
-    assert ("try-restart", "thoth-cliproxyapi") in calls
+    assert ("restart", "thoth-cliproxyapi") in calls
+    assert calls.index(("reset-failed", "thoth-cliproxyapi")) < calls.index(("restart", "thoth-cliproxyapi"))
     calls.clear()
     render.render_all(thoth_dirs)
-    assert ("try-restart", "thoth-cliproxyapi") not in calls
+    assert ("restart", "thoth-cliproxyapi") not in calls

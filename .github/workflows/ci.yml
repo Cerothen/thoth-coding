@@ -107,6 +107,12 @@ jobs:
           grep -q "Test: ok" /tmp/add.log
           sudo thoth provider list | grep fake
           sudo thoth provider remove fake --force
+      - name: Thoth Hub end to end (sign-in, popups, actions, provider jobs, forward_auth, debug)
+        run: |
+          curl -fs http://127.0.0.1:9999/v1/models >/dev/null || { python3 -I tests/fake_openai_upstream.py 9999 & sleep 1; }
+          echo 'root:ci-hub-pass' | sudo chpasswd
+          secret="$(sudo grep '^CLIPROXY_CLIENT_KEY=' /etc/thoth/secrets.env | cut -d= -f2-)"
+          python3 -I tests/hub_e2e.py ci-hub-pass "$secret"
       - name: Idempotent re-run
         run: |
           sudo --preserve-env=THOTH_VERSIONS_OVERRIDE thoth install --profile minimal \

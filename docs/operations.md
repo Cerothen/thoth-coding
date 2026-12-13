@@ -17,9 +17,34 @@
 
 ## OAuth on a headless LXC
 
-`thoth provider add claude|chatgpt|grok|antigravity` prints a login link. If the
-browser is redirected to a `localhost` URL that does not load, forward the port
-it names and retry: `ssh -L <port>:127.0.0.1:<port> root@<lxc-ip>`.
+`thoth provider add claude|chatgpt|grok|antigravity` (or Add provider in the
+Hub) prints a login link. After you sign in, the browser lands on a
+`http://localhost:<port>/...` address that fails to load: copy that full address
+from the address bar and paste it at the prompt (or the Hub's input box). thoth
+delivers it to the waiting login. An SSH tunnel (`ssh -L <port>:127.0.0.1:<port>
+root@<lxc-ip>`) also still works.
+
+## Thoth Hub
+
+`http://<lxc-ip>:4000/`. Signed-in users can open each service's details
+(status, config, secrets masked until revealed, live log), start/stop/restart
+it, add/test/re-auth/disable/remove providers, and build a redacted debug report
+(Debug button: click for the report, right-click or long-press to clear the
+recorded errors). The privileged work runs in `thoth-hub-agent` (root, Unix
+socket only); the router itself stays unprivileged.
+
+Sign-in:
+
+- System password through PAM, for the users in `thoth hub login-users`
+  (default `root`). Five wrong passwords lock that address out for 10 minutes.
+  If root has no password yet, set one with `passwd`.
+- Or your reverse proxy's forward_auth header:
+  `thoth hub forward-auth on --trusted-proxies <proxy-ip> --allowed-groups admins`
+  (`--user-header`/`--groups-header` default to `Remote-User`/`Remote-Groups`).
+  The header is only trusted from the listed proxy addresses.
+
+Root terminal (xterm.js) in the Hub: off by default, `thoth hub terminal on`.
+Settings live in `/etc/thoth/hub.yaml`; `thoth hub show` prints them.
 
 ## Model names
 

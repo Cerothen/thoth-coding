@@ -1,5 +1,5 @@
 """thoth-admin command line. bin/thoth forwards `provider`, `notify`, `key`,
-`credcheck` and `render` here."""
+`hub`, `credcheck` and `render` here."""
 
 from __future__ import annotations
 
@@ -8,15 +8,18 @@ import getpass
 import json
 import os
 import secrets as pysecrets
+import select
 import shutil
 import subprocess
 import sys
 import time
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 import yaml
 
+from .. import hubconfig
 from . import credcheck, discover, notify
 from .paths import Paths, read_env_file, write_private
 from .render import build_routes, render_all, upstream_model
@@ -39,19 +42,45 @@ def _oauth_login(paths: Paths, spec: dict[str, Any], unattended: bool) -> list[s
     before = set(os.listdir(paths.cliproxy_auth_dir)) if paths.cliproxy_auth_dir.exists() else set()
     flag = spec["cliproxy"]["login_flag"]
     print(f"Starting {spec['label']} login. Open the printed link in your browser.")
-    print("The LXC is headless: if the login redirects to a localhost URL that fails to load,")
-    print("forward that port first, e.g. ssh -L <port>:127.0.0.1:<port> root@<lxc-ip>, then retry.")
     command = ["runuser", "-u", "thoth-cliproxyapi", "--", CLIPROXY_BIN,
                "-config", str(paths.cliproxy_config), flag, "-no-browser"]
-    result = subprocess.run(command, check=False)
-    if result.returncode != 0:
-        raise AdminError(f"login exited with code {result.returncode}", "re-run it, or check the CLIProxyAPI docs for this provider")
+    # The login waits for the browser to come back to a localhost callback,
+    # which can't load on a headless LXC. Pasting that address here delivers it.
+    process = subprocess.Popen(command, stdin=subprocess.DEVNULL)
+    if not unattended and sys.stdin.isatty():
+        print("When the browser ends on a localhost page that fails to load, copy its full")
+        print("address from the address bar, paste it here and press Enter.")
+        while process.poll() is None:
+            ready, _, _ = select.select([sys.stdin], [], [], 0.5)
+            if not ready:
+                continue
+            line = sys.stdin.readline()
+            if not line:
+                break
+            if line.strip():
+                print(deliver_callback(line.strip()), flush=True)
+    process.wait()
+    if process.returncode != 0:
+        raise AdminError(f"login exited with code {process.returncode}", "re-run it, or check the CLIProxyAPI docs for this provider")
     after = set(os.listdir(paths.cliproxy_auth_dir))
     created = sorted(after - before)
     if not created:
         raise AdminError("login finished but no new credential file appeared",
                          f"check {paths.cliproxy_auth_dir}; if the account was already logged in, remove it first")
     return created
+
+
+def deliver_callback(pasted: str) -> str:
+    """Replays a pasted http://localhost:<port>/... callback address against the waiting login."""
+    url = urlsplit(pasted)
+    if url.scheme not in ("http", "https") or url.hostname not in ("localhost", "127.0.0.1") or not url.port:
+        return "That isn't the localhost callback address. Paste the full address from the browser's address bar."
+    target = f"http://127.0.0.1:{url.port}{url.path or '/'}" + (f"?{url.query}" if url.query else "")
+    try:
+        response = httpx.get(target, timeout=15)
+    except httpx.HTTPError as exc:
+        return f"Could not reach the login's callback ({type(exc).__name__}). Is the login still waiting?"
+    return f"Callback delivered (HTTP {response.status_code}); finishing the login..."
 
 
 def _store_api_key(paths: Paths, name: str, key_file: str | None) -> None:
@@ -378,6 +407,52 @@ def cmd_key(paths: Paths, args) -> None:
     subprocess.run(["systemctl", "reload", "thoth-router"], check=False)
 
 
+# ---------- hub access ----------
+
+def _csv(value: str | None) -> list[str] | None:
+    return None if value is None else [v.strip() for v in value.split(",") if v.strip()]
+
+
+def cmd_hub(paths: Paths, args) -> None:
+    hub_file = paths.etc / "hub.yaml"
+    config = hubconfig.load(hub_file)
+    fa = config["forward_auth"]
+    if args.hub_cmd == "show":
+        print(f"Config file:    {hub_file}")
+        print(f"Password login: {', '.join(config['login_users']) or 'off'} (system password, via PAM)")
+        print(f"Session length: {config['session_hours']} h")
+        state = "on" if fa["enabled"] else "off"
+        print(f"forward_auth:   {state}; user header {fa['user_header']}, groups header {fa['groups_header']}")
+        print(f"  trusted proxies: {', '.join(map(str, fa['trusted_proxies'])) or 'none (header ignored)'}")
+        print(f"  allowed users:   {', '.join(fa['allowed_users']) or 'none'}")
+        print(f"  allowed groups:  {', '.join(fa['allowed_groups']) or 'none'}")
+        print(f"Root terminal:  {'on' if config['terminal']['enabled'] else 'off'}")
+        return
+    if args.hub_cmd == "login-users":
+        config["login_users"] = _csv(args.users) or []
+        if args.session_hours:
+            config["session_hours"] = args.session_hours
+    elif args.hub_cmd == "forward-auth":
+        if args.state:
+            fa["enabled"] = args.state == "on"
+        for field in ("user_header", "groups_header"):
+            if getattr(args, field):
+                fa[field] = getattr(args, field)
+        for field in ("trusted_proxies", "allowed_users", "allowed_groups"):
+            values = _csv(getattr(args, field))
+            if values is not None:
+                fa[field] = values
+        if fa["enabled"] and not fa["trusted_proxies"]:
+            raise AdminError("forward_auth needs --trusted-proxies (your reverse proxy's address)",
+                             "otherwise anyone on the LAN could send the header themselves")
+        if fa["enabled"] and not (fa["allowed_users"] or fa["allowed_groups"]):
+            raise AdminError("forward_auth needs --allowed-users or --allowed-groups")
+    elif args.hub_cmd == "terminal":
+        config["terminal"]["enabled"] = args.state == "on"
+    hubconfig.save(hub_file, config)
+    print(f"Saved {hub_file}. It applies to the next Hub request.")
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="thoth", description="thoth admin commands")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -454,6 +529,22 @@ def build_parser() -> argparse.ArgumentParser:
         k = ksub.add_parser(action)
         k.add_argument("client")
     ksub.add_parser("list")
+
+    hub = sub.add_parser("hub", help="who may sign in to the Thoth Hub")
+    hsub = hub.add_subparsers(dest="hub_cmd", required=True)
+    hsub.add_parser("show")
+    lu = hsub.add_parser("login-users", help="accounts that may sign in with their system password")
+    lu.add_argument("users", help="comma-separated, e.g. root; empty string turns password sign-in off")
+    lu.add_argument("--session-hours", type=float)
+    fa = hsub.add_parser("forward-auth", help="trust your reverse proxy's user/group header")
+    fa.add_argument("state", nargs="?", choices=["on", "off"])
+    fa.add_argument("--user-header")
+    fa.add_argument("--groups-header")
+    fa.add_argument("--trusted-proxies", help="comma-separated IPs or CIDRs of the proxy")
+    fa.add_argument("--allowed-users", help="comma-separated")
+    fa.add_argument("--allowed-groups", help="comma-separated")
+    te = hsub.add_parser("terminal", help="root shell in the Hub (off by default)")
+    te.add_argument("state", choices=["on", "off"])
     return parser
 
 
@@ -477,6 +568,8 @@ def main(argv: list[str] | None = None) -> None:
             cmd_event(paths, args)
         elif args.cmd == "key":
             cmd_key(paths, args)
+        elif args.cmd == "hub":
+            cmd_hub(paths, args)
     except AdminError as exc:
         print(f"error: {exc}", file=sys.stderr)
         if exc.fix:

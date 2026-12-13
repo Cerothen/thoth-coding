@@ -59,7 +59,7 @@ def router_auth_failures(paths: Paths) -> dict[str, int]:
 
 # The gateway reloads its config a moment after render writes it, so a test
 # right after `provider add` can briefly see "unknown model".
-_RELOAD_RETRIES = 5
+_RELOAD_RETRIES = 10  # about 20 s: the gateway restarts when its config changes
 
 
 def live_test(provider: Provider, spec: dict[str, Any], secrets: dict[str, str], sleep=time.sleep) -> tuple[bool, str]:

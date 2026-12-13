@@ -1,0 +1,567 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Thoth Hub</title>
+<style>
+  :root { --bg:#0f1115; --panel:#171a21; --line:#272b35; --text:#e6e8ee; --muted:#9aa1b1;
+          --ok:#3fb67a; --warn:#e0a83a; --bad:#e2564f; --off:#6b7280; --accent:#7aa2f7; --term:#0b0d12; }
+  @media (prefers-color-scheme: light) {
+    :root { --bg:#f6f7f9; --panel:#fff; --line:#e3e6eb; --text:#1b1f27; --muted:#5d6675; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.5 system-ui, -apple-system, Segoe UI, sans-serif; background:var(--bg); color:var(--text); }
+  header { padding:16px 28px; border-bottom:1px solid var(--line); display:flex; gap:16px; align-items:center; flex-wrap:wrap; }
+  header h1 { margin:0; font-size:20px; }
+  header .sub { color:var(--muted); flex:1; }
+  main { padding:20px 28px 60px; max-width:1400px; }
+  h2 { font-size:15px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); margin:28px 0 10px; display:flex; align-items:center; gap:12px; }
+  .strip { display:flex; gap:10px; flex-wrap:wrap; }
+  .pill { padding:6px 12px; border-radius:999px; background:var(--panel); border:1px solid var(--line); font-weight:600; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(330px, 1fr)); gap:14px; }
+  .card { position:relative; background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:14px 16px; }
+  .card h3 { margin:0 0 2px; font-size:15px; display:flex; align-items:center; gap:8px; padding-right:30px; }
+  .info { position:absolute; top:10px; right:10px; width:24px; height:24px; border-radius:50%; border:1px solid var(--line);
+          background:transparent; color:var(--muted); font:600 13px Georgia, serif; font-style:italic; cursor:pointer; padding:0; }
+  .info:hover { color:var(--accent); border-color:var(--accent); }
+  .muted { color:var(--muted); }
+  .dot { width:9px; height:9px; border-radius:50%; display:inline-block; background:var(--off); flex:none; }
+  .dot.ok, .dot.active { background:var(--ok); } .dot.expiring, .dot.activating, .dot.deactivating { background:var(--warn); }
+  .dot.failing, .dot.down, .dot.failed { background:var(--bad); } .dot.disabled, .dot.inactive { background:var(--off); }
+  dl { display:grid; grid-template-columns:max-content 1fr; gap:3px 10px; margin:10px 0 0; }
+  dt { color:var(--muted); } dd { margin:0; overflow-wrap:anywhere; }
+  code { font:12.5px ui-monospace, SFMono-Regular, Menlo, monospace; background:rgba(127,127,127,.12); padding:1px 5px; border-radius:4px; }
+  a { color:var(--accent); }
+  table { width:100%; border-collapse:collapse; background:var(--panel); border:1px solid var(--line); border-radius:10px; overflow:hidden; }
+  th, td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { color:var(--muted); font-weight:600; font-size:12.5px; }
+  tr:last-child td { border-bottom:0; }
+  .err { color:var(--bad); }
+  button.btn { padding:5px 11px; border-radius:7px; border:1px solid var(--line); background:var(--bg); color:var(--text); font:13px system-ui, sans-serif; cursor:pointer; }
+  button.btn:hover { border-color:var(--accent); }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#0b0d12; font-weight:600; }
+  button.danger:hover { border-color:var(--bad); color:var(--bad); }
+  button:disabled { opacity:.5; cursor:default; }
+  .actions { display:flex; gap:6px; flex-wrap:wrap; margin-top:12px; }
+  /* Popups */
+  .backdrop { position:fixed; inset:0; background:rgba(0,0,0,.55); display:flex; align-items:flex-start; justify-content:center; padding:5vh 12px; z-index:10; overflow:auto; }
+  .modal { width:min(920px, 100%); background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:18px 20px; }
+  .modal.wide { width:min(1200px, 100%); }
+  .modal header { padding:0 0 10px; border:0; }
+  .modal header h3 { margin:0; font-size:17px; flex:1; }
+  .modal h4 { margin:18px 0 6px; font-size:13px; text-transform:uppercase; letter-spacing:.05em; color:var(--muted); }
+  pre.box { margin:0; padding:10px 12px; background:var(--term); color:#d7dae0; border-radius:8px; max-height:340px; overflow:auto;
+            font:12.5px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; white-space:pre-wrap; overflow-wrap:anywhere; }
+  pre.box a { color:#8fb4ff; }
+  pre.tall { max-height:55vh; min-height:240px; }
+  .form label { display:block; margin:10px 0 3px; color:var(--muted); font-size:13px; }
+  .form input, .form select, .inputrow input { width:100%; padding:7px 9px; border-radius:7px; border:1px solid var(--line); background:var(--bg); color:var(--text); font:inherit; }
+  .form .check { display:flex; gap:8px; align-items:center; margin-top:12px; color:var(--text); }
+  .form .check input { width:auto; }
+  .inputrow { display:flex; gap:8px; margin-top:10px; }
+  .hint { margin-top:10px; padding:8px 10px; border-radius:8px; border:1px solid var(--warn); color:var(--text); background:rgba(224,168,58,.08); }
+  .secret { display:flex; gap:8px; align-items:center; }
+  #debug { -webkit-touch-callout:none; user-select:none; }
+  #toast { position:fixed; top:14px; left:50%; transform:translateX(-50%); z-index:20; padding:8px 14px; border-radius:8px;
+           background:var(--panel); border:1px solid var(--ok); box-shadow:0 4px 18px rgba(0,0,0,.35); }
+  textarea.report { width:100%; height:55vh; resize:vertical; padding:10px; border-radius:8px; border:1px solid var(--line);
+                    background:var(--term); color:#d7dae0; font:12px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; }
+  #terminal { height:62vh; background:#000; border-radius:8px; padding:6px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Thoth Hub</h1>
+  <span class="sub" id="summary">loading…</span>
+  <span class="muted" id="me"></span>
+  <button class="btn" id="terminal-button" hidden>Root terminal</button>
+  <button class="btn" id="logout">Sign out</button>
+  <button class="btn" id="debug" title="Debug report (right-click or long-press: clear recorded errors)">Debug</button>
+</header>
+<div id="toast" hidden></div>
+<main>
+  <h2>Providers <button class="btn primary" id="add-provider">Add provider</button></h2>
+  <div class="strip" id="cred-counts"></div>
+  <p class="muted" id="cred-checked"></p>
+  <table><thead><tr><th>Provider</th><th>Type</th><th>Tier</th><th>Expires / age</th><th>Last OK test</th><th>Last error</th><th>Actions</th></tr></thead>
+  <tbody id="creds"></tbody></table>
+
+  <h2>Services</h2>
+  <div class="grid" id="services"></div>
+
+  <h2>Models and routing</h2>
+  <p class="muted" id="gpu"></p>
+  <table><thead><tr><th>Alias</th><th>Target chain (first answer wins)</th><th>Purpose</th></tr></thead>
+  <tbody id="aliases"></tbody></table>
+
+  <h2>Usage, last 24 h</h2>
+  <table><thead><tr><th>Alias</th><th>Provider</th><th>Requests</th><th>Tokens in / out</th><th>Errors</th><th>Avg latency</th><th>Escalations</th></tr></thead>
+  <tbody id="usage"></tbody></table>
+
+  <h2>Connect a client</h2>
+  <div class="grid" id="setup"></div>
+
+  <h2>Updates and alerts</h2>
+  <div class="grid" id="ops"></div>
+</main>
+<div id="modal-root"></div>
+<script>
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const code = s => s ? `<code>${esc(s)}</code>` : "";
+// Escapes text, then turns URLs into links that open in a new tab (OAuth sign-in links).
+const linkify = s => esc(s).replace(/https?:\/\/[^\s<>"']+/g, url => `<a href="${url}" target="_blank" rel="noopener noreferrer">${url}</a>`);
+const host = location.hostname;
+let hub = null;
+
+async function api(path, options = {}) {
+  const init = {...options, headers: {"x-thoth-hub": "1", ...(options.body ? {"content-type": "application/json"} : {}), ...(options.headers || {})}};
+  if (init.body && typeof init.body !== "string") init.body = JSON.stringify(init.body);
+  const response = await fetch("hub/api/" + path, init);
+  if (response.status === 401) { location.reload(); throw new Error("signed out"); }
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.detail || `HTTP ${response.status}`);
+  return data;
+}
+
+// ---------- popups ----------
+
+function openModal(title, bodyHtml, {wide = false, onClose = null} = {}) {
+  const root = document.getElementById("modal-root");
+  const backdrop = document.createElement("div");
+  backdrop.className = "backdrop";
+  backdrop.innerHTML = `<div class="modal ${wide ? "wide" : ""}" role="dialog" aria-modal="true">
+    <header><h3>${esc(title)}</h3><button class="btn" data-close>Close</button></header>
+    <div class="body">${bodyHtml}</div></div>`;
+  const close = () => { if (onClose) onClose(); backdrop.remove(); document.removeEventListener("keydown", onKey); };
+  const onKey = e => { if (e.key === "Escape") close(); };
+  backdrop.querySelector("[data-close]").onclick = close;
+  backdrop.addEventListener("mousedown", e => { if (e.target === backdrop) close(); });
+  document.addEventListener("keydown", onKey);
+  root.appendChild(backdrop);
+  return {element: backdrop.querySelector(".body"), close};
+}
+
+function cheatsheet(name) {
+  const s = hub.services.find(x => x.name === name);
+  const unit = s.unit && s.unit.startsWith("thoth-") ? s.unit : null;
+  const rows = [
+    unit && ["Status", `systemctl status ${unit}`],
+    unit && ["Start / stop", `systemctl start ${unit}` + "\n" + `systemctl stop ${unit}`],
+    unit && ["Restart", `systemctl restart ${unit}`],
+    unit && ["Follow logs", `journalctl -u ${unit} -f`],
+    unit && ["Shortcut", `thoth logs ${s.name}` + "\n" + `thoth restart ${s.name}`],
+    ["Config", s.config],
+    s.credential_path && ["Secret at", s.credential_path],
+    ["Version", `thoth status`],
+    ["Update", `thoth update --only ${s.component}`],
+    ["Roll back", `thoth rollback ${s.component}`],
+  ].filter(Boolean);
+  openModal(`${s.title}: commands`, `<dl>${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v.split("\n").map(code).join("<br>")}</dd>`).join("")}
+    ${s.docs ? `<dt>Docs</dt><dd><a href="${esc(s.docs)}" target="_blank" rel="noopener">${esc(s.docs)}</a></dd>` : ""}</dl>
+    <p class="muted">Run these as root in the LXC.</p>`);
+}
+
+function statusLine(st) {
+  if (!st || !st.ActiveState) return `<span class="muted">no service</span>`;
+  const mem = Number(st.MemoryCurrent);
+  return `<span class="dot ${esc(st.ActiveState)}"></span> <b>${esc(st.ActiveState)}</b> (${esc(st.SubState)})
+    ${st.ActiveEnterTimestamp ? `since ${esc(st.ActiveEnterTimestamp)}` : ""}
+    ${st.MainPID && st.MainPID !== "0" ? ` · PID ${esc(st.MainPID)}` : ""}
+    ${mem > 0 && mem < 1e15 ? ` · ${(mem / 1048576).toFixed(0)} MiB` : ""}
+    ${st.NRestarts && st.NRestarts !== "0" ? ` · ${esc(st.NRestarts)} restarts` : ""}`;
+}
+
+async function serviceAction(name, action, button) {
+  if (action === "stop" && name === "router" && !confirm("Stopping thoth-router takes this Hub offline. Continue?")) return;
+  if (button) button.disabled = true;
+  try {
+    await api(`services/${encodeURIComponent(name)}/${action}`, {method: "POST"});
+  } catch (e) { alert(`${action} failed: ${e.message}`); }
+  finally { if (button) setTimeout(() => { button.disabled = false; }, 1500); }
+}
+
+async function openDetails(name) {
+  const s = hub.services.find(x => x.name === name);
+  let revealed = false, timer = null, source = null;
+  const modal = openModal(`${s.title}`, `<div id="d-status" class="muted">loading…</div>
+    <div class="actions" id="d-actions"></div>
+    <h4>Credentials</h4><div id="d-secrets"></div>
+    <h4>Configuration</h4><div id="d-files"></div>
+    <h4>Live log <span class="muted" id="d-logstate"></span></h4><pre class="box tall" id="d-log"></pre>`,
+    {wide: true, onClose: () => { clearInterval(timer); if (source) source.close(); }});
+  const $ = id => modal.element.querySelector("#" + id);
+
+  async function load(reveal) {
+    const d = await api(`services/${encodeURIComponent(name)}${reveal ? "?reveal=true" : ""}`);
+    $("d-status").innerHTML = statusLine(d.status) + (d.unit ? ` · unit ${code(d.unit)}` : "");
+    if (!d.unit) $("d-actions").innerHTML = "";
+    const secrets = Object.entries(d.secrets);
+    $("d-secrets").innerHTML = (secrets.length ? `<dl>${secrets.map(([k, v]) =>
+        `<dt>${esc(k)}</dt><dd class="secret">${code(v)} ${d.revealed ? `<button class="btn" data-copy="${esc(v)}">Copy</button>` : ""}</dd>`).join("")}</dl>`
+        : `<p class="muted">No stored secrets for this service. ${esc(s.login || "")}</p>`) +
+      `<div class="actions"><button class="btn" id="d-reveal">${d.revealed ? "Hide secrets" : "Reveal secrets"}</button></div>`;
+    $("d-reveal").onclick = () => { revealed = !revealed; load(revealed); };
+    modal.element.querySelectorAll("[data-copy]").forEach(b => b.onclick = () => navigator.clipboard.writeText(b.dataset.copy));
+    $("d-files").innerHTML = d.files.map(f => `<p>${code(f.path)} <span class="muted">${f.role === "config" ? "config" : "credentials"}</span></p>` +
+      (f.missing ? `<p class="muted">not found</p>` :
+       f.listing ? `<pre class="box">${f.listing.map(esc).join("\n") || "(empty folder)"}</pre>` :
+       `<pre class="box">${esc(f.content)}${f.truncated ? "\n… (truncated)" : ""}</pre>`)).join("") || `<p class="muted">none</p>`;
+    return d;
+  }
+
+  try {
+    const d = await load(false);
+    if (d.unit) {
+      $("d-actions").innerHTML = ["start", "stop", "restart"].map(a =>
+        `<button class="btn ${a === "stop" ? "danger" : ""}" data-action="${a}">${a[0].toUpperCase() + a.slice(1)}</button>`).join("");
+      $("d-actions").querySelectorAll("[data-action]").forEach(b => b.onclick = () => serviceAction(name, b.dataset.action, b));
+      // Keep the status fresh while the popup is open; the log streams on its own.
+      timer = setInterval(async () => {
+        try {
+          const fresh = await api(`services/${encodeURIComponent(name)}`);
+          $("d-status").innerHTML = statusLine(fresh.status) + ` · unit ${code(fresh.unit)}`;
+        } catch (e) { /* the router may be restarting */ }
+      }, 3000);
+      const log = $("d-log");
+      source = new EventSource(`hub/api/services/${encodeURIComponent(name)}/logs`);
+      source.onopen = () => { $("d-logstate").textContent = "(following)"; };
+      source.onerror = () => { $("d-logstate").textContent = "(reconnecting…)"; };
+      source.onmessage = event => {
+        const atBottom = log.scrollTop + log.clientHeight >= log.scrollHeight - 30;
+        log.insertAdjacentHTML("beforeend", linkify(event.data) + "\n");
+        if (log.childNodes.length > 4000) log.textContent = log.textContent.slice(-200000);
+        if (atBottom) log.scrollTop = log.scrollHeight;
+      };
+    } else {
+      $("d-log").textContent = "This component has no service log.";
+    }
+  } catch (e) {
+    $("d-status").innerHTML = `<span class="err">${esc(e.message)}</span>`;
+  }
+}
+
+// ---------- providers: add, reauth, test, models, remove (run as thoth CLI jobs) ----------
+
+async function addProvider() {
+  let catalog;
+  try { catalog = await api("catalog"); } catch (e) { alert(e.message); return; }
+  const types = catalog.types;
+  const modal = openModal("Add a provider", `<div class="form">
+    <label for="p-type">Type</label>
+    <select id="p-type">${types.map(t => `<option value="${esc(t.type)}">${esc(t.type)}: ${esc(t.label)}</option>`).join("")}</select>
+    <p class="muted" id="p-auth"></p>
+    <label for="p-name">Name</label><input id="p-name" placeholder="defaults to the type" pattern="[a-z0-9][a-z0-9-]*">
+    <div id="p-plan-row"><label for="p-plan">Plan</label><select id="p-plan"></select></div>
+    <label for="p-tier">Tier (1 subscription, 2 prepaid, 3 metered)</label>
+    <select id="p-tier"><option>1</option><option>2</option><option>3</option></select>
+    <div id="p-base-row"><label for="p-base">Base URL</label><input id="p-base" placeholder="https://example.com/v1"></div>
+    <label class="check"><input type="checkbox" id="p-privacy"> Allowed to see private code (privacy_ok)</label>
+    <div class="actions"><button class="btn primary" id="p-start">Start</button></div>
+    <p class="muted">Keys, cookies and sign-in links are asked for in the next window, as the CLI would.</p></div>`);
+  const $ = id => modal.element.querySelector("#" + id);
+  const authText = {oauth: "Signs in through your browser (OAuth). You'll get a link to open.",
+                    api_key: "Asks for an API key.", cookie: "Asks for the Gemini browser cookies (__Secure-1PSID)."};
+  function sync() {
+    const t = types.find(x => x.type === $("p-type").value);
+    $("p-auth").textContent = authText[t.auth] || "";
+    $("p-plan").innerHTML = t.plans.map(p => `<option ${p === t.default_plan ? "selected" : ""}>${esc(p)}</option>`).join("");
+    $("p-plan-row").hidden = t.plans.length <= 1;
+    $("p-tier").value = String(t.default_tier);
+    $("p-base-row").hidden = !t.needs_base_url;
+    $("p-privacy").checked = t.privacy_ok;
+    $("p-name").placeholder = t.type;
+  }
+  $("p-type").onchange = sync;
+  sync();
+  $("p-start").onclick = async () => {
+    const t = types.find(x => x.type === $("p-type").value);
+    const body = {action: "add", type: t.type, name: $("p-name").value.trim() || t.type, plan: $("p-plan").value,
+                  tier: Number($("p-tier").value), privacy_ok: $("p-privacy").checked};
+    if (t.needs_base_url) body.base_url = $("p-base").value.trim();
+    try {
+      const job = await api("jobs", {method: "POST", body});
+      modal.close();
+      showJob(job);
+    } catch (e) { alert(e.message); }
+  };
+}
+
+const PROVIDER_LABELS = {test: "Test", reauth: "Re-auth", models: "Pick models", enable: "Enable", disable: "Disable", remove: "Remove"};
+
+async function providerJob(action, name) {
+  if (action === "remove" && !confirm(`Remove provider ${name}? (thoth provider undo brings it back)`)) return;
+  try { showJob(await api("jobs", {method: "POST", body: {action, name}})); } catch (e) { alert(e.message); }
+}
+
+function showJob(job) {
+  let offset = 0, stopped = false;
+  const modal = openModal(job.title, `<pre class="box tall" id="j-out"></pre>
+    <div class="hint" id="j-callback" hidden>Signing in through the browser: open the link above. If the browser ends on a
+      <b>localhost</b> page that fails to load, copy that page's full address from the address bar and paste it below.</div>
+    <div class="inputrow" id="j-inputrow">
+      <input id="j-input" autocomplete="off" placeholder="Type an answer or paste the callback URL, then Enter">
+      <button class="btn primary" id="j-send">Send</button>
+      <button class="btn danger" id="j-cancel">Cancel</button></div>
+    <p class="muted" id="j-state">running…</p>`, {wide: true, onClose: () => { stopped = true; }});
+  const $ = id => modal.element.querySelector("#" + id);
+  const out = $("j-out"), input = $("j-input");
+  let text = "";
+  async function send() {
+    const value = input.value;
+    input.value = "";
+    try { await api(`jobs/${job.id}/input`, {method: "POST", body: {text: value}}); } catch (e) { $("j-state").textContent = e.message; }
+  }
+  $("j-send").onclick = send;
+  input.addEventListener("keydown", e => { if (e.key === "Enter") send(); });
+  $("j-cancel").onclick = () => api(`jobs/${job.id}/cancel`, {method: "POST"}).catch(() => {});
+  async function poll() {
+    if (stopped) return;
+    try {
+      const snap = await api(`jobs/${job.id}?since=${offset}`);
+      if (snap.output) {
+        text += snap.output;
+        out.innerHTML = linkify(text);
+        out.scrollTop = out.scrollHeight;
+      }
+      offset = snap.offset;
+      // getpass turns terminal echo off: mask the box while a secret is asked for.
+      input.type = snap.secret_prompt ? "password" : "text";
+      input.placeholder = snap.secret_prompt ? "Secret input (hidden), then Enter" : "Type an answer or paste the callback URL, then Enter";
+      $("j-callback").hidden = !/localhost|callback/i.test(text) || !/https?:\/\//.test(text) || !snap.running;
+      if (snap.running) {
+        setTimeout(poll, 700);
+      } else {
+        $("j-inputrow").hidden = true;
+        $("j-state").innerHTML = snap.exit_code === 0 ? "Finished." : `<span class="err">Exited with code ${esc(snap.exit_code)}.</span>`;
+        refresh();
+      }
+    } catch (e) {
+      $("j-state").textContent = e.message;
+      setTimeout(poll, 2000);
+    }
+  }
+  poll();
+  input.focus();
+}
+
+// ---------- optional root terminal (xterm.js) ----------
+
+function loadAsset(tag, attrs) {
+  return new Promise((resolve, reject) => {
+    const el = document.createElement(tag);
+    Object.assign(el, attrs);
+    el.onload = resolve;
+    el.onerror = () => reject(new Error("could not load " + (attrs.src || attrs.href)));
+    document.head.appendChild(el);
+  });
+}
+
+async function openTerminal() {
+  let socket = null, term = null, onResize = null;
+  const modal = openModal("Root terminal", `<div id="terminal"></div>
+    <p class="muted">A login shell as root on this machine. Closing this window ends it.</p>`,
+    {wide: true, onClose: () => { if (socket) socket.close(); if (term) term.dispose(); window.removeEventListener("resize", onResize); }});
+  try {
+    if (!window.Terminal) {
+      await loadAsset("link", {rel: "stylesheet", href: "hub/static/xterm.css"});
+      await loadAsset("script", {src: "hub/static/xterm.js"});
+      await loadAsset("script", {src: "hub/static/addon-fit.js"});
+    }
+  } catch (e) {
+    modal.element.querySelector("#terminal").innerHTML = `<p class="err">${esc(e.message)}</p>`;
+    return;
+  }
+  term = new Terminal({cursorBlink: true, fontSize: 13, fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace"});
+  const fit = new FitAddon.FitAddon();
+  term.loadAddon(fit);
+  term.open(modal.element.querySelector("#terminal"));
+  fit.fit();
+  socket = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}${location.pathname.replace(/[^/]*$/, "")}hub/api/terminal`);
+  socket.binaryType = "arraybuffer";
+  const encoder = new TextEncoder();
+  const sendSize = () => socket.readyState === 1 && socket.send(JSON.stringify({resize: [term.rows, term.cols]}));
+  socket.onopen = () => { sendSize(); term.focus(); };
+  socket.onmessage = e => term.write(new Uint8Array(e.data));
+  socket.onclose = e => term.write(`\r\n\x1b[33m[terminal closed${e.code === 4403 ? ": turned off (thoth hub terminal on)" : ""}]\x1b[0m\r\n`);
+  term.onData(data => socket.readyState === 1 && socket.send(encoder.encode(data)));
+  onResize = () => { fit.fit(); sendSize(); };
+  window.addEventListener("resize", onResize);
+}
+
+// ---------- Debug button: click for a report, right-click or long-press to clear ----------
+
+function toast(message) {
+  const el = document.getElementById("toast");
+  el.textContent = message;
+  el.hidden = false;
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => { el.hidden = true; }, 2500);
+}
+
+async function showDebugReport() {
+  const modal = openModal("Debug report", `<p class="muted" id="r-state">Collecting logs and status from every service…</p>
+    <textarea class="report" id="r-text" readonly></textarea>
+    <div class="actions"><button class="btn primary" id="r-copy" disabled>Copy</button></div>
+    <p class="muted">Paste this to Claude. Keys, passwords, tokens and emails are redacted; skim it before sharing.</p>`, {wide: true});
+  const $ = id => modal.element.querySelector("#" + id);
+  try {
+    const data = await api("debug");
+    $("r-text").value = data.report;
+    $("r-state").textContent = `Errors recorded since ${data.since ? new Date(data.since * 1000).toLocaleString() : "the start of the logs (last 7 days)"}.`;
+    $("r-copy").disabled = false;
+    $("r-copy").onclick = async () => {
+      try { await navigator.clipboard.writeText(data.report); }
+      catch (e) { $("r-text").select(); document.execCommand("copy"); }  // plain-HTTP pages may lack the clipboard API
+      toast("Debug report copied");
+    };
+  } catch (e) {
+    $("r-state").innerHTML = `<span class="err">${esc(e.message)}</span>`;
+  }
+}
+
+let lastReset = 0;
+async function resetDebug() {
+  // A long press can also fire contextmenu on Android: act once.
+  if (Date.now() - lastReset < 1500) return;
+  lastReset = Date.now();
+  try {
+    await api("debug/reset", {method: "POST"});
+    toast("Recorded errors cleared: the next report starts from now");
+  } catch (e) { toast("Could not clear: " + e.message); }
+}
+
+(function wireDebugButton() {
+  const button = document.getElementById("debug");
+  let pressTimer = null, longPressed = false;
+  button.addEventListener("click", event => {
+    if (longPressed) { longPressed = false; event.preventDefault(); return; }
+    showDebugReport();
+  });
+  button.addEventListener("contextmenu", event => { event.preventDefault(); resetDebug(); });
+  button.addEventListener("touchstart", () => {
+    longPressed = false;
+    pressTimer = setTimeout(() => { longPressed = true; resetDebug(); if (navigator.vibrate) navigator.vibrate(30); }, 600);
+  }, {passive: true});
+  for (const type of ["touchend", "touchmove", "touchcancel"]) {
+    button.addEventListener(type, () => clearTimeout(pressTimer), {passive: true});
+  }
+})();
+
+// ---------- page ----------
+
+function render(d) {
+  hub = d;
+  const c = d.credential_counts;
+  document.getElementById("summary").textContent =
+    `${d.health.status === "ok" ? "all services healthy" : "some services need attention"} · ${host}`;
+  document.getElementById("me").textContent = d.me ? `signed in as ${d.me.user}${d.me.method === "forward_auth" ? " (proxy)" : ""}` : "";
+  document.getElementById("terminal-button").hidden = !(d.me && d.me.terminal);
+  document.getElementById("logout").hidden = d.me && d.me.method === "forward_auth";
+  document.getElementById("cred-counts").innerHTML =
+    [["ok","OK"],["expiring","expiring"],["failing","failing"],["disabled","disabled"],["unchecked","not checked"]]
+      .map(([k,l]) => `<span class="pill"><span class="dot ${k}"></span> ${c[k] || 0} ${l}</span>`).join("");
+  document.getElementById("cred-checked").textContent =
+    d.credentials.checked_at ? `Last checked ${new Date(d.credentials.checked_at).toLocaleString()}` : "Not checked yet: use Test, or run thoth provider test --all";
+  document.getElementById("creds").innerHTML = (d.credentials.providers || []).map(p => `<tr>
+      <td><span class="dot ${esc(p.state)}"></span> ${esc(p.name)}</td>
+      <td>${esc(p.type)} ${p.auth ? `<span class="muted">(${esc(p.auth)})</span>` : ""}</td>
+      <td>${esc(p.tier)}</td>
+      <td>${esc(p.expires_at || p.cookie_age || "n/a")}</td>
+      <td>${esc(p.last_ok || "never")}</td>
+      <td class="err">${esc(p.last_error || "")}</td>
+      <td><div class="actions" style="margin:0">${["test", "reauth", "models", p.enabled === false ? "enable" : "disable", "remove"].map(a =>
+        `<button class="btn ${a === "remove" || a === "disable" ? "danger" : ""}" data-provider="${esc(p.name)}" data-job="${a}">${PROVIDER_LABELS[a]}</button>`).join("")}</div></td></tr>`).join("") ||
+    `<tr><td colspan="7" class="muted">No providers yet. The base install runs on Ollama alone; use Add provider above.</td></tr>`;
+
+  document.getElementById("services").innerHTML = d.services.map(s => {
+    const h = s.health, state = !s.probe ? "disabled" : h && h.ok ? "ok" : "down";
+    const url = s.port && s.public ? `http://${host}:${s.port}${s.path || "/"}` : null;
+    const controllable = s.unit && s.unit.startsWith("thoth-");
+    return `<div class="card">
+      <button class="info" title="Commands" aria-label="Commands for ${esc(s.title)}" data-info="${esc(s.name)}">i</button>
+      <h3><span class="dot ${state}"></span>${esc(s.title)}</h3>
+      <div class="muted">${esc(s.purpose)}</div>
+      <dl>
+        ${url ? `<dt>Open</dt><dd><a href="${esc(url)}" target="_blank" rel="noopener">${esc(url)}</a></dd>` : s.port ? `<dt>Address</dt><dd>${code(s.bind + ":" + s.port)} (local only)</dd>` : ""}
+        <dt>Version</dt><dd>${esc(d.versions[s.component] || "n/a")}</dd>
+        <dt>Login</dt><dd>${esc(s.login)}</dd>
+      </dl>
+      <div class="actions">
+        <button class="btn primary" data-details="${esc(s.name)}">Details and log</button>
+        ${controllable ? ["start", "stop", "restart"].map(a => `<button class="btn ${a === "stop" ? "danger" : ""}" data-service="${esc(s.name)}" data-action="${a}">${a[0].toUpperCase() + a.slice(1)}</button>`).join("") : ""}
+      </div></div>`;
+  }).join("");
+
+  const g = d.health.gpu, loaded = d.health.ollama_loaded || [];
+  document.getElementById("gpu").innerHTML =
+    (g ? `GPU ${esc(g.name)}: ${g.memory_used_mb} / ${g.memory_total_mb} MiB, ${g.utilization_pct}% busy. ` : "GPU stats unavailable. ") +
+    (loaded.length ? "Loaded: " + loaded.map(m => `${esc(m.name)} (${m.gpu_pct}% on GPU)`).join(", ") : "No Ollama model loaded.");
+  document.getElementById("aliases").innerHTML = d.aliases.map(a => `<tr>
+      <td>${code(a.name)}</td>
+      <td>${a.targets.length ? a.targets.map(esc).join(" → ") : '<span class="err">no targets: add a provider that offers it</span>'}
+          ${a.escalate_to ? `<div class="muted">escalates to ${esc(a.escalate_to)} after 2 identical tool failures</div>` : ""}</td>
+      <td class="muted">${esc(a.description)}</td></tr>`).join("");
+
+  document.getElementById("usage").innerHTML = d.usage.rows.map(r => `<tr>
+      <td>${esc(r.alias)}</td><td>${esc(r.provider)}</td><td>${r.requests}</td>
+      <td>${r.input_tokens} / ${r.output_tokens}</td><td>${r.errors}</td><td>${r.avg_latency_ms} ms</td><td>${r.escalations}</td></tr>`).join("") ||
+    `<tr><td colspan="7" class="muted">No requests yet.</td></tr>`;
+
+  const st = d.setup || {};
+  document.getElementById("setup").innerHTML = `
+    <div class="card"><h3>Anthropic clients (Claude Code, CloudCLI)</h3><dl>
+      <dt>Base URL</dt><dd>${code("http://" + host + ":4000")}</dd>
+      <dt>Env</dt><dd>${code("ANTHROPIC_BASE_URL")} ${code("ANTHROPIC_AUTH_TOKEN")}</dd>
+      <dt>Model</dt><dd>${code("thoth-coordinator")}</dd>
+      <dt>Key</dt><dd>${code(st.keys_file || "/etc/thoth/router-keys")} (see thoth-router + Hub details)</dd></dl></div>
+    <div class="card"><h3>OpenAI clients (Open WebUI, scripts)</h3><dl>
+      <dt>Base URL</dt><dd>${code("http://" + host + ":4000/v1")}</dd>
+      <dt>Models</dt><dd>${code("GET /v1/models")}</dd>
+      <dt>New key</dt><dd>${code("thoth key add <client>")}</dd></dl></div>
+    <div class="card"><h3>Reverse proxy ports</h3><dl>
+      ${(st.ports || []).map(p => `<dt>${esc(p.name)}</dt><dd>${code(p.port)}</dd>`).join("")}</dl></div>`;
+
+  const u = d.updates || {}, n = d.notify || {};
+  document.getElementById("ops").innerHTML = `
+    <div class="card"><h3>Updates</h3><dl>
+      <dt>Last run</dt><dd>${esc(u.last_run || "never")} ${esc(u.last_outcome || "")}</dd>
+      <dt>Check</dt><dd>${code("thoth update --check")}</dd>
+      <dt>Preview</dt><dd>${code("thoth update --dry-run")}</dd>
+      <dt>Roll back</dt><dd>${code("thoth rollback <service>")}</dd></dl></div>
+    <div class="card"><h3>Expiry alerts</h3><dl>
+      <dt>Webhook</dt><dd>${esc(n.configured ? n.format + " webhook set" : "not set")}</dd>
+      <dt>Last delivery</dt><dd>${esc(n.last_delivery || "none")} ${n.last_error ? `<span class="err">${esc(n.last_error)}</span>` : ""}</dd>
+      <dt>Set up</dt><dd>${code("thoth notify set --url <webhook>")}</dd></dl></div>`;
+}
+
+// One listener for every button the page re-renders.
+document.addEventListener("click", event => {
+  const b = event.target.closest("button");
+  if (!b) return;
+  if (b.dataset.info) cheatsheet(b.dataset.info);
+  else if (b.dataset.details) openDetails(b.dataset.details);
+  else if (b.dataset.service) serviceAction(b.dataset.service, b.dataset.action, b);
+  else if (b.dataset.job) providerJob(b.dataset.job, b.dataset.provider);
+});
+document.getElementById("add-provider").onclick = addProvider;
+document.getElementById("terminal-button").onclick = openTerminal;
+document.getElementById("logout").onclick = async () => {
+  await fetch("hub/logout", {method: "POST"});
+  location.reload();
+};
+
+async function refresh() {
+  try {
+    const r = await fetch("hub.json", {cache: "no-store"});
+    if (r.status === 401) { location.reload(); return; }
+    render(await r.json());
+  } catch (e) {
+    document.getElementById("summary").textContent = "router unreachable: " + e;
+  }
+}
+refresh();
+setInterval(refresh, 15000);
+</script>
+</body>
+</html>

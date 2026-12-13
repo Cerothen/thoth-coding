@@ -14,9 +14,9 @@ from typing import Any
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import JSONResponse
 
-from . import hub
+from . import hubapi
 from .config import Settings, load_keys
 from .ledger import Ledger
 from .proxy import Forwarder, estimate_tokens
@@ -126,14 +126,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def health(request: Request):
         return await collect_health(state_of(request))
 
-    @app.get("/hub.json")
-    async def hub_json(request: Request):
-        return hub.hub_data(settings, await collect_health(state_of(request)), state_of(request))
-
-    @app.get("/", response_class=HTMLResponse)
-    async def hub_page():
-        return HTMLResponse(hub.PAGE)
-
+    # The Hub page, its sign-in and its privileged API (forwarded to thoth-hub-agent).
+    hubapi.install(app, settings)
     return app
 
 
@@ -154,8 +148,12 @@ def _gpu() -> dict[str, Any] | None:
              "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=3, check=True).stdout
     except (OSError, subprocess.SubprocessError):
         return None
-    name, used, total, util = [part.strip() for part in out.splitlines()[0].split(",")]
-    return {"name": name, "memory_used_mb": int(used), "memory_total_mb": int(total), "utilization_pct": int(util)}
+    # Odd output (no GPU visible, "[N/A]" fields) means no stats, never a failed page.
+    try:
+        name, used, total, util = [part.strip() for part in out.splitlines()[0].split(",")]
+        return {"name": name, "memory_used_mb": int(used), "memory_total_mb": int(total), "utilization_pct": int(util)}
+    except (IndexError, ValueError):
+        return None
 
 
 async def collect_health(state: RouterState) -> dict[str, Any]:

@@ -7,6 +7,12 @@ All user-facing changes are recorded here. Releases use `YY.MM.DDHHmm` (UTC) ver
 ### NEW
 - `thoth provider add` detects which models the provider serves and lets you pick (plan models preselected; unattended runs take the preselection). Router aliases move to the closest chosen model.
 - `thoth provider models <name> --choose` to re-detect and re-pick, and `thoth provider set <name> --offer alias=model` to point one alias.
+- Thoth Hub sign-in: system password through PAM (`root` by default) or a trusted reverse proxy's forward_auth user/group header. Configure with `thoth hub login-users|forward-auth|show`.
+- Hub service popups: status, config and secrets (masked until revealed), a live log, and start/stop/restart buttons. Each card keeps its commands in an ⓘ cheatsheet.
+- Add, test, re-auth, pick models for, disable/enable and remove providers from the Hub, with a live terminal window for prompts, clickable sign-in links and a box for pasting the OAuth callback address.
+- OAuth logins accept the pasted `http://localhost:<port>/...` callback address at the prompt, so no SSH tunnel is needed.
+- Hub Debug button: a redacted, paste-ready report of every service's errors (right-click or long-press clears the recorded errors).
+- Optional root terminal (xterm.js) in the Hub, off by default: `thoth hub terminal on`.
 
 ### IMPROVED
 - Cookie prompts for Gemini Web show how many characters were received (input stays hidden) and insist on `__Secure-1PSID`.
@@ -14,7 +20,8 @@ All user-facing changes are recorded here. Releases use `YY.MM.DDHHmm` (UTC) ver
 
 ### FIXED
 - `thoth provider add` no longer fails its test when the plan's default model names don't exist upstream, and the test waits for the gateway to reload its config.
-- Provider changes now reach CLIProxyAPI: it is restarted when its generated config changes, because it never noticed the atomically replaced file.
+- Provider changes now reach CLIProxyAPI: it is restarted when its generated config changes, because it never noticed the atomically replaced file. Repeated changes no longer trip systemd's restart limit.
+- The Hub no longer errors when `nvidia-smi` prints unexpected output.
 
 ## [26.12.130526]
 

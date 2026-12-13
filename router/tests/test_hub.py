@@ -1,0 +1,296 @@
+"""The Hub end to end: router -> Unix socket -> a real hub agent."""
+
+from __future__ import annotations
+
+import json
+import os
+import socket
+import stat
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+import pytest
+import uvicorn
+import yaml
+from fastapi.testclient import TestClient
+
+from thoth_router import hubconfig
+from thoth_router.admin import cli
+from thoth_router.agent import app as agent_app
+from thoth_router.agent import services
+from thoth_router.app import create_app
+from thoth_router.config import Settings
+
+CSRF = {"x-thoth-hub": "1"}
+FAKE_CLI = """#!/usr/bin/env python3
+import getpass, sys
+print("args:", " ".join(sys.argv[1:]), flush=True)
+secret = getpass.getpass("API key: ")
+answer = input("Pick models [1]: ")
+print(f"got key of length {len(secret)} and answer {answer!r}", flush=True)
+print("Open https://example.test/oauth?x=1&y=2 to sign in", flush=True)
+"""
+
+
+@pytest.fixture
+def hub(thoth_dirs, tmp_path, monkeypatch):
+    paths = thoth_dirs
+    (paths.hub_dir).mkdir(parents=True)
+    config_file = paths.etc / "cliproxyapi" / "config.yaml"
+    config_file.parent.mkdir()
+    config_file.write_text("server:\n  port: 8317\naccess:\n  api-keys: [abc]\napi-keys:\n  claude:\n    - keys:\n        - api-key: sk-real\n")
+    (paths.hub_dir / "services.json").write_text(json.dumps([
+        {"name": "cliproxyapi", "title": "CLIProxyAPI", "unit": "thoth-cliproxyapi", "config": str(config_file),
+         "component": "cliproxyapi"},
+        {"name": "claude-code", "title": "Claude Code", "unit": "(none: run claude)", "config": "~/nowhere",
+         "component": "claude-code"},
+    ]))
+    paths.router_keys_file.write_text("claude-code thk-secret\n")
+    fake_cli = tmp_path / "fake-thoth"
+    fake_cli.write_text(FAKE_CLI.replace("/usr/bin/env python3", sys.executable))
+    fake_cli.chmod(fake_cli.stat().st_mode | stat.S_IEXEC)
+    monkeypatch.setenv("THOTH_CLI", str(fake_cli))
+    calls = []
+    monkeypatch.setattr(services.subprocess, "run", lambda argv, **kw: calls.append(argv) or
+                        type("R", (), {"returncode": 0, "stdout": "ActiveState=active\nSubState=running\n", "stderr": ""})())
+    monkeypatch.setattr(services, "log_command", lambda unit, lines=100: [sys.executable, "-c", "print('line one'); print('line two')"])
+
+    sock = tmp_path / "agent.sock"
+    agent = agent_app.create_app(paths, password_check=lambda user, password: password == "right")
+    server = uvicorn.Server(uvicorn.Config(agent, uds=str(sock), log_level="warning", ws="websockets-sansio"))
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    for _ in range(100):
+        if sock.exists():
+            break
+        time.sleep(0.05)
+
+    routes = tmp_path / "routes.yaml"
+    routes.write_text(yaml.safe_dump({"default_alias": "thoth-coordinator", "aliases": {}}))
+    settings = Settings(etc_dir=paths.etc, var_dir=paths.var, routes_file=routes, keys_file=paths.router_keys_file,
+                        ledger_file=tmp_path / "ledger.db", state_file=tmp_path / "state.json",
+                        ollama_url="http://127.0.0.1:9", cliproxy_url="http://127.0.0.1:9",
+                        hub_agent_socket=sock, hub_static_dir=tmp_path / "static")
+    with TestClient(create_app(settings), base_url="http://hub.test") as client:
+        client.paths, client.calls = paths, calls
+        yield client
+    server.should_exit = True
+    thread.join(timeout=5)
+
+
+def sign_in(client, password="right"):
+    return client.post("/hub/login", json={"username": "root", "password": password})
+
+
+def test_page_needs_sign_in(hub):
+    assert "Sign in" in hub.get("/").text
+    assert hub.get("/hub.json").status_code == 401
+    assert hub.get("/hub/api/services/cliproxyapi").status_code == 401
+    assert hub.get("/health").status_code == 200  # monitoring stays open
+
+
+def test_sign_in_and_out(hub):
+    assert sign_in(hub, "wrong").status_code == 401
+    response = sign_in(hub)
+    assert response.status_code == 200
+    assert "httponly" in response.headers["set-cookie"].lower()
+    assert "Add provider" in hub.get("/").text
+    data = hub.get("/hub.json").json()
+    assert data["me"]["user"] == "root"
+    hub.post("/hub/logout")
+    assert hub.get("/hub.json").status_code == 401
+
+
+def test_only_listed_users_may_sign_in(hub):
+    response = hub.post("/hub/login", json={"username": "coder", "password": "right"})
+    assert response.status_code == 401
+
+
+def test_lockout_after_repeated_failures(hub):
+    for _ in range(5):
+        sign_in(hub, "wrong")
+    assert sign_in(hub).status_code == 429
+
+
+def test_service_details_mask_secrets_until_revealed(hub):
+    sign_in(hub)
+    details = hub.get("/hub/api/services/cliproxyapi").json()
+    content = details["files"][0]["content"]
+    assert "sk-real" not in content and "api-key: " + services.MASK in content
+    assert details["secrets"]["CLIPROXY_CLIENT_KEY"] == services.MASK
+    revealed = hub.get("/hub/api/services/cliproxyapi?reveal=true").json()
+    assert "sk-real" in revealed["files"][0]["content"]
+    assert revealed["secrets"]["CLIPROXY_CLIENT_KEY"] == "client-key"
+
+
+def test_service_actions_need_csrf_header_and_a_thoth_unit(hub):
+    sign_in(hub)
+    assert hub.post("/hub/api/services/cliproxyapi/restart").status_code == 403
+    assert hub.post("/hub/api/services/cliproxyapi/restart", headers=CSRF).status_code == 200
+    assert ["systemctl", "restart", "--no-block", "thoth-cliproxyapi"] in hub.calls
+    assert hub.post("/hub/api/services/cliproxyapi/reboot", headers=CSRF).status_code == 400
+    assert hub.post("/hub/api/services/claude-code/stop", headers=CSRF).status_code == 400
+    assert hub.post("/hub/api/services/nope/stop", headers=CSRF).status_code == 404
+
+
+def test_live_log_streams(hub):
+    sign_in(hub)
+    with hub.stream("GET", "/hub/api/services/cliproxyapi/logs") as response:
+        body = b"".join(response.iter_raw()).decode()
+    assert "data: line one\n\n" in body and "data: line two" in body
+
+
+def test_provider_job_prompts_for_secret_and_input(hub):
+    sign_in(hub)
+    catalog = hub.get("/hub/api/catalog").json()
+    assert any(t["type"] == "openai-compatible" and t["needs_base_url"] for t in catalog["types"])
+    bad = hub.post("/hub/api/jobs", headers=CSRF, json={"action": "add", "type": "claude", "name": "Bad Name"})
+    assert bad.status_code == 400
+    job = hub.post("/hub/api/jobs", headers=CSRF, json={"action": "add", "type": "claude", "name": "work", "tier": 1}).json()
+
+    def wait_for(predicate):
+        snap = {}
+        for _ in range(100):
+            snap = hub.get(f"/hub/api/jobs/{job['id']}").json()
+            if predicate(snap):
+                return snap
+            time.sleep(0.05)
+        raise AssertionError(snap)
+
+    snap = wait_for(lambda s: s["secret_prompt"])  # getpass turned echo off
+    assert "args: provider add claude --name work --tier 1" in snap["output"]
+    hub.post(f"/hub/api/jobs/{job['id']}/input", headers=CSRF, json={"text": "sk-12345"})
+    wait_for(lambda s: "Pick models" in s["output"] and not s["secret_prompt"])
+    hub.post(f"/hub/api/jobs/{job['id']}/input", headers=CSRF, json={"text": "2"})
+    snap = wait_for(lambda s: not s["running"])
+    assert snap["exit_code"] == 0
+    assert "got key of length 8 and answer '2'" in snap["output"]
+    assert "sk-12345" not in snap["output"]  # never echoed
+    assert "https://example.test/oauth?x=1&y=2" in snap["output"]
+
+
+def test_jobs_only_for_known_providers(hub):
+    sign_in(hub)
+    response = hub.post("/hub/api/jobs", headers=CSRF, json={"action": "test", "name": "ghost"})
+    assert response.status_code == 404
+
+
+def test_terminal_is_off_by_default_and_works_when_on(hub):
+    sign_in(hub)
+    from starlette.websockets import WebSocketDisconnect
+    with pytest.raises(WebSocketDisconnect):
+        with hub.websocket_connect("/hub/api/terminal",
+                                   headers={"cookie": f"thoth_hub={hub.cookies.get('thoth_hub')}"}) as ws:
+            ws.receive_bytes()
+    config = hubconfig.load(hub.paths.etc / "hub.yaml")
+    config["terminal"]["enabled"] = True
+    hubconfig.save(hub.paths.etc / "hub.yaml", config)
+    cookie = {"cookie": f"thoth_hub={hub.cookies.get('thoth_hub')}"}
+    with hub.websocket_connect("/hub/api/terminal", headers=cookie) as ws:
+        ws.send_text(json.dumps({"resize": [30, 100]}))
+        ws.send_bytes(b"echo hub-$((40+2))\n")
+        seen = b""
+        deadline = time.time() + 10
+        while b"hub-42" not in seen and time.time() < deadline:
+            seen += ws.receive_bytes()
+        assert b"hub-42" in seen
+        ws.send_bytes(b"exit\n")
+
+
+def test_terminal_refuses_other_origins(hub):
+    sign_in(hub)
+    from starlette.websockets import WebSocketDisconnect
+    with pytest.raises(WebSocketDisconnect):
+        with hub.websocket_connect("/hub/api/terminal", headers={"origin": "http://evil.test",
+                                   "cookie": f"thoth_hub={hub.cookies.get('thoth_hub')}"}) as ws:
+            ws.receive_bytes()
+
+
+# ---------- forward_auth and the CLI ----------
+
+def test_forward_auth_rules():
+    config = hubconfig.load(__import__("pathlib").Path("/nonexistent"))
+    headers = {"Remote-User": "alice", "Remote-Groups": "devs,admins"}
+    assert hubconfig.forward_auth_user(config, "10.0.0.2", headers) is None  # off by default
+    config["forward_auth"].update(enabled=True, trusted_proxies=["10.0.0.0/24"], allowed_groups=["admins"])
+    assert hubconfig.forward_auth_user(config, "10.0.0.2", headers) == "alice"
+    assert hubconfig.forward_auth_user(config, "10.0.1.9", headers) is None  # not the proxy
+    assert hubconfig.forward_auth_user(config, "10.0.0.2", {"Remote-User": "bob", "Remote-Groups": "devs"}) is None
+    config["forward_auth"]["allowed_users"] = ["bob"]
+    assert hubconfig.forward_auth_user(config, "10.0.0.2", {"remote-user": "bob"}) == "bob"
+
+
+def test_hub_cli_edits_config(thoth_dirs, capsys):
+    cli.main(["hub", "forward-auth", "on", "--trusted-proxies", "10.0.0.5", "--allowed-groups", "admins",
+              "--user-header", "X-Forwarded-User"])
+    cli.main(["hub", "terminal", "on"])
+    config = hubconfig.load(thoth_dirs.etc / "hub.yaml")
+    assert config["forward_auth"]["enabled"] and config["forward_auth"]["user_header"] == "X-Forwarded-User"
+    assert config["terminal"]["enabled"]
+    with pytest.raises(SystemExit):
+        cli.main(["hub", "forward-auth", "on", "--trusted-proxies", ""])
+    cli.main(["hub", "show"])
+    assert "10.0.0.5" in capsys.readouterr().out
+
+
+def test_pasted_callback_reaches_the_waiting_login():
+    hits = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            hits.append(self.path)
+            self.send_response(200)
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.handle_request, daemon=True).start()
+    port = server.server_address[1]
+    message = cli.deliver_callback(f"http://localhost:{port}/callback?code=abc&state=xyz")
+    assert "delivered" in message and hits == ["/callback?code=abc&state=xyz"]
+    assert "isn't the localhost" in cli.deliver_callback("https://evil.test/callback?code=1")
+    server.server_close()
+
+
+def test_debug_report_is_redacted_and_resettable(hub):
+    sign_in(hub)
+    (hub.paths.credentials_dir).mkdir(parents=True, exist_ok=True)
+    (hub.paths.credentials_dir / "op.key").write_text("op-secret-value-123\n")
+    hub.paths.providers_file.write_text("providers:\n  - name: op\n    note: op-secret-value-123 owner me@example.com\n")
+    report = hub.get("/hub/api/debug").json()["report"]
+    assert "# Thoth debug report" in report and "## Services" in report
+    for secret in ("op-secret-value-123", "client-key", "mgmt", "thk-secret", "sk-real", "me@example.com"):
+        assert secret not in report, secret
+    assert hub.post("/hub/api/debug/reset").status_code == 403  # CSRF header required
+    since = hub.post("/hub/api/debug/reset", headers=CSRF).json()["since"]
+    assert hub.get("/hub/api/debug").json()["since"] == since
+
+
+def test_redaction_patterns():
+    from thoth_router.agent import debug
+    text = ("Authorization: Bearer abc.def\nurl http://localhost:54545/callback?code=SECRETCODE&state=S1\n"
+            "key sk-ant-oat01-ABCDEFGHIJKLMNOP\npassword: hunter22\n")
+    out = debug.redact(text, set())
+    for leaked in ("abc.def", "SECRETCODE", "S1", "ABCDEFGHIJKLMNOP", "hunter22"):
+        assert leaked not in out, leaked
+
+
+def test_provider_rows_and_toggle_jobs(hub):
+    sign_in(hub)
+    hub.paths.providers_file.write_text(yaml.safe_dump({"providers": [
+        {"name": "op", "type": "oneprovider", "plan": "standard", "tier": 2, "enabled": False},
+        {"name": "work", "type": "claude", "plan": "max", "tier": 1}]}))
+    rows = {r["name"]: r for r in hub.get("/hub.json").json()["credentials"]["providers"]}
+    assert rows["op"]["state"] == "disabled" and rows["work"]["state"] == "unchecked"
+    job = hub.post("/hub/api/jobs", headers=CSRF, json={"action": "enable", "name": "op"}).json()
+    for _ in range(100):
+        snap = hub.get(f"/hub/api/jobs/{job['id']}").json()
+        if "args:" in snap["output"]:
+            break
+        time.sleep(0.05)
+    assert "args: provider enable op" in snap["output"]
+    hub.post(f"/hub/api/jobs/{job['id']}/cancel", headers=CSRF)

@@ -102,7 +102,7 @@ def test_streaming_passthrough(client):
         return_value=httpx.Response(200, content=sse, headers={"content-type": "text/event-stream"}))
     response = client.post("/v1/messages", headers=AUTH, json={"model": "thoth-coordinator", "stream": True, "messages": []})
     assert response.content == sse
-    usage = client.get("/hub.json").json()["usage"]["rows"][0]
+    usage = client.app.state.router.ledger.summary(24)["rows"][0]
     assert (usage["input_tokens"], usage["output_tokens"]) == (7, 3)
 
 
@@ -121,10 +121,3 @@ def test_models_and_count_tokens(client):
     assert {m["id"] for m in models["data"]} == {"thoth-coordinator", "sonnet"}
     count = client.post("/v1/messages/count_tokens", headers=AUTH, json={"messages": [{"role": "user", "content": "x" * 400}]})
     assert count.json()["input_tokens"] > 50
-
-
-def test_hub_page_and_json(client):
-    assert "Thoth Hub" in client.get("/").text
-    data = client.get("/hub.json").json()
-    assert data["credential_counts"] == {"ok": 0, "expiring": 0, "failing": 0, "disabled": 0}
-    assert any(a["name"] == "sonnet" for a in data["aliases"])

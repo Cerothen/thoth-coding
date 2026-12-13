@@ -161,6 +161,10 @@ SERVICES = [
      "unit": "thoth-router", "login": "Router key per client (x-api-key or Bearer)",
      "credential_path": "/etc/thoth/router-keys", "config": "/etc/thoth/routes.yaml",
      "probe": "http://127.0.0.1:4000/v1/models", "docs": ""},
+    {"name": "hub-agent", "component": "router", "title": "Hub agent", "public": False,
+     "purpose": "Privileged half of this page: sign-in, service control, provider setup, root terminal.",
+     "unit": "thoth-hub-agent", "login": "System password (thoth hub show) or forward_auth header",
+     "config": "/etc/thoth/hub.yaml", "docs": ""},
     {"name": "ollama", "component": "ollama", "title": "Ollama", "port": 11434, "public": False, "bind": "127.0.0.1",
      "purpose": "Local coordinator model, pinned in VRAM.", "unit": "thoth-ollama", "login": "none (local only)",
      "config": "/etc/systemd/system/thoth-ollama.service", "probe": "http://127.0.0.1:11434/api/version",
@@ -222,8 +226,8 @@ def _give_group(path: Path, group: str) -> bool:
         return False
 
 
-def _systemctl(*args: str) -> None:
-    subprocess.run(["systemctl", *args], check=False, capture_output=True)
+def _systemctl(*args: str) -> int:
+    return subprocess.run(["systemctl", *args], check=False, capture_output=True).returncode
 
 
 def render_all(paths: Paths, reload: bool = True) -> dict[str, bool]:
@@ -264,7 +268,11 @@ def render_all(paths: Paths, reload: bool = True) -> dict[str, bool]:
         # CLIProxyAPI's watcher misses an atomic rename (it follows the old inode),
         # and an in-place write could be read half-done, so restart it instead.
         if changed["cliproxy"] or cliproxy_missed_config:
-            _systemctl("try-restart", "thoth-cliproxyapi")
+            # Several provider changes in a row would trip systemd's start limit
+            # and leave the gateway down; clear the counter, then (re)start it.
+            _systemctl("reset-failed", "thoth-cliproxyapi")
+            if _systemctl("is-enabled", "--quiet", "thoth-cliproxyapi") == 0:
+                _systemctl("restart", "thoth-cliproxyapi")
         if gemini_active:
             _systemctl("enable", "thoth-gemini-fastapi")
             if changed["gemini"]:
