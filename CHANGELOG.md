@@ -5,6 +5,14 @@ All user-facing changes are recorded here. Releases use `YY.MM.DDHHmm` (UTC) ver
 ## [Unreleased]
 
 ### NEW
+
+### IMPROVED
+
+### FIXED
+
+## [26.12.130450]
+
+### NEW
 - Ollama keep-alive choice: `--keep-alive 5m|15m|30m|60m|forever` at install (asked interactively), and `thoth ollama keep-alive <choice>` to change it later. Default is 30m.
 
 ### IMPROVED
