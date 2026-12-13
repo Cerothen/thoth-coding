@@ -5,7 +5,7 @@
 set -euo pipefail
 
 base="$1"
-components="${2:-base,uv,node,ollama,router,cliproxyapi,gemini-fastapi,code-server,claude-code,open-webui,cloudcli,toolchains}"
+components="${2:-base,uv,node,ollama,router,cliproxyapi,gemini-fastapi,code-server,browser-view,claude-code,open-webui,cloudcli,toolchains}"
 repo="$(cd "$(dirname "$0")/../.." && pwd)"
 name="thoth-${base//[:.]/-}"
 image="thoth-test:${base//[:.]/-}"

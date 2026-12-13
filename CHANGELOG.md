@@ -27,6 +27,7 @@ All user-facing changes are recorded here. Releases use `YY.MM.DDHHmm` (UTC) ver
 - `thoth provider add` no longer fails its test when the plan's default model names don't exist upstream, and the test waits for the gateway to reload its config.
 - Provider changes now reach CLIProxyAPI: it is restarted when its generated config changes, because it never noticed the atomically replaced file. Repeated changes no longer trip systemd's restart limit.
 - The Hub no longer errors when `nvidia-smi` prints unexpected output.
+- CloudCLI installs again: its npm package was renamed to `@cloudcli-ai/cloudcli` and the old name now fails to start; thoth installs the new package (1.37.13).
 
 ## [26.12.130526]
 

@@ -11,7 +11,7 @@ comp_cloudcli_install() {
   dir="$(version_dir cloudcli "$version")"
   if ! version_complete cloudcli "$version"; then
     run_step mkdir -p "$dir"
-    run_step npm install --prefix "$dir" --omit=dev --no-fund --no-audit "@siteboon/claude-code-ui@${version}"
+    run_step npm install --prefix "$dir" --omit=dev --no-fund --no-audit "@cloudcli-ai/cloudcli@${version}"
     mark_complete cloudcli "$version"
   fi
   flip_current cloudcli "$version"
@@ -28,7 +28,8 @@ cloudcli_bin() {
 }
 
 comp_cloudcli_configure() {
-  write_if_changed "$THOTH_ETC/env/cloudcli.env" "PORT=3001
+  write_if_changed "$THOTH_ETC/env/cloudcli.env" "SERVER_PORT=3001
+PORT=3001
 HOST=$(service_bind cloudcli "$BIND_ADDR")
 PATH=$(user_home "$DEV_USER")/.local/bin:/usr/local/bin:/usr/bin:/bin" 600 || true
   DEV_USER="$DEV_USER" CLOUDCLI_BIN="$(cloudcli_bin)" \
