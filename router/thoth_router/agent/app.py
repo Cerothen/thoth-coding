@@ -22,7 +22,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
 
 from .. import hubconfig
-from ..admin.paths import Paths
+from ..admin.paths import Paths, read_env_file
 from ..admin.store import load_catalog, load_providers
 from . import chat, debug, mcp, pty, services, subagents
 from .auth import LoginLimiter, Sessions, check_password
@@ -227,7 +227,7 @@ def create_app(paths: Paths | None = None, password_check=check_password) -> Fas
         commands = {
             "reauth": ["provider", "reauth", name],
             "test": ["provider", "test", name],
-            "models": ["provider", "models", name, "--choose"],
+            "models": ["provider", "models", name, "--choose", *_picked_models(body)],
             "remove": ["provider", "remove", name, "--force"],
             "enable": ["provider", "enable", name],
             "disable": ["provider", "disable", name],
@@ -235,6 +235,33 @@ def create_app(paths: Paths | None = None, password_check=check_password) -> Fas
         if action not in commands:
             raise HTTPException(status_code=400, detail="unknown provider action")
         return f"{action.capitalize()} {name}", [_thoth_cli(), *commands[action]]
+
+    def _picked_models(body: dict[str, Any]) -> list[str]:
+        picked = [str(m) for m in body.get("models") or []]
+        if not picked:
+            return []
+        if any(not re.match(r"^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$", m) for m in picked):
+            raise HTTPException(status_code=400, detail="bad model name")
+        return ["--pick", ",".join(picked)]
+
+    @app.get("/providers/{name}/models")
+    async def detect_models(name: str, request: Request):
+        """What the provider serves now, with the current and suggested picks, for the Hub's checkboxes."""
+        whoami(request)
+        from ..admin import discover as discovery
+        from ..admin.store import plan_models
+        providers = {p.name: p for p in load_providers(paths)}
+        if name not in providers:
+            raise HTTPException(status_code=404, detail=f"no provider named {name}")
+        provider = providers[name]
+        spec = load_catalog(paths)[provider.type]
+        try:
+            available = await run_in_threadpool(discovery.discover, paths, provider, spec, read_env_file(paths.secrets_file))
+        except discovery.DiscoveryError as exc:
+            raise HTTPException(status_code=502, detail=f"could not detect models: {exc}") from exc
+        preferred = list((spec.get("plans") or {}).get(provider.plan, []))
+        return {"available": available, "current": plan_models(spec, provider),
+                "suggested": discovery.preselect(available, preferred)}
 
     @app.post("/jobs")
     async def start_job(request: Request):

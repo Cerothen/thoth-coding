@@ -6,9 +6,15 @@ All user-facing changes are recorded here. Releases use `YY.MM.DDHHmm` (UTC) ver
 
 ### NEW
 
+- `thoth provider models <name> --choose --pick a,b` sets the models without a prompt.
+
 ### IMPROVED
 
+- A failed Copilot login now explains GitHub's "upstream HTTP 403": start Copilot Free (or check your plan) at github.com/settings/copilot with the same account that entered the code, ask an org admin if an organization manages your Copilot, then retry.
+
 ### FIXED
+
+- Hub "Models" button no longer hangs and gets killed waiting at a terminal prompt: it detects the provider's models and shows checkboxes (ticked with what is used now), and Save applies them.
 
 ## [26.12.131715]
 

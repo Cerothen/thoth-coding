@@ -65,12 +65,16 @@ def _oauth_login(paths: Paths, spec: dict[str, Any], unattended: bool) -> list[s
             if line.strip():
                 print(deliver_callback(line.strip()), flush=True)
     process.wait()
+    # A provider template can explain its own common failures (e.g. Copilot's
+    # HTTP 403 when the account has no Copilot plan): that beats a generic hint.
+    login_help = spec["cliproxy"].get("login_help")
     if process.returncode != 0:
-        raise AdminError(f"login exited with code {process.returncode}", "re-run it, or check the CLIProxyAPI docs for this provider")
+        raise AdminError(f"login exited with code {process.returncode}",
+                         login_help or "re-run it, or check the CLIProxyAPI docs for this provider")
     created = _new_credential_files(paths.cliproxy_auth_dir, before)
     if not created:
         raise AdminError("login finished but no new credential file appeared",
-                         f"check {paths.cliproxy_auth_dir}; if the account was already logged in, remove it first")
+                         login_help or f"check {paths.cliproxy_auth_dir}; if the account was already logged in, remove it first")
     return created
 
 
@@ -257,7 +261,8 @@ def _interactive(args) -> bool:
     return sys.stdin.isatty() and not getattr(args, "yes", False)
 
 
-def _pick_models(paths: Paths, provider: Provider, spec: dict[str, Any], interactive: bool) -> None:
+def _pick_models(paths: Paths, provider: Provider, spec: dict[str, Any], interactive: bool,
+                 picked: list[str] | None = None) -> None:
     """Asks the provider what it serves and sets provider.models and offers.
     On failure the template's plan models stay, with a hint to retry."""
     secrets = read_env_file(paths.secrets_file)
@@ -268,7 +273,15 @@ def _pick_models(paths: Paths, provider: Provider, spec: dict[str, Any], interac
         print(f"Retry later with: thoth provider models {provider.name} --choose")
         return
     preferred = list((spec.get("plans") or {}).get(provider.plan, []))
-    chosen = discover.choose(available, discover.preselect(available, preferred), interactive)
+    if picked:
+        # A choice made elsewhere (the Hub's checkboxes): no prompt, but only models that exist.
+        unknown = [m for m in picked if m not in available]
+        if unknown:
+            raise AdminError(f"{', '.join(unknown)} not served by {provider.name}",
+                             f"see: thoth provider models {provider.name}")
+        chosen = [m for m in available if m in picked]
+    else:
+        chosen = discover.choose(available, discover.preselect(available, preferred), interactive)
     provider.models = chosen
     provider.offers = discover.remap_offers(spec.get("offers") or {}, chosen)
     print(f"Using {len(chosen)} model(s): {', '.join(chosen)}")
@@ -381,7 +394,8 @@ def cmd_models(paths: Paths, args) -> None:
         spec = load_catalog(paths)[provider.type]
         backup(paths, f"models-{args.name}")
         provider.models, provider.offers = [], {}
-        _pick_models(paths, provider, spec, interactive=sys.stdin.isatty())
+        picked = [m for m in (args.pick or "").split(",") if m]
+        _pick_models(paths, provider, spec, interactive=sys.stdin.isatty() and not picked, picked=picked)
         save_providers(paths, providers)
         _apply(paths, f"updated models for {args.name}")
         return
@@ -718,6 +732,7 @@ def build_parser() -> argparse.ArgumentParser:
     mo = psub.add_parser("models")
     mo.add_argument("name", nargs="?")
     mo.add_argument("--choose", action="store_true", help="detect this provider's models and pick again")
+    mo.add_argument("--pick", metavar="A,B", help="with --choose: use these models without asking")
     psub.add_parser("undo")
 
     no = sub.add_parser("notify", help="webhook alerts")

@@ -390,7 +390,33 @@ async function addProvider() {
 
 const PROVIDER_LABELS = {chat: "Chat", test: "Test", reauth: "Re-auth", models: "Pick models", enable: "Enable", disable: "Disable", remove: "Remove"};
 
+async function chooseModels(name) {
+  const modal = openModal(`Models for ${name}`, `<p class="muted" id="m-state">Asking the gateway which models ${esc(name)} serves…</p>
+    <div class="form" id="m-list"></div>
+    <div class="actions"><button class="btn" id="m-suggested" disabled>Suggested</button><button class="btn" id="m-none" disabled>None</button>
+      <button class="btn primary" id="m-save" disabled>Save</button></div>`);
+  const $ = id => modal.element.querySelector("#" + id);
+  let data;
+  try { data = await api(`providers/${encodeURIComponent(name)}/models`); }
+  catch (e) { $("m-state").innerHTML = `<span class="err">${esc(e.message)}</span>`; return; }
+  const ticked = new Set(data.current.filter(m => data.available.includes(m)).length ? data.current : data.suggested);
+  $("m-state").textContent = `${data.available.length} models served. Ticked: what ${name} uses now. Router aliases follow the choice.`;
+  $("m-list").innerHTML = data.available.map(m => `<label class="check"><input type="checkbox" data-model="${esc(m)}" ${ticked.has(m) ? "checked" : ""}>
+    ${esc(m)}${data.suggested.includes(m) ? ` <span class="muted">(suggested)</span>` : ""}</label>`).join("");
+  const boxes = () => [...modal.element.querySelectorAll("[data-model]")];
+  for (const id of ["m-suggested", "m-none", "m-save"]) $(id).disabled = false;
+  $("m-suggested").onclick = () => boxes().forEach(b => { b.checked = data.suggested.includes(b.dataset.model); });
+  $("m-none").onclick = () => boxes().forEach(b => { b.checked = false; });
+  $("m-save").onclick = async () => {
+    const models = boxes().filter(b => b.checked).map(b => b.dataset.model);
+    if (!models.length) { alert("Tick at least one model."); return; }
+    try { const job = await api("jobs", {method: "POST", body: {action: "models", name, models}}); modal.close(); showJob(job, () => refresh()); }
+    catch (e) { alert(e.message); }
+  };
+}
+
 async function providerJob(action, name) {
+  if (action === "models") return chooseModels(name);
   if (action === "remove" && !confirm(`Remove provider ${name}? (thoth provider undo brings it back)`)) return;
   try { showJob(await api("jobs", {method: "POST", body: {action, name}})); } catch (e) { alert(e.message); }
 }

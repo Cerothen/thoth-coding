@@ -1,6 +1,7 @@
 import hashlib
 import hmac
 import json
+from pathlib import Path
 
 import pytest
 import yaml
@@ -434,3 +435,21 @@ def test_scheduled_checks_send_no_test_prompt_to_subscriptions_already_proven_by
     assert credcheck.should_run_live(keyed, recent, True, False, None) == (True, None)
     assert credcheck.should_run_live(oauth, {"last_live": now.isoformat()}, False, True, None) == (False, None)
     assert credcheck.should_run_live(oauth, recent, False, False, None) == (True, None)  # a manual test always runs
+
+
+def test_models_pick_skips_the_prompt_and_rejects_unknown_models(admin, thoth_dirs, tmp_path, monkeypatch):
+    monkeypatch.setattr(discover, "discover", lambda *a: ["gemini-3.0-flash", "gemini-3.0-pro"])
+    cookies = tmp_path / "c.json"
+    cookies.write_text(json.dumps({"secure_1psid": "AAA"}))
+    admin("provider", "add", "gemini-web", "--name", "gweb", "--cookie-file", str(cookies), "--yes", "--no-test")
+    admin("provider", "models", "gweb", "--choose", "--pick", "gemini-3.0-pro")
+    assert load_providers(thoth_dirs)[0].models == ["gemini-3.0-pro"]
+    with pytest.raises(SystemExit):
+        admin("provider", "models", "gweb", "--choose", "--pick", "gpt-9")
+    assert load_providers(thoth_dirs)[0].models == ["gemini-3.0-pro"]
+
+
+def test_copilot_login_failure_explains_the_403():
+    spec = yaml.safe_load(open(Path(__file__).resolve().parents[2] / "providers.d" / "copilot.yaml"))
+    help_text = spec["cliproxy"]["login_help"]
+    assert "github.com/settings/copilot" in help_text and "403" in help_text

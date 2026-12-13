@@ -760,3 +760,24 @@ def test_docker_readonly_proxy_passes_reads_and_blocks_writes(tmp_path):
     lines = result.stdout.split("\n")
     assert lines[0].startswith("HTTP/1.1 200"), result.stderr
     assert lines[1].startswith("HTTP/1.1 403"), result.stdout
+
+
+def test_models_job_passes_hub_checkboxes_and_detection_endpoint(hub, monkeypatch):
+    from thoth_router.admin import discover
+    sign_in(hub)
+    hub.paths.providers_file.write_text(yaml.safe_dump({"providers": [
+        {"name": "op", "type": "oneprovider", "plan": "standard", "tier": 2}]}))
+    monkeypatch.setattr(discover, "discover", lambda *a: ["m1", "m2"])
+    detected = hub.get("/hub/api/providers/op/models").json()
+    assert detected["available"] == ["m1", "m2"] and "current" in detected and "suggested" in detected
+    assert hub.get("/hub/api/providers/ghost/models").status_code == 404
+    bad = hub.post("/hub/api/jobs", headers=CSRF, json={"action": "models", "name": "op", "models": ["m1; rm"]})
+    assert bad.status_code == 400
+    job = hub.post("/hub/api/jobs", headers=CSRF, json={"action": "models", "name": "op", "models": ["m1", "m2"]}).json()
+    for _ in range(100):
+        snap = hub.get(f"/hub/api/jobs/{job['id']}").json()
+        if "args:" in snap["output"]:
+            break
+        time.sleep(0.05)
+    assert "args: provider models op --choose --pick m1,m2" in snap["output"]
+    hub.post(f"/hub/api/jobs/{job['id']}/cancel", headers=CSRF)

@@ -11,6 +11,16 @@ cliproxy:
   auth_type: copilot
   # GitHub device login: open github.com/login/device anywhere and type the code.
   device_flow: true
+  # After the device code, CLIProxyAPI swaps the GitHub token for a Copilot
+  # token (api.github.com/copilot_internal/v2/token). GitHub answers 403 there
+  # when the account has no active Copilot plan, so say how to get one.
+  login_help: >-
+    "copilot: upstream HTTP 403" means GitHub gave this account no Copilot access.
+    1) Open https://github.com/settings/copilot signed in as the same account that
+    entered the code, and start Copilot Free (accept its terms) or check that
+    your paid plan is active. 2) If a Business/Enterprise org manages that
+    account's Copilot, an org admin must allow it for you. 3) Then run:
+    thoth provider add copilot --plan free (or your plan).
 # The account's own catalog decides what is really there; these are only the
 # preselection. Free (and Student) only get automatic model selection.
 plans:
