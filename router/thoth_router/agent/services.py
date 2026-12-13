@@ -27,6 +27,8 @@ SERVICE_SECRETS = {
 _SECRET_LINE = re.compile(
     r"^(?P<lead>\s*(?:-\s*)?[\w.\-]*(?:key|secret|password|psid|token|cookie)[\w.\-]*\s*[:=]\s*)(?P<value>\S.*)$",
     re.IGNORECASE)
+_SECRET_KEY_ONLY = re.compile(r"^\s*(?:-\s*)?[\w.\-]*(?:key|secret|password|psid|token|cookie)[\w.\-]*\s*:\s*$",
+                              re.IGNORECASE)
 # Router keys file lines: "<client> thk-...".
 _ROUTER_KEY_LINE = re.compile(r"^(?P<lead>\S+\s+)(?P<value>thk-\S+)$")
 
@@ -60,10 +62,28 @@ def managed_unit(card: dict[str, Any]) -> str | None:
 
 
 def redact(text: str) -> str:
+    """Masks secret-looking values, including YAML lists under a secret key
+    ("api-keys:" followed by "- value" lines)."""
     lines = []
+    list_indent: int | None = None  # indentation of a secret key whose value is a list
     for line in text.splitlines():
+        indent = len(line) - len(line.lstrip())
+        stripped = line.strip()
+        if list_indent is not None:
+            if stripped.startswith("- ") and indent >= list_indent and ":" not in stripped:
+                lines.append(line[:line.index("- ") + 2] + MASK)
+                continue
+            if stripped and not stripped.startswith("- "):
+                list_indent = None
         match = _SECRET_LINE.match(line) or _ROUTER_KEY_LINE.match(line)
-        lines.append(match.group("lead") + MASK if match else line)
+        if match:
+            lines.append(match.group("lead") + MASK)
+            continue
+        if _SECRET_KEY_ONLY.match(line):
+            list_indent = indent
+        elif re.match(r"^\s*[\w.\-]*(?:key|secret|password|token)s?[\w.\-]*:\s*\[.+\]\s*$", line, re.IGNORECASE):
+            line = line[:line.index("[")] + "[" + MASK + "]"  # inline list: api-keys: [a, b]
+        lines.append(line)
     return "\n".join(lines)
 
 
@@ -71,13 +91,18 @@ def _expand(path: str) -> Path:
     return Path(os.path.expanduser(path))
 
 
-def read_file(path: Path, reveal: bool) -> dict[str, Any]:
+def read_file(path: Path, reveal: bool, known: set[str] = frozenset()) -> dict[str, Any]:
     entry: dict[str, Any] = {"path": str(path)}
     if path.is_dir():
         entry["listing"] = sorted(p.name for p in path.iterdir())[:200]
     elif path.is_file():
         data = path.read_bytes()[:MAX_FILE_BYTES].decode("utf-8", "replace")
-        entry["content"] = data if reveal else redact(data)
+        if not reveal:
+            # Known secret values go first, wherever they appear; then anything secret-shaped.
+            for value in sorted(known, key=len, reverse=True):
+                data = data.replace(value, MASK)
+            data = redact(data)
+        entry["content"] = data
         entry["truncated"] = path.stat().st_size > MAX_FILE_BYTES
     else:
         entry["missing"] = True
@@ -98,12 +123,13 @@ def unit_status(unit: str) -> dict[str, str]:
 def details(paths: Paths, name: str, reveal: bool) -> dict[str, Any]:
     card = card_for(paths, name)
     unit = managed_unit(card)
+    secrets_env = read_env_file(paths.secrets_file)
+    known = {v for v in secrets_env.values() if len(v) >= 6}
     files = []
     for key in ("config", "credential_path"):
         value = card.get(key) or ""
         if value and "<" not in value:
-            files.append(read_file(_expand(value), reveal) | {"role": key})
-    secrets_env = read_env_file(paths.secrets_file)
+            files.append(read_file(_expand(value), reveal, known) | {"role": key})
     secrets = {key: (secrets_env.get(key, "") if reveal else MASK)
                for key in SERVICE_SECRETS.get(name, []) if key in secrets_env}
     if name == "router" and paths.router_keys_file.exists():

@@ -501,3 +501,11 @@ def test_mcp_config_edit_keeps_masked_secrets(thoth_dirs, tmp_path, monkeypatch)
     added = json.loads(calls[1][1])
     assert added["env"] == {"GITEA_ACCESS_TOKEN": "old", "NEW": "v"} and added["args"][-1] == "-d"
     assert calls[1][0] == ["mcp", "add-json", "gitea", "-", "--scope", "user"]  # token via stdin only
+
+
+def test_redact_masks_yaml_secret_lists():
+    text = "access:\n  api-keys:\n  - SECRET1\n  - SECRET2\nother:\n- visible\napi-keys: [S3, S4]\n"
+    out = services.redact(text)
+    for leaked in ("SECRET1", "SECRET2", "S3", "S4"):
+        assert leaked not in out
+    assert "- visible" in out
