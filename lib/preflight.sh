@@ -68,27 +68,80 @@ preflight_os() {
   fi
 }
 
-preflight_resources() {
-  local ram_gb disk_gb
-  ram_gb=$(( $(awk '/MemTotal/ {print $2}' /proc/meminfo) / 1024 / 1024 ))
-  mkdir -p "$THOTH_PREFIX" 2>/dev/null || true
-  disk_gb=$(( $(df -Pk "$(dirname "$THOTH_PREFIX")" | awk 'NR==2 {print $4}') / 1024 / 1024 ))
-  log_info "RAM ${ram_gb} GB, free disk ${disk_gb} GB"
-  [[ "$ram_gb" -ge $((PREFLIGHT_MIN_RAM_GB - 1)) ]] || die "need ${PREFLIGHT_MIN_RAM_GB} GB RAM, found ${ram_gb} GB" \
-    "raise the LXC memory limit on the Proxmox host"
-  [[ "$disk_gb" -ge "$PREFLIGHT_MIN_DISK_GB" ]] || die "need ${PREFLIGHT_MIN_DISK_GB} GB free disk, found ${disk_gb} GB" \
-    "grow the LXC root disk on the Proxmox host"
+# Space thoth itself already uses (earlier or interrupted runs) on the
+# filesystem being checked. It counts toward the requirement: a re-run must
+# not fail because of what the first run downloaded.
+thoth_used_kb() {
+  local target_dev="$1" dev_home path total=0 used
+  dev_home="$(user_home "${DEV_USER:-coder}")"
+  local -a paths=(
+    "$THOTH_PREFIX" "$THOTH_VAR" "$THOTH_LOG_DIR" "$THOTH_ETC" /root/.cache/uv
+    "$dev_home/.local/share/mise" "$dev_home/.local/share/claude" "$dev_home/.local/share/code-server"
+    "$dev_home/.cargo" "$dev_home/.rustup" "$dev_home/.cache"
+  )
+  for path in "${paths[@]}"; do
+    [[ -d "$path" ]] || continue
+    [[ "$(stat -c %d "$path")" == "$target_dev" ]] || continue
+    used="$(du -skx "$path" 2>/dev/null | awk '{print $1}')"
+    total=$((total + ${used:-0}))
+  done
+  printf '%s' "$total"
 }
 
-# Ports are fine when free or already held by our own unit (re-runs).
+preflight_resources() {
+  local ram_gb check_dir free_kb own_kb free_gb own_gb need_kb
+  ram_gb=$(( $(awk '/MemTotal/ {print $2}' /proc/meminfo) / 1024 / 1024 ))
+  mkdir -p "$THOTH_PREFIX" 2>/dev/null || true
+  check_dir="$(dirname "$THOTH_PREFIX")"
+  free_kb="$(df -Pk "$check_dir" | awk 'NR==2 {print $4}')"
+  own_kb="$(thoth_used_kb "$(stat -c %d "$check_dir")")"
+  free_gb=$((free_kb / 1024 / 1024))
+  own_gb=$((own_kb / 1024 / 1024))
+  log_info "RAM ${ram_gb} GB, free disk ${free_gb} GB (+${own_gb} GB already used by thoth)"
+  [[ "$ram_gb" -ge $((PREFLIGHT_MIN_RAM_GB - 1)) ]] || die "need ${PREFLIGHT_MIN_RAM_GB} GB RAM, found ${ram_gb} GB" \
+    "raise the LXC memory limit on the Proxmox host"
+  need_kb=$((PREFLIGHT_MIN_DISK_GB * 1024 * 1024))
+  if [[ $((free_kb + own_kb)) -lt "$need_kb" ]]; then
+    die "need ${PREFLIGHT_MIN_DISK_GB} GB for thoth, found ${free_gb} GB free plus ${own_gb} GB thoth already uses" \
+      "grow the LXC root disk on the Proxmox host"
+  fi
+}
+
+# PIDs listening on a TCP port.
+port_pids() {
+  ss -ltnpH "sport = :$1" 2>/dev/null | grep -oE 'pid=[0-9]+' | cut -d= -f2 | sort -u
+}
+
+# True when a process belongs to thoth: it runs in any thoth-* systemd unit
+# (whatever that unit's state: running, restarting or failed) or from a
+# binary under $THOTH_PREFIX, e.g. left over from an interrupted run.
+pid_is_thoth() {
+  local pid="$1" exe
+  grep -q 'thoth-' "/proc/$pid/cgroup" 2>/dev/null && return 0
+  exe="$(readlink -f "/proc/$pid/exe" 2>/dev/null || true)"
+  [[ -n "$exe" && "$exe" == "$THOTH_PREFIX"/* ]]
+}
+
+# Ports are fine when free or held by thoth itself (re-runs restart it).
 preflight_ports() {
-  local entry port unit
+  local entry port unit pid
   for entry in "$@"; do
     port="${entry%%:*}"
     unit="${entry#*:}"
-    if port_in_use "$port" && ! systemctl is-active --quiet "$unit" 2>/dev/null; then
-      die "port $port is in use by something other than $unit" "free it, or check: ss -ltnp 'sport = :$port'"
+    port_in_use "$port" || continue
+    systemctl is-active --quiet "$unit" 2>/dev/null && continue
+    local foreign=0
+    local -a pids=()
+    mapfile -t pids < <(port_pids "$port")
+    for pid in "${pids[@]}"; do
+      pid_is_thoth "$pid" || foreign=1
+    done
+    # No PID visible (another namespace) counts as foreign.
+    if [[ ${#pids[@]} -eq 0 || "$foreign" == "1" ]]; then
+      die "port $port (for $unit) is in use by something that is not thoth" \
+        "free it, or check: ss -ltnp 'sport = :$port'"
     fi
+    log_info "port $port is held by thoth from an earlier run; $unit takes it over during the install"
   done
 }
 
