@@ -294,3 +294,30 @@ def test_provider_rows_and_toggle_jobs(hub):
         time.sleep(0.05)
     assert "args: provider enable op" in snap["output"]
     hub.post(f"/hub/api/jobs/{job['id']}/cancel", headers=CSRF)
+
+
+def test_expose_job_only_for_services_with_ports(hub):
+    sign_in(hub)
+    cards = json.loads((hub.paths.hub_dir / "services.json").read_text())
+    cards[0]["port"] = 8317
+    (hub.paths.hub_dir / "services.json").write_text(json.dumps(cards))
+    ok = hub.post("/hub/api/jobs", headers=CSRF, json={"action": "expose", "service": "cliproxyapi", "mode": "all"})
+    assert ok.status_code == 200 and ok.json()["title"] == "Listen: cliproxyapi -> all"
+    hub.post(f"/hub/api/jobs/{ok.json()['id']}/cancel", headers=CSRF)
+    for body in ({"service": "claude-code", "mode": "all"}, {"service": "cliproxyapi", "mode": "0.0.0.0"}):
+        assert hub.post("/hub/api/jobs", headers=CSRF, json={"action": "expose", **body}).status_code == 400
+
+
+def test_render_honours_listen_overrides(thoth_dirs, monkeypatch):
+    from thoth_router.admin import render
+    monkeypatch.setattr(render, "_systemctl", lambda *a: 0)
+    (thoth_dirs.etc / "state.json").write_text(json.dumps({"components": {
+        "cliproxyapi": {"version": "1", "listen": "all"}, "router": {"version": "1", "listen": "local"},
+        "ollama": {"version": "1"}}}))
+    render.render_all(thoth_dirs)
+    config = yaml.safe_load(thoth_dirs.cliproxy_config.read_text())
+    assert config["server"]["host"] == "0.0.0.0"
+    cards = {c["name"]: c for c in json.loads((thoth_dirs.hub_dir / "services.json").read_text())}
+    assert cards["router"]["bind"] == "127.0.0.1" and not cards["router"]["public"]
+    assert cards["cliproxyapi"]["bind"] == "0.0.0.0" and cards["cliproxyapi"]["public"]
+    assert cards["ollama"]["bind"] == "127.0.0.1" and cards["ollama"]["listen"] == "default"

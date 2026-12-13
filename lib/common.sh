@@ -212,6 +212,17 @@ state_get() {
   jq -r --arg c "$1" --arg f "$2" '.components[$c][$f] // empty' "$THOTH_STATE_FILE"
 }
 
+# The address a service listens on. `thoth expose <svc> all|local` stores an
+# override in state; without one the component's default applies.
+service_bind() {
+  local component="$1" default="$2"
+  case "$(state_get "$component" listen)" in
+    all) printf '0.0.0.0' ;;
+    local) printf '127.0.0.1' ;;
+    *) printf '%s' "$default" ;;
+  esac
+}
+
 # state_set <component> <field> <value>
 state_set() {
   is_dry_run && return 0

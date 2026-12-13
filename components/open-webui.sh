@@ -35,7 +35,7 @@ ANONYMIZED_TELEMETRY=false
 DO_NOT_TRACK=true
 SCARF_NO_ANALYTICS=true" 600 || true
 
-  OPEN_WEBUI_BIN="$(current_link open-webui)/venv/bin/open-webui" BIND_ADDR="$BIND_ADDR" \
+  OPEN_WEBUI_BIN="$(current_link open-webui)/venv/bin/open-webui" BIND_ADDR="$(service_bind open-webui "$BIND_ADDR")" \
     install_unit thoth-open-webui.service OPEN_WEBUI_BIN BIND_ADDR
   enable_and_restart thoth-open-webui
 }

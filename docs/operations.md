@@ -43,6 +43,10 @@ Sign-in:
   (`--user-header`/`--groups-header` default to `Remote-User`/`Remote-Groups`).
   The header is only trusted from the listed proxy addresses.
 
+Exposure: Ollama, CLIProxyAPI and Gemini-FastAPI listen on loopback by default,
+the rest on `--bind`. `thoth expose <service> all|local|default` (or the service's
+Hub popup) changes one service and restarts it. Ollama has no authentication.
+
 Root terminal (xterm.js) in the Hub: off by default, `thoth hub terminal on`.
 Settings live in `/etc/thoth/hub.yaml`; `thoth hub show` prints them.
 

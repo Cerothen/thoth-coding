@@ -13,6 +13,7 @@ All user-facing changes are recorded here. Releases use `YY.MM.DDHHmm` (UTC) ver
 - OAuth logins accept the pasted `http://localhost:<port>/...` callback address at the prompt, so no SSH tunnel is needed.
 - Hub Debug button: a redacted, paste-ready report of every service's errors (right-click or long-press clears the recorded errors).
 - Optional root terminal (xterm.js) in the Hub, off by default: `thoth hub terminal on`.
+- Switch any service between loopback and all interfaces: `thoth expose <service> all|local|default`, or the Network section of its Hub popup. `thoth expose` lists what each service listens on.
 
 ### IMPROVED
 - Cookie prompts for Gemini Web show how many characters were received (input stays hidden) and insist on `__Secure-1PSID`.

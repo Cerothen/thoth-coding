@@ -193,6 +193,13 @@ def create_app(paths: Paths | None = None, password_check=check_password) -> Fas
                 argv.append("--privacy-ok" if body["privacy_ok"] else "--no-privacy-ok")
             return f"Add {name} ({spec['type']})", argv
 
+        if action == "expose":
+            service, mode = str(body.get("service", "")), str(body.get("mode", ""))
+            card = services.load_cards(paths).get(service)
+            if not card or not card.get("port") or mode not in ("all", "local", "default"):
+                raise HTTPException(status_code=400, detail="expose needs a service with a port and all|local|default")
+            return f"Listen: {service} -> {mode}", [_thoth_cli(), "expose", service, mode]
+
         name = str(body.get("name", ""))
         if name not in {p.name for p in load_providers(paths)}:
             raise HTTPException(status_code=404, detail=f"no provider named {name}")

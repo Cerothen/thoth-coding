@@ -57,7 +57,8 @@ keep_alive_for_ollama() {
 ollama_write_unit() {
   OLLAMA_CTX="$1" OLLAMA_KV="$2" OLLAMA_BIN="$(current_link ollama)/bin/ollama" \
     OLLAMA_MODELS_DIR="$OLLAMA_MODELS_DIR" OLLAMA_KEEP_ALIVE="$(keep_alive_for_ollama)" \
-    install_unit thoth-ollama.service OLLAMA_CTX OLLAMA_KV OLLAMA_BIN OLLAMA_MODELS_DIR OLLAMA_KEEP_ALIVE
+    OLLAMA_LISTEN="$(service_bind ollama 127.0.0.1)" \
+    install_unit thoth-ollama.service OLLAMA_CTX OLLAMA_KV OLLAMA_BIN OLLAMA_MODELS_DIR OLLAMA_KEEP_ALIVE OLLAMA_LISTEN
 }
 
 # `thoth ollama keep-alive [5m|15m|30m|60m|forever]`

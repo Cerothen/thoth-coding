@@ -186,6 +186,7 @@ async function openDetails(name) {
   let revealed = false, timer = null, source = null;
   const modal = openModal(`${s.title}`, `<div id="d-status" class="muted">loading…</div>
     <div class="actions" id="d-actions"></div>
+    ${s.port ? `<h4>Network</h4><div id="d-network"></div>` : ""}
     <h4>Credentials</h4><div id="d-secrets"></div>
     <h4>Configuration</h4><div id="d-files"></div>
     <h4>Live log <span class="muted" id="d-logstate"></span></h4><pre class="box tall" id="d-log"></pre>`,
@@ -208,6 +209,27 @@ async function openDetails(name) {
        f.listing ? `<pre class="box">${f.listing.map(esc).join("\n") || "(empty folder)"}</pre>` :
        `<pre class="box">${esc(f.content)}${f.truncated ? "\n… (truncated)" : ""}</pre>`)).join("") || `<p class="muted">none</p>`;
     return d;
+  }
+
+  if (s.port) {
+    const exposed = s.bind !== "127.0.0.1";
+    modal.element.querySelector("#d-network").innerHTML = `<p>Listens on ${code(s.bind + ":" + s.port)}
+      (${exposed ? "reachable from your network" : "this machine only"}; setting: ${esc(s.listen || "default")},
+      default ${code(s.listen_default || "")})</p>
+      ${name === "ollama" ? `<p class="err">Ollama has no authentication: exposing it lets anyone on your network use it.</p>` : ""}
+      <div class="actions">
+        <button class="btn" data-expose="all" ${s.listen === "all" ? "disabled" : ""}>Listen on all interfaces</button>
+        <button class="btn" data-expose="local" ${s.listen === "local" ? "disabled" : ""}>Loopback only</button>
+        <button class="btn" data-expose="default" ${!s.listen || s.listen === "default" ? "disabled" : ""}>Back to default</button></div>`;
+    modal.element.querySelectorAll("[data-expose]").forEach(b => b.onclick = async () => {
+      const mode = b.dataset.expose;
+      if (mode === "all" && !confirm(`Make ${s.title} listen on all interfaces (0.0.0.0:${s.port})?`)) return;
+      try {
+        const job = await api("jobs", {method: "POST", body: {action: "expose", service: name, mode}});
+        modal.close();
+        showJob(job);
+      } catch (e) { alert(e.message); }
+    });
   }
 
   try {

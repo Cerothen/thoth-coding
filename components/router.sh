@@ -93,7 +93,7 @@ THOTH_HUB_STATIC=$(current_link router)/static" 600 || true
   # First render: routes.yaml, CLIProxyAPI config and hub data.
   run_step "$THOTH_ADMIN_BIN" render
 
-  ROUTER_BIN="$(current_link router)/venv/bin/uvicorn" BIND_ADDR="$BIND_ADDR" \
+  ROUTER_BIN="$(current_link router)/venv/bin/uvicorn" BIND_ADDR="$(service_bind router "$BIND_ADDR")" \
     install_unit thoth-router.service ROUTER_BIN BIND_ADDR
   enable_and_restart thoth-router
   router_install_hub_agent

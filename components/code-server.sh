@@ -29,7 +29,7 @@ comp_code_server_configure() {
   settings="$home/.local/share/code-server/User/settings.json"
   password="$(secret_get_or_create CODE_SERVER_PASSWORD)"
 
-  write_if_changed "$config_dir/config.yaml" "bind-addr: ${BIND_ADDR}:8080
+  write_if_changed "$config_dir/config.yaml" "bind-addr: $(service_bind code-server "$BIND_ADDR"):8080
 auth: password
 password: ${password}
 cert: false" 600 || true
