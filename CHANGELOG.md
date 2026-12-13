@@ -6,6 +6,14 @@ All user-facing changes are recorded here. Releases use `YY.MM.DDHHmm` (UTC) ver
 
 ### NEW
 
+### IMPROVED
+
+### FIXED
+
+## [26.12.131653]
+
+### NEW
+
 - GitHub Copilot provider (`thoth provider add copilot`), Free and paid plans (Pro, Pro+, Max, Business), through CLIProxyAPI's own Copilot device login. Models come from the account's catalog; it sits in tier 2 so it backs up direct Claude and ChatGPT subscriptions, and Free (automatic model selection only) serves just the role aliases. New `copilot` router alias.
 
 ### IMPROVED
