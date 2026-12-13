@@ -6,6 +6,14 @@ All user-facing changes are recorded here. Releases use `YY.MM.DDHHmm` (UTC) ver
 
 ### NEW
 
+### IMPROVED
+
+### FIXED
+
+## [26.12.131726]
+
+### NEW
+
 - `thoth provider models <name> --choose --pick a,b` sets the models without a prompt.
 
 ### IMPROVED
