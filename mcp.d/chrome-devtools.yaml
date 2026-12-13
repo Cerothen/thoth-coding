@@ -1,0 +1,25 @@
+preset: chrome-devtools
+label: Chrome DevTools
+category: Web and browsers
+vendor: Official (Google)
+popularity: High
+description: Console errors, network payloads, DOM and performance traces from Chrome. thoth installs a headless, isolated instance; add this one to attach to a Chrome you started with remote debugging.
+purpose: Debugging a running web app from the agent.
+risk_level: high
+risks: Full access to the debugged browser's session tokens, cookies and page data.
+access: The Chrome remote-debugging port (--remote-debugging-port).
+safe_defaults: Leave the browser URL empty to get a headless, isolated browser with no sign-ins. Attach only to a browser profile made for development, never your everyday one. Usage statistics are turned off.
+setup: |
+  To attach to your own Chrome, start it with a separate profile:
+  google-chrome --remote-debugging-port=9222 --user-data-dir=/tmp/chrome-dev
+  The port must be reachable from this machine (an SSH tunnel works: ssh -R 9222:localhost:9222 <this host>).
+docs: https://github.com/ChromeDevTools/chrome-devtools-mcp
+fields:
+  - {key: browser_url, label: Browser debugging URL (optional), type: text, placeholder: "http://127.0.0.1:9222"}
+config:
+  command: npx
+  args:
+    - "-y"
+    - "chrome-devtools-mcp@latest"
+    - "--no-usage-statistics"
+    - {if: browser_url, then: ["--browser-url", "{{browser_url}}"], else: ["--headless", "--isolated"]}

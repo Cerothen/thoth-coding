@@ -460,6 +460,157 @@ def _csv(value: str | None) -> list[str] | None:
     return None if value is None else [v.strip() for v in value.split(",") if v.strip()]
 
 
+
+# ---------- thoth mcp: Claude Code's MCP servers ----------
+
+def _mcp():
+    from ..agent import mcp  # the Hub agent's module: one implementation for Hub and CLI
+    return mcp
+
+
+def _run_mcp(fn, *args):
+    mcp = _mcp()
+    try:
+        return fn(*args)
+    except mcp.McpError as exc:
+        raise AdminError(exc.message) from exc
+
+
+def _ask_fields(spec: dict[str, Any], values: dict[str, str], interactive: bool) -> dict[str, str]:
+    """Prompts for fields not given on the command line (secrets hidden)."""
+    for field in spec.get("fields", []):
+        key = field["key"]
+        if key in values or not interactive:
+            continue
+        kind = field.get("type", "secret" if field.get("secret") else "text")
+        default = field.get("default")
+        hint = f" [{default}]" if default is not None and kind != "secret" else ""
+        if kind == "choice":
+            options = ", ".join(str(o["value"]) for o in field["options"])
+            hint = f" ({options}){hint}"
+        if field.get("help"):
+            print(f"  {field['help']}")
+        prompt = f"{field['label']}{hint}: "
+        answer = getpass.getpass(prompt) if kind == "secret" else input(prompt)
+        if answer.strip():
+            values[key] = answer.strip()
+    return values
+
+
+def _print_preset(spec: dict[str, Any]) -> None:
+    print(f"{spec['label']}  [{spec['preset']}]")
+    for key, title in (("vendor", "Source"), ("category", "Category"), ("description", "What"),
+                       ("purpose", "For"), ("risk_level", "Risk"), ("risks", "Concerns"),
+                       ("access", "Access needed"), ("safe_defaults", "Safe defaults"), ("requires", "Requires"),
+                       ("confirm", "Confirm with --confirm-risk"), ("docs", "Docs")):
+        if spec.get(key):
+            print(f"  {title}: {spec[key]}")
+    if spec.get("setup"):
+        print("  Setup:")
+        for line in str(spec["setup"]).strip().splitlines():
+            print(f"    {line}")
+    if spec.get("fields"):
+        print("  Fields (--set key=value, or --value-file key=path for secrets):")
+        for field in spec["fields"]:
+            flags = [field.get("type", "secret" if field.get("secret") else "text")]
+            if field.get("required"):
+                flags.append("required")
+            if field.get("default") is not None:
+                flags.append(f"default {field['default']}")
+            print(f"    {field['key']}: {field['label']} ({', '.join(flags)})")
+
+
+def _pairs(items: list[str] | None, separator: str = "=") -> dict[str, str]:
+    pairs = {}
+    for item in items or []:
+        if separator not in item:
+            raise AdminError(f"expected key{separator}value, got {item!r}")
+        key, value = item.split(separator, 1)
+        pairs[key.strip()] = value.strip()
+    return pairs
+
+
+def cmd_mcp(paths: Paths, args) -> None:
+    mcp = _mcp()
+    action = args.mcp_cmd
+    if action == "catalog":
+        presets = mcp.load_presets(paths)
+        for category in sorted({s.get("category", "Other") for s in presets.values()}):
+            print(category)
+            for spec in sorted((s for s in presets.values() if s.get("category", "Other") == category),
+                               key=lambda s: s["preset"]):
+                print(f"  {spec['preset']:<20} {spec.get('risk_level', '?'):<9} {spec['label']}")
+        print("Details: thoth mcp show <preset>.  Add: thoth mcp add <preset>.")
+        return
+    if action == "show":
+        spec = mcp.load_presets(paths).get(args.preset)
+        if not spec:
+            raise AdminError(f"unknown preset {args.preset}", "see: thoth mcp catalog")
+        _print_preset(spec)
+        return
+    if action == "list":
+        state = _run_mcp(mcp.servers, paths, args.check)
+        if state.get("error"):
+            print(f"note: {state['error']}")
+        for row in state["servers"]:
+            config = row["config"]
+            target = config.get("url") or " ".join([config.get("command", ""), *config.get("args", [])])
+            print(f"{row['name']:<22} {row['state']:<10} {target}")
+        if not state["servers"]:
+            print("No MCP servers configured.")
+        return
+    if action in ("enable", "disable"):
+        _run_mcp(getattr(mcp, action), paths, args.name)
+        print(f"{args.name}: {action}d")
+        return
+    if action == "remove":
+        if not mcp.remove_disabled(paths, args.name):
+            result = mcp.run_claude(mcp.dev_user(paths), ["mcp", "remove", args.name, "--scope", "user"], 60)
+            if result.returncode != 0:
+                raise AdminError((result.stderr or result.stdout).strip() or "claude mcp remove failed")
+        print(f"{args.name}: removed")
+        return
+    if action == "add":
+        spec = mcp.load_presets(paths).get(args.preset)
+        if not spec:
+            raise AdminError(f"unknown preset {args.preset}", "see: thoth mcp catalog")
+        values = _pairs(args.set)
+        for key, file in _pairs(args.value_file).items():
+            values[key] = Path(file).read_text().strip()
+        interactive = sys.stdin.isatty() and not args.yes
+        if interactive:
+            _print_preset(spec)
+        values = _ask_fields(spec, values, interactive)
+        if spec.get("confirm"):
+            if not args.confirm_risk and interactive:
+                answer = input(f"{spec['confirm']} Type yes to add it: ")
+                args.confirm_risk = answer.strip().lower() == "yes"
+            values["confirm_risk"] = "yes" if args.confirm_risk else ""
+        argv = _run_mcp(mcp.preset_job, paths, args.preset, args.name or args.preset, values)
+    elif action == "add-custom":
+        body: dict[str, Any] = {"name": args.name, "args": " ".join(args.arg or []),
+                                "env": "\n".join(args.env or []), "headers": "\n".join(args.header or []),
+                                "client_id": args.client_id or "", "callback_port": args.callback_port or ""}
+        if args.client_secret_file:
+            body["client_secret"] = Path(args.client_secret_file).read_text().strip()
+        if args.url:
+            body.update(kind=args.transport, url=args.url)
+        elif args.npx or args.uvx:
+            body.update(kind="npx" if args.npx else "uvx", package=args.npx or args.uvx)
+        elif args.command:
+            body.update(kind="stdio", command=args.command)
+        else:
+            raise AdminError("give --command, --npx, --uvx or --url")
+        argv = _run_mcp(mcp.custom_job, paths, body)
+    elif action == "login":
+        argv = _run_mcp(mcp.login_job, paths, args.name)
+    else:
+        raise AdminError(f"unknown mcp command {action}")
+    result = subprocess.run(argv, check=False)
+    if result.returncode != 0:
+        raise AdminError(f"claude mcp exited with code {result.returncode}")
+
+
 def cmd_hub(paths: Paths, args) -> None:
     hub_file = paths.etc / "hub.yaml"
     config = hubconfig.load(hub_file)
@@ -577,6 +728,36 @@ def build_parser() -> argparse.ArgumentParser:
         k.add_argument("client")
     ksub.add_parser("list")
 
+    mc = sub.add_parser("mcp", help="Claude Code's MCP servers: catalog, add, sign in, remove")
+    msub = mc.add_subparsers(dest="mcp_cmd", required=True)
+    msub.add_parser("catalog", help="the integrations thoth knows how to set up")
+    sh = msub.add_parser("show", help="what a preset does, its risks and its fields")
+    sh.add_argument("preset")
+    ls = msub.add_parser("list", help="configured servers")
+    ls.add_argument("--check", action="store_true", help="run Claude Code's health check")
+    ma = msub.add_parser("add", help="add a server from the catalog")
+    ma.add_argument("preset")
+    ma.add_argument("--name", help="server name (default: the preset's)")
+    ma.add_argument("--set", action="append", metavar="KEY=VALUE")
+    ma.add_argument("--value-file", action="append", metavar="KEY=PATH", help="read a secret field from a file")
+    ma.add_argument("--confirm-risk", action="store_true", help="accept a critical integration's risk")
+    ma.add_argument("--yes", action="store_true", help="do not prompt; use defaults for missing fields")
+    mx = msub.add_parser("add-custom", help="add any MCP server: a command, an npx/uvx package or a URL")
+    mx.add_argument("name")
+    src = mx.add_mutually_exclusive_group()
+    src.add_argument("--command", help="full command line that starts a stdio server")
+    src.add_argument("--npx", metavar="PACKAGE")
+    src.add_argument("--uvx", metavar="PACKAGE")
+    src.add_argument("--url", help="remote server URL")
+    mx.add_argument("--transport", choices=["http", "sse"], default="http")
+    mx.add_argument("--arg", action="append", help="extra argument (repeatable)")
+    mx.add_argument("--env", action="append", metavar="KEY=VALUE")
+    mx.add_argument("--header", action="append", metavar="'Name: value'")
+    mx.add_argument("--client-id", help="pre-registered OAuth client ID")
+    mx.add_argument("--client-secret-file", help="file holding the OAuth client secret")
+    mx.add_argument("--callback-port", help="OAuth callback port registered with the client")
+    for verb in ("login", "remove", "enable", "disable"):
+        msub.add_parser(verb).add_argument("name")
     hub = sub.add_parser("hub", help="who may sign in to the Thoth Hub")
     hsub = hub.add_subparsers(dest="hub_cmd", required=True)
     hsub.add_parser("show")
@@ -617,6 +798,8 @@ def main(argv: list[str] | None = None) -> None:
             cmd_key(paths, args)
         elif args.cmd == "hub":
             cmd_hub(paths, args)
+        elif args.cmd == "mcp":
+            cmd_mcp(paths, args)
     except AdminError as exc:
         print(f"error: {exc}", file=sys.stderr)
         if exc.fix:

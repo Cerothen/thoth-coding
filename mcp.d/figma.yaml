@@ -1,0 +1,20 @@
+preset: figma
+label: Figma (Framelink)
+category: Project tools
+vendor: Community (Framelink)
+popularity: High
+description: Frames, layout, styles and design tokens from Figma files as structured data.
+purpose: Turning mockups into frontend components accurately.
+risk_level: low
+risks: Read-only access to unreleased designs.
+access: A Figma personal access token with file read scope.
+safe_defaults: Read-only by design. Give the token only the File content read scope. (Figma's own remote server, https://mcp.figma.com/mcp, needs an OAuth sign-in; add it as a custom server if you prefer it.)
+setup: "figma.com > Settings > Security > Personal access tokens > Generate (scope File content: Read only)."
+docs: https://github.com/GLips/Figma-Context-MCP
+fields:
+  - {key: token, label: Personal access token, secret: true, required: true}
+config:
+  command: npx
+  args: ["-y", "figma-developer-mcp", "--stdio"]
+  env:
+    FIGMA_API_KEY: "{{token}}"

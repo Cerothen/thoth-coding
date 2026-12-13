@@ -1,0 +1,25 @@
+preset: supabase
+label: Supabase (official remote server)
+category: Databases
+vendor: Official (Supabase)
+popularity: High
+description: Tables, migrations, auth users, edge functions and logs of a Supabase project.
+purpose: Querying Postgres, reviewing migrations and reading logs.
+risk_level: high
+risks: Schema drops, row-level security bypass and personal data exposure.
+access: A Supabase personal access token (or OAuth), scoped to one project.
+safe_defaults: Scoped to one project (project_ref) and read-only (SQL runs as a read-only Postgres user). Never use a service_role key here.
+setup: |
+  1. supabase.com/dashboard/account/tokens > Generate new token (or leave empty and sign in with OAuth after adding).
+  2. The project ref is in the project's URL: supabase.com/dashboard/project/<ref>.
+docs: https://supabase.com/docs/guides/getting-started/mcp
+fields:
+  - {key: project_ref, label: Project ref, type: text, required: true}
+  - {key: read_only, label: Read-only, type: bool, default: true}
+  - {key: features, label: Tool groups (optional), type: text, placeholder: "database,docs,debugging"}
+  - {key: token, label: Personal access token (optional), secret: true}
+config:
+  type: http
+  url: "https://mcp.supabase.com/mcp?project_ref={{project_ref}}&read_only={{read_only}}&features={{features}}"
+  headers:
+    Authorization: "Bearer {{token}}"

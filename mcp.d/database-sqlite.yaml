@@ -1,0 +1,19 @@
+preset: database-sqlite
+label: SQLite (MCP Toolbox for Databases)
+category: Databases
+vendor: Official (Google MCP Toolbox)
+popularity: High
+description: Schemas and queries on a local SQLite file.
+purpose: Inspecting and querying a local database file.
+risk_level: moderate
+risks: Writes to the file (the SQL tool runs any statement), and sensitive rows sent to the model.
+access: Read/write of the database file as the dev user.
+safe_defaults: Point it at a copy of the database when you only need to read; the toolbox can modify the file it is given.
+docs: https://mcp-toolbox.dev/
+fields:
+  - {key: file, label: Database file, type: path, required: true}
+config:
+  command: npx
+  args: ["-y", "@toolbox-sdk/server", "--prebuilt", "sqlite", "--stdio"]
+  env:
+    SQLITE_DATABASE: "{{file}}"

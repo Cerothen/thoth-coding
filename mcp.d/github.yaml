@@ -1,11 +1,33 @@
 preset: github
 label: GitHub (official remote server)
+category: Code hosting
+vendor: Official (GitHub)
+popularity: Very high
 description: Repositories, issues, pull requests and Actions on github.com.
+purpose: Managing PRs, triaging issues, reviewing code and reading CI logs.
+risk_level: high
+risks: Prompt injection through issue or PR text, leading to secret exfiltration or unwanted merges.
+access: A personal access token (fine-grained recommended) scoped to the repositories and permissions you pick.
+safe_defaults: Read-only tools by default (/readonly). Use a fine-grained token limited to the repositories it needs.
+setup: |
+  1. github.com > Settings > Developer settings > Personal access tokens > Fine-grained tokens > Generate new token.
+  2. Repository access: only the repositories it needs.
+  3. Permissions: Contents, Issues, Pull requests and Actions as Read-only (Read and write only if you turn read-only off).
+docs: https://github.com/github/github-mcp-server/blob/main/docs/remote-server.md
 fields:
   - {key: token, label: Personal access token, secret: true, required: true,
      help: "github.com > Settings > Developer settings > Personal access tokens"}
+  - key: access
+    label: Tools
+    type: choice
+    default: mcp/readonly
+    options:
+      - {value: mcp/readonly, label: Read-only}
+      - {value: mcp/, label: Read and write}
+  - {key: toolsets, label: Toolsets (optional), type: text, placeholder: "repos,issues,pull_requests,actions"}
 config:
   type: http
-  url: https://api.githubcopilot.com/mcp
+  url: https://api.githubcopilot.com/{{access}}
   headers:
     Authorization: "Bearer {{token}}"
+    X-MCP-Toolsets: "{{toolsets}}"

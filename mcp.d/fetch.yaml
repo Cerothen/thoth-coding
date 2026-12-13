@@ -1,0 +1,26 @@
+preset: fetch
+label: Fetch (web pages as Markdown)
+category: Web and browsers
+vendor: Official reference (modelcontextprotocol)
+popularity: Very high
+description: Downloads web pages and turns them into clean Markdown for the model.
+purpose: Reading documentation, API references and articles without HTML bloat.
+risk_level: moderate
+risks: Server-side request forgery (pointing it at 127.0.0.1, the LAN or 169.254.169.254) and prompt injection hidden in fetched pages.
+access: Outbound HTTP/HTTPS from this machine.
+safe_defaults: Private, loopback, link-local and cloud-metadata addresses are refused, every redirect is checked, and DNS answers are pinned (the server's own guard). Only hosts you list below are let through to the LAN, and only when you also allow private addresses.
+docs: https://github.com/modelcontextprotocol/servers/tree/main/src/fetch
+fields:
+  - {key: allow_private, label: Allow internal addresses, type: bool, default: false,
+     help: "Off keeps the LAN, the Hub and cloud metadata unreachable. Turn on only with an allow-list below."}
+  - {key: allowed_hosts, label: Allowed hosts (optional), type: text, placeholder: "docs.lan,wiki.lan",
+     help: "Comma-separated. With internal addresses allowed, only these hosts may be fetched."}
+  - {key: ignore_robots, label: Ignore robots.txt, type: bool, default: false}
+config:
+  command: uvx
+  args:
+    - mcp-server-fetch
+    - {if: allow_private, then: ["--allow-private-ips"]}
+    - "--allowed-hosts"
+    - "{{allowed_hosts}}"
+    - {if: ignore_robots, then: ["--ignore-robots-txt"]}

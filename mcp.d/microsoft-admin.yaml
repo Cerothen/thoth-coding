@@ -1,0 +1,25 @@
+preset: microsoft-admin
+label: Microsoft MCP Server for IT admins (Entra ID, Intune)
+category: Cloud
+vendor: Official (Microsoft)
+popularity: High
+description: Natural-language Microsoft Graph queries for users, groups, devices and compliance in your tenant.
+purpose: Auditing security posture, device compliance and directory changes.
+risk_level: critical
+risks: Privilege escalation, unwanted user or group changes, and tenant-wide directory exposure. Claude Code is one of the clients allowed to make write calls.
+access: Your work account, signed in through Entra ID with the delegated Graph permissions an admin consented to.
+safe_defaults: Consent only read permissions (User.Read.All, DeviceManagementManagedDevices.Read.All); then every call is limited to them and to your own rights.
+confirm: This server can change users, groups and devices in your Microsoft tenant with your admin rights.
+auth: oauth
+setup: |
+  Claude Code registers itself (Client ID Metadata Documents), so no app registration is needed unless your tenant requires one.
+  An admin must consent to MCP.Server.Access, User.Read and the read scopes you want (Entra admin center > Enterprise applications).
+  Add, then use Sign in on the MCP tab.
+docs: https://learn.microsoft.com/graph/mcp-server/get-started
+fields:
+  - {key: client_id, label: App registration client ID (optional), type: text}
+config:
+  type: http
+  url: https://mcp.svc.cloud.microsoft/admin
+  oauth:
+    clientId: "{{client_id}}"

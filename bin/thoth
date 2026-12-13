@@ -70,6 +70,11 @@ Network exposure
   expose <service> all|local|default   listen on all interfaces, loopback only, or the default
 
 Hub access (sign-in, forward_auth, root terminal)
+  mcp catalog | show <preset> | list [--check]
+  mcp add <preset> [--name n] [--set k=v] [--value-file k=path] [--confirm-risk]
+  mcp add-custom <name> --command '...' | --npx pkg | --uvx pkg | --url URL [--transport sse]
+                 [--arg a] [--env K=V] [--header 'K: V'] [--client-id id --client-secret-file f --callback-port p]
+  mcp login|remove|enable|disable <name>
   hub show
   hub login-users <user,...> [--session-hours N]   system-password sign-in (default root)
   hub forward-auth [on|off] [--user-header H] [--groups-header H] [--trusted-proxies ip,cidr]
@@ -308,7 +313,7 @@ main() {
     status) cmd_status ;;
     logs) journalctl -u "thoth-${1:?service name}" -f ;;
     restart) require_root; systemctl restart "thoth-${1:?service name}" ;;
-    provider|notify|key|hub|render) require_root; admin "$command" "$@" ;;
+    provider|notify|key|hub|render|mcp) require_root; admin "$command" "$@" ;;
     expose) [[ $# -gt 1 ]] && require_root; cmd_expose "$@" ;;
     auth) require_root; admin provider reauth "$@" ;;
     ollama)

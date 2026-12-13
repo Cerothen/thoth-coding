@@ -1,0 +1,27 @@
+preset: linear
+label: Linear (official remote server)
+category: Project tools
+vendor: Official (Linear)
+popularity: High
+description: Linear issues, projects, cycles and comments.
+purpose: Triaging and creating issues, checking cycles and linking PRs.
+risk_level: moderate
+risks: Prompt injection from externally submitted bug reports; unwanted issue state changes.
+access: A Linear personal API key or OAuth.
+safe_defaults: Read-only endpoint by default (/mcp/readonly). Leave the key empty to sign in with OAuth.
+setup: linear.app > Settings > Security and access > Personal API keys > New key (pick Read only).
+docs: https://linear.app/docs/mcp
+fields:
+  - key: access
+    label: Tools
+    type: choice
+    default: mcp/readonly
+    options:
+      - {value: mcp/readonly, label: Read-only}
+      - {value: mcp, label: Read and write}
+  - {key: api_key, label: Personal API key (optional), secret: true}
+config:
+  type: http
+  url: "https://mcp.linear.app/{{access}}"
+  headers:
+    Authorization: "Bearer {{api_key}}"

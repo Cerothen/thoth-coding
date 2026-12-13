@@ -1,0 +1,23 @@
+preset: atlassian
+label: Atlassian Rovo (Jira and Confluence)
+category: Project tools
+vendor: Official (Atlassian)
+popularity: High
+description: Jira issues and Confluence pages through Atlassian's remote server.
+purpose: Reading tickets, searching the wiki and updating issue status.
+risk_level: high
+risks: Prompt injection hidden in public or external tickets and comments.
+access: An Atlassian API token (with your Jira/Confluence permissions), or an OAuth sign-in.
+safe_defaults: Create the API token with read scopes only (read:jira-work and similar) unless you want edits; deletes are not available to tokens at all. Leave the token empty to sign in with OAuth.
+setup: |
+  1. Your org admin must allow API token authentication for the Rovo MCP server (admin.atlassian.com).
+  2. id.atlassian.com/manage-profile/security/api-tokens > Create API token with scopes > pick the read scopes.
+docs: https://support.atlassian.com/atlassian-rovo-mcp-server/docs/configuring-authentication-via-api-token/
+fields:
+  - {key: email, label: Atlassian account email (for a token), type: text}
+  - {key: api_token, label: API token (optional), secret: true}
+config:
+  type: http
+  url: https://mcp.atlassian.com/v2/mcp
+  headers:
+    Authorization: "Basic {{basic:email,api_token}}"

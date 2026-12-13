@@ -1,6 +1,15 @@
 preset: forgejo
 label: Forgejo / Codeberg (forgejo-mcp)
 description: Repositories, issues and pull requests on a Forgejo instance (Codeberg included).
+category: Code hosting
+vendor: Community (forgejo-mcp)
+popularity: Moderate
+purpose: Working with repositories, issues and pull requests on Forgejo or Codeberg.
+risk_level: high
+risks: Prompt injection through issue or PR text, and repository changes with the token's rights.
+access: A Forgejo access token with the scopes you pick.
+safe_defaults: Give the token read scopes only unless it must write.
+docs: https://git.b4mad.industries/agentic-forges/forgejo-mcp
 install: go install git.b4mad.industries/agentic-forges/forgejo-mcp/v3@latest
 fields:
   - {key: url, label: Forgejo URL, required: true, placeholder: "https://codeberg.org"}

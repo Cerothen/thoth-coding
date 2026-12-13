@@ -1,0 +1,38 @@
+preset: aws
+label: AWS MCP Servers (AWS Labs)
+category: Cloud
+vendor: Official (AWS Labs)
+popularity: High
+description: One AWS Labs server per add - the AWS API (any CLI call), documentation, CloudWatch, Cost Explorer, EKS, Terraform or CDK.
+purpose: Querying logs and spend, generating infrastructure as code and inspecting resources.
+risk_level: high
+risks: Accidental provisioning, IAM changes, and sensitive payloads in CloudWatch logs.
+access: AWS credentials on this machine (a profile in ~/.aws for the dev user), limited by IAM.
+safe_defaults: The AWS API server runs with READ_OPERATIONS_ONLY on and no local file access. Use a profile whose IAM policy is read-only (ReadOnlyAccess or narrower); IAM is the real boundary.
+requires: AWS credentials for the dev user (aws configure --profile <name>, or aws sso login). The documentation server needs none.
+docs: https://github.com/awslabs/mcp
+fields:
+  - key: server
+    label: Server
+    type: choice
+    default: aws-api
+    options:
+      - {value: aws-api, label: AWS API (any aws CLI command)}
+      - {value: aws-documentation, label: AWS documentation (no credentials)}
+      - {value: cloudwatch, label: CloudWatch logs, metrics and alarms}
+      - {value: cost-explorer, label: Cost Explorer}
+      - {value: eks, label: EKS (read-only unless --allow-write)}
+      - {value: terraform, label: Terraform on AWS}
+      - {value: cdk, label: CDK}
+  - {key: profile, label: AWS profile (optional), type: text, placeholder: "readonly"}
+  - {key: region, label: Region, type: text, default: "us-east-1"}
+  - {key: read_only, label: Read operations only (AWS API server), type: bool, default: true}
+config:
+  command: uvx
+  args: ["awslabs.{{server}}-mcp-server@latest"]
+  env:
+    AWS_PROFILE: "{{profile}}"
+    AWS_REGION: "{{region}}"
+    READ_OPERATIONS_ONLY: "{{read_only}}"
+    AWS_API_MCP_ALLOW_UNRESTRICTED_LOCAL_FILE_ACCESS: no-access
+    FASTMCP_LOG_LEVEL: ERROR

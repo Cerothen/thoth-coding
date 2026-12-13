@@ -6,9 +6,17 @@ All user-facing changes are recorded here. Releases use `YY.MM.DDHHmm` (UTC) ver
 
 ### NEW
 
+- MCP catalog of 36 opt-in integrations in the Hub's MCP tab and `thoth mcp`: Filesystem, Git, Fetch, Memory, Desktop Commander, Playwright, Chrome DevTools, GitHub, GitLab, Gitea, Forgejo, Context7, Serena, Google Workspace, BigQuery, gcloud, Microsoft admin (Entra/Intune), Azure, AWS Labs servers, Cloudflare, Kubernetes, Docker, Terraform, PostgreSQL/MySQL/SQLite (MCP Toolbox), Supabase, Atlassian, Linear, Figma, Notion, Slack, Sentry, Datadog, Grafana and Stripe. Each shows its risk level, security concerns, the access it needs and step-by-step credential setup.
+- Safe defaults per integration: read-only modes (GitHub, Linear, Supabase, Azure, AWS API, Grafana, Kubernetes), Docker through a GET-only socket proxy, Fetch keeps its internal-address guard, live Stripe keys refused, read-only Slack scopes, SELECT-only database users in the setup steps; critical integrations need an explicit confirmation.
+- Custom MCP servers from the Hub and `thoth mcp add-custom`: a command, an npm (npx) or PyPI (uvx) package, or a remote HTTP/SSE URL, with arguments, environment, headers and an optional pre-registered OAuth client.
+- OAuth sign-in for remote MCP servers: Sign in on the MCP row (or `thoth mcp login <name>`) runs Claude Code's login in a Hub terminal where the localhost callback address can be pasted back.
+
 ### IMPROVED
 
+- MCP secrets (tokens, OAuth client secrets) reach Claude Code through private files instead of command lines.
+
 ### FIXED
+
 
 ## [26.12.131653]
 

@@ -1,0 +1,22 @@
+preset: sentry
+label: Sentry
+category: Observability
+vendor: Official (Sentry)
+popularity: Moderate to high
+description: Production errors, stack traces, releases and user impact from Sentry.
+purpose: Fetching stack traces and regressions to fix bugs.
+risk_level: moderate
+risks: Events can hold personal data, session tokens or internal hostnames that end up in the model's context.
+access: A Sentry auth token with event:read, project:read and org:read.
+safe_defaults: Use a token with only the read scopes listed above. Turn on Sentry's data scrubbing for the project.
+setup: sentry.io > Settings > Account > Personal Tokens > Create New Token (scopes event:read, project:read, org:read).
+docs: https://github.com/getsentry/sentry-mcp
+fields:
+  - {key: token, label: Auth token, secret: true, required: true}
+  - {key: url, label: Self-hosted Sentry URL (optional), type: text, placeholder: "https://sentry.example.com"}
+config:
+  command: npx
+  args: ["-y", "@sentry/mcp-server@latest"]
+  env:
+    SENTRY_AUTH_TOKEN: "{{token}}"
+    SENTRY_URL: "{{url}}"

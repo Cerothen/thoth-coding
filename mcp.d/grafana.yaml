@@ -1,0 +1,25 @@
+preset: grafana
+label: Grafana
+category: Observability
+vendor: Official (Grafana Labs)
+popularity: Moderate to high
+description: Dashboards, Prometheus and Loki queries, alerts and incidents from Grafana.
+purpose: Querying metrics and logs during incidents.
+risk_level: moderate
+risks: Sensitive log payloads and expensive queries; dashboard or alert changes if writes are on.
+access: A Grafana service account token (Viewer role recommended).
+safe_defaults: Write tools are off (--disable-write). Use a service account with the Viewer role.
+setup: Grafana > Administration > Users and access > Service accounts > Add (role Viewer) > Add service account token.
+docs: https://github.com/grafana/mcp-grafana
+fields:
+  - {key: url, label: Grafana URL, type: text, required: true, placeholder: "https://grafana.example.com"}
+  - {key: token, label: Service account token, secret: true, required: true}
+  - {key: read_only, label: Read-only, type: bool, default: true}
+config:
+  command: uvx
+  args:
+    - mcp-grafana
+    - {if: read_only, then: ["--disable-write"]}
+  env:
+    GRAFANA_URL: "{{url}}"
+    GRAFANA_SERVICE_ACCOUNT_TOKEN: "{{token}}"

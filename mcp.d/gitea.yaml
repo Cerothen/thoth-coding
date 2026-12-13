@@ -1,6 +1,15 @@
 preset: gitea
 label: Gitea (gitea-mcp)
 description: Repositories, issues and pull requests on a Gitea instance.
+category: Code hosting
+vendor: Official (Gitea)
+popularity: Moderate
+purpose: Working with repositories, issues and pull requests on a self-hosted Gitea.
+risk_level: high
+risks: Prompt injection through issue or PR text, and repository changes with the token's rights.
+access: A Gitea access token with the scopes you pick.
+safe_defaults: Give the token read scopes only (read:repository, read:issue) unless it must write.
+docs: https://gitea.com/gitea/gitea-mcp
 install: go install gitea.com/gitea/gitea-mcp@latest
 fields:
   - {key: host, label: Gitea URL, required: true, placeholder: "https://gitea.example.com"}

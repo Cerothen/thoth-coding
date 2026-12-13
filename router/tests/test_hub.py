@@ -8,6 +8,7 @@ import socket
 import stat
 import sys
 import threading
+from pathlib import Path
 import time
 import types
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -402,22 +403,37 @@ def test_mcp_panel_lists_checks_disables_and_shows_logs(hub, tmp_path, monkeypat
                 break
 
 
-def test_mcp_add_job_builds_the_claude_command(hub, monkeypatch):
+def test_mcp_custom_add_job_keeps_secrets_off_the_command_line(hub, tmp_path, monkeypatch):
+    import pwd as pwd_module
     from thoth_router.agent import mcp
     sign_in(hub)
-    monkeypatch.setattr(mcp, "claude_command", lambda user, args: [sys.executable, "-c",
-                        "import sys; print('claude', *sys.argv[1:])", *args])
+    home = tmp_path / "devhome"
+    home.mkdir()
+    monkeypatch.setattr(mcp, "dev_user", lambda paths: pwd_module.getpwuid(os.getuid()).pw_name)
+    monkeypatch.setattr(mcp, "_home", lambda user: home)
+    seen = {}
+
+    def fake_add_job(paths, name, config, install="", files=None, client_secret="", replace=False):
+        seen.update(name=name, config=config, client_secret=client_secret)
+        return [sys.executable, "-c", "print('added')"]
+    monkeypatch.setattr(mcp, "add_job", fake_add_job)
     job = hub.post("/hub/api/jobs", headers=CSRF, json={
-        "action": "mcp-add", "name": "github", "command": "npx -y @modelcontextprotocol/server-github",
-        "env": "GITHUB_TOKEN=abc"}).json()
-    for _ in range(100):
-        snap = hub.get(f"/hub/api/jobs/{job['id']}").json()
-        if not snap["running"]:
-            break
-        time.sleep(0.05)
-    assert "claude mcp add --scope user -e GITHUB_TOKEN=abc github -- npx -y @modelcontextprotocol/server-github" in snap["output"]
-    bad = hub.post("/hub/api/jobs", headers=CSRF, json={"action": "mcp-add", "name": "x", "url": "file:///etc/passwd"})
-    assert bad.status_code == 400
+        "action": "mcp-add", "name": "gh", "kind": "npx", "package": "@scope/srv@1.2", "args": "--read-only",
+        "env": "TOKEN=abc"}).json()
+    assert job["title"] == "Add MCP server gh"
+    assert seen["config"] == {"type": "stdio", "command": "npx", "args": ["-y", "@scope/srv@1.2", "--read-only"],
+                              "env": {"TOKEN": "abc"}}
+    hub.post("/hub/api/jobs", headers=CSRF, json={
+        "action": "mcp-add", "name": "remote", "kind": "http", "url": "https://mcp.example/mcp",
+        "headers": "X-Team: core", "client_id": "cid", "client_secret": "shh", "callback_port": "8765"})
+    assert seen["config"] == {"type": "http", "url": "https://mcp.example/mcp", "headers": {"X-Team": "core"},
+                              "oauth": {"clientId": "cid", "callbackPort": 8765}}
+    assert seen["client_secret"] == "shh"
+    for bad in ({"kind": "http", "url": "file:///etc/passwd"}, {"kind": "npx", "package": "x; rm -rf /"},
+                {"kind": "stdio", "command": ""}, {"kind": "http", "url": "https://x", "callback_port": "80"}):
+        assert hub.post("/hub/api/jobs", headers=CSRF, json={"action": "mcp-add", "name": "x", **bad}).status_code == 400
+    assert hub.post("/hub/api/jobs", headers=CSRF, json={"action": "mcp-add", "name": "a.b", "kind": "npx",
+                                                          "package": "p"}).status_code == 400
 
 
 def test_vnc_relay_needs_sign_in_and_pipes_bytes(hub):
@@ -462,7 +478,8 @@ def test_mcp_presets_render_and_register_without_exposing_tokens(thoth_dirs, tmp
     assert {"github", "gitea", "forgejo", "context7"} <= set(presets)
     home = tmp_path / "devhome"
     gh = mcp.render_preset(presets["github"], {"token": "ghp_x"}, home)
-    assert gh == {"type": "http", "url": "https://api.githubcopilot.com/mcp", "headers": {"Authorization": "Bearer ghp_x"}}
+    assert gh == {"type": "http", "url": "https://api.githubcopilot.com/mcp/readonly",
+                  "headers": {"Authorization": "Bearer ghp_x"}}
     gitea = mcp.render_preset(presets["gitea"], {"host": "https://git.example", "token": "t0k"}, home)
     assert gitea["command"] == f"{home}/go/bin/gitea-mcp" and gitea["args"][-1] == "https://git.example"
     assert gitea["env"] == {"GITEA_ACCESS_TOKEN": "t0k"}
@@ -641,3 +658,105 @@ def test_subagents_list_edit_remove_reset_and_chat(hub, tmp_path, monkeypatch):
     assert response.status_code == 200 and '"ok"' in response.text
     assert seen["model"] == "thoth-review" and seen["url"] == chat.ROUTER_CHAT_URL
     assert seen["messages"][0] == {"role": "system", "content": "You review SQL."}
+
+
+def test_every_mcp_preset_documents_its_risk_and_renders(thoth_dirs, tmp_path):
+    from thoth_router.agent import mcp
+    presets = mcp.load_presets(thoth_dirs)
+    assert len(presets) >= 33
+    for name, spec in presets.items():
+        for key in ("label", "category", "vendor", "description", "purpose", "risks", "access", "safe_defaults", "docs"):
+            assert spec.get(key), f"{name} lacks {key}"
+        assert spec["risk_level"] in mcp.RISK_LEVELS
+        values = {f["key"]: (f["options"][0]["value"] if f.get("type") == "choice" else "x")
+                  for f in spec.get("fields", []) if f.get("required") and f.get("default") is None}
+        values["confirm_risk"] = "yes"
+        config = mcp.render_preset(spec, values, tmp_path, name)
+        assert "{{" not in json.dumps(config), name
+        assert config.get("url") or config.get("command")
+
+
+def test_mcp_preset_safe_defaults_and_guards(thoth_dirs, tmp_path):
+    from thoth_router.agent import mcp
+    presets = mcp.load_presets(thoth_dirs)
+    fetch = mcp.render_preset(presets["fetch"], {}, tmp_path)
+    assert fetch["args"] == ["mcp-server-fetch"]  # the server's own private-address guard stays on
+    fetch = mcp.render_preset(presets["fetch"], {"allow_private": "true", "allowed_hosts": "docs.lan"}, tmp_path)
+    assert fetch["args"] == ["mcp-server-fetch", "--allow-private-ips", "--allowed-hosts", "docs.lan"]
+    docker = mcp.render_preset(presets["docker"], {"confirm_risk": "yes"}, tmp_path, "docker", tmp_path)
+    assert "--allow-write" not in docker["args"] and docker["args"][-2:] == ["uvx", "mcp-server-docker"]
+    with pytest.raises(mcp.McpError, match="confirm"):
+        mcp.render_preset(presets["docker"], {}, tmp_path)
+    with pytest.raises(mcp.McpError, match="live"):
+        mcp.render_preset(presets["stripe"], {"api_key": "rk_live_abc", "confirm_risk": "yes"}, tmp_path)
+    with pytest.raises(mcp.McpError, match="full live secret"):
+        mcp.render_preset(presets["stripe"], {"api_key": "sk_live_abc", "allow_live": "true", "confirm_risk": "yes"}, tmp_path)
+    stripe = mcp.render_preset(presets["stripe"], {"api_key": "rk_test_abc", "confirm_risk": "yes"}, tmp_path)
+    assert stripe["headers"] == {"Authorization": "Bearer rk_test_abc"}
+    assert "headers" not in mcp.render_preset(presets["stripe"], {"confirm_risk": "yes"}, tmp_path)  # OAuth instead
+    supa = mcp.render_preset(presets["supabase"], {"project_ref": "abc"}, tmp_path)
+    assert supa["url"] == "https://mcp.supabase.com/mcp?project_ref=abc&read_only=true"
+    atl = mcp.render_preset(presets["atlassian"], {"email": "me@x.io", "api_token": "t"}, tmp_path)
+    assert atl["headers"]["Authorization"] == "Basic bWVAeC5pbzp0"
+    slack = mcp.render_preset(presets["slack"], {"client_id": "c", "client_secret": "s"}, tmp_path)
+    assert "chat:write" not in slack["oauth"]["scopes"] and slack["oauth"]["callbackPort"] == 8766
+    files = mcp.render_files(presets["kubernetes"], {"confirm_risk": "yes"}, tmp_path, "k8s")
+    assert files[0][0] == f"{tmp_path}/.config/thoth-mcp/k8s.toml"
+    assert "read_only = true" in files[0][1] and f'kubeconfig = "{tmp_path}/.kube/config"' in files[0][1]
+    aws = mcp.render_preset(presets["aws"], {}, tmp_path)
+    assert aws["env"]["READ_OPERATIONS_ONLY"] == "true" and aws["args"] == ["awslabs.aws-api-mcp-server@latest"]
+
+
+def test_mcp_preset_job_writes_private_files_and_passes_the_oauth_secret_by_file(thoth_dirs, tmp_path, monkeypatch):
+    import pwd as pwd_module
+    from thoth_router.agent import mcp
+    home = tmp_path / "devhome"
+    home.mkdir()
+    monkeypatch.setattr(mcp, "dev_user", lambda paths: pwd_module.getpwuid(os.getuid()).pw_name)
+    monkeypatch.setattr(mcp, "_home", lambda user: home)
+    argv = mcp.preset_job(thoth_dirs, "slack", "slack-work", {"client_id": "cid", "client_secret": "topsecret"})
+    script = argv[-1]
+    assert "topsecret" not in " ".join(argv) and "--client-secret" in script and "MCP_CLIENT_SECRET" in script
+    secrets_files = list((home / ".cache").glob("thoth-mcp-*.secret"))
+    assert secrets_files and secrets_files[0].read_text() == "topsecret"
+    argv = mcp.preset_job(thoth_dirs, "kubernetes", "k8s", {"confirm_risk": "yes"})
+    assert f"{home}/.config/thoth-mcp/k8s.toml" in argv[-1]
+    argv = mcp.preset_job(thoth_dirs, "memory", "mem", {})
+    assert f"mkdir -p {home}/.local/share/thoth-mcp/" in argv[-1]
+    assert mcp.login_job(thoth_dirs, "slack-work")[-3:] == ["mcp", "login", "slack-work"]
+
+
+def test_docker_readonly_proxy_passes_reads_and_blocks_writes(tmp_path):
+    import socket
+    import subprocess as sp
+    upstream_path = str(tmp_path / "docker.sock")
+    upstream = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    upstream.bind(upstream_path)
+    upstream.listen(4)
+
+    def fake_docker():
+        while True:
+            try:
+                conn, _ = upstream.accept()
+            except OSError:
+                return
+            request = conn.recv(4096)
+            body = b'{"seen": "' + request.split(b" ")[1] + b'"}'
+            conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: " + str(len(body)).encode() + b"\r\n\r\n" + body)
+            conn.close()
+    threading.Thread(target=fake_docker, daemon=True).start()
+    client = (
+        "import os, socket\n"
+        "path = os.environ['DOCKER_HOST'][len('unix://'):]\n"
+        "for line in ('GET /containers/json HTTP/1.1', 'POST /containers/x/kill HTTP/1.1'):\n"
+        "    s = socket.socket(socket.AF_UNIX); s.connect(path)\n"
+        "    s.sendall((line + '\\r\\nHost: docker\\r\\n\\r\\n').encode())\n"
+        "    print(s.recv(4096).decode().splitlines()[0])\n"
+    )
+    script = Path(__file__).resolve().parents[2] / "templates" / "mcp" / "docker-readonly.py"
+    result = sp.run([sys.executable, str(script), "--", sys.executable, "-c", client], capture_output=True, text=True,
+                    timeout=20, env={**os.environ, "THOTH_DOCKER_SOCKET": upstream_path})
+    upstream.close()
+    lines = result.stdout.split("\n")
+    assert lines[0].startswith("HTTP/1.1 200"), result.stderr
+    assert lines[1].startswith("HTTP/1.1 403"), result.stdout

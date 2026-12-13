@@ -1,0 +1,33 @@
+preset: datadog
+label: Datadog (official remote server)
+category: Observability
+vendor: Official (Datadog)
+popularity: Moderate to high
+description: Metrics, logs, traces, monitors and dashboards from Datadog.
+purpose: Root-cause analysis during incidents.
+risk_level: moderate
+risks: Sensitive log payloads, internal service maps, and costly queries.
+access: A Datadog personal or service access token (Bearer), with the mcp_read permission.
+safe_defaults: Use an access token with read scopes only; without mcp_write the write tools stay hidden. Leave the token empty to sign in with OAuth.
+setup: Datadog > Personal Settings > Access Tokens (or Organization Settings > Service Accounts) > New token with read scopes.
+docs: https://docs.datadoghq.com/mcp_server/setup/
+fields:
+  - key: site
+    label: Datadog site
+    type: choice
+    default: mcp.datadoghq.com
+    options:
+      - {value: mcp.datadoghq.com, label: US1}
+      - {value: mcp.us3.datadoghq.com, label: US3}
+      - {value: mcp.us5.datadoghq.com, label: US5}
+      - {value: mcp.datadoghq.eu, label: EU1}
+      - {value: mcp.ap1.datadoghq.com, label: AP1}
+      - {value: mcp.ap2.datadoghq.com, label: AP2}
+      - {value: mcp.uk1.datadoghq.com, label: UK1}
+  - {key: token, label: Access token (optional), secret: true}
+  - {key: toolsets, label: Toolsets (optional), type: text, placeholder: "core,apm"}
+config:
+  type: http
+  url: "https://{{site}}/v1/mcp?toolsets={{toolsets}}"
+  headers:
+    Authorization: "Bearer {{token}}"

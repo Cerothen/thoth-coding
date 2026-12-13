@@ -1,0 +1,31 @@
+preset: database-mysql
+label: MySQL (MCP Toolbox for Databases)
+category: Databases
+vendor: Official (Google MCP Toolbox)
+popularity: High
+description: Schemas, EXPLAIN plans and queries on a MySQL database.
+purpose: Inspecting tables, analyzing query plans and reading application data.
+risk_level: high
+risks: UPDATE/DELETE mutations or dumps of sensitive tables if the user can write; SQL built from untrusted text.
+access: A database login. Use a SELECT-only user, ideally on a read replica.
+safe_defaults: The toolbox's SQL tool runs whatever it is given, so the database user is the boundary - create a SELECT-only user as shown below.
+setup: |
+  Read-only user (MySQL):
+  CREATE USER 'thoth_ro'@'%' IDENTIFIED BY '...';
+  GRANT SELECT, SHOW VIEW ON app.* TO 'thoth_ro'@'%';
+docs: https://mcp-toolbox.dev/
+fields:
+  - {key: host, label: Host, type: text, required: true, default: "127.0.0.1"}
+  - {key: port, label: Port, type: text, default: "3306"}
+  - {key: database, label: Database, type: text, required: true}
+  - {key: user, label: User (read-only), type: text, required: true, default: "thoth_ro"}
+  - {key: password, label: Password, secret: true, required: true}
+config:
+  command: npx
+  args: ["-y", "@toolbox-sdk/server", "--prebuilt", "mysql", "--stdio"]
+  env:
+    MYSQL_HOST: "{{host}}"
+    MYSQL_PORT: "{{port}}"
+    MYSQL_DATABASE: "{{database}}"
+    MYSQL_USER: "{{user}}"
+    MYSQL_PASSWORD: "{{password}}"

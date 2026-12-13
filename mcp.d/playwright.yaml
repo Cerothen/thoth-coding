@@ -1,0 +1,28 @@
+preset: playwright
+label: Playwright browser (extra instance)
+category: Web and browsers
+vendor: Official (Microsoft)
+popularity: Very high
+description: Drives a real Chromium through accessibility snapshots. thoth already installs one instance (shown on the virtual screen); add another with its own settings.
+purpose: End-to-end UI tests, scraping, form automation and visual checks.
+risk_level: high
+risks: Prompt injection from the pages it visits, and actions on any site where the browser is signed in.
+access: Runs a local browser process with network access (and that profile's cookies).
+safe_defaults: Headless and isolated (a fresh profile each session, nothing saved), so it carries no sign-ins. Limit where it may go with the origin list.
+docs: https://github.com/microsoft/playwright-mcp
+fields:
+  - {key: isolated, label: Isolated profile (no saved cookies), type: bool, default: true}
+  - {key: allowed_origins, label: Allowed origins (optional), type: text, placeholder: "https://example.com;https://localhost:3000",
+     help: "Semicolon-separated. Empty allows any site."}
+config:
+  command: npx
+  args:
+    - "-y"
+    - "@playwright/mcp@latest"
+    - "--browser"
+    - chromium
+    - "--headless"
+    - "--no-sandbox"
+    - {if: isolated, then: ["--isolated"]}
+    - "--allowed-origins"
+    - "{{allowed_origins}}"

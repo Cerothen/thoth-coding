@@ -1,0 +1,28 @@
+preset: docker
+label: Docker
+category: Infrastructure
+vendor: Community (mcp-server-docker)
+popularity: High
+description: Containers, images, logs and stats on this machine's Docker daemon.
+purpose: Inspecting containers and logs and debugging crash loops.
+risk_level: critical
+risks: Access to the Docker socket is root on the host in practice (privileged containers, host mounts).
+access: /var/run/docker.sock (the dev user in the docker group).
+safe_defaults: Read-only by default - thoth puts a small proxy in front of the socket that lets only GET and HEAD requests through, so containers can be listed and logs read, but nothing can be created, started, stopped, exec'd into or deleted.
+confirm: The dev user needs access to the Docker socket, which on its own is equivalent to root on this machine.
+requires: Docker installed in this container, and the dev user in the docker group (usermod -aG docker <dev user>).
+docs: https://github.com/ckreiling/mcp-server-docker
+fields:
+  - {key: read_only, label: Read-only (GET/HEAD only), type: bool, default: true}
+config:
+  command: uv
+  args:
+    - run
+    - "--no-project"
+    - "--python"
+    - "3.12"
+    - "{{THOTH_HOME}}/templates/mcp/docker-readonly.py"
+    - {if: read_only, else: ["--allow-write"]}
+    - "--"
+    - uvx
+    - mcp-server-docker

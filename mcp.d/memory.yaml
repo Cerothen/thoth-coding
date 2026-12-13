@@ -1,0 +1,20 @@
+preset: memory
+label: Memory (knowledge graph)
+category: Knowledge and docs
+vendor: Official reference (modelcontextprotocol)
+popularity: High
+description: A persistent local knowledge graph of entities and relations that survives between sessions.
+purpose: Remembering architecture decisions, preferences and project context.
+risk_level: moderate
+risks: Memory poisoning - a prompt injection that writes false instructions into long-term memory, which later sessions then trust.
+access: Read/write of one JSONL file on disk.
+safe_defaults: The graph lives in a file you choose under the dev user's home. Review it now and then (it is plain JSONL); delete lines you did not expect.
+docs: https://github.com/modelcontextprotocol/servers/tree/main/src/memory
+fields:
+  - {key: file, label: Memory file, type: path, required: true, default: "{{HOME}}/.local/share/thoth-mcp/{{NAME}}.jsonl"}
+dirs: ["{{HOME}}/.local/share/thoth-mcp"]
+config:
+  command: npx
+  args: ["-y", "@modelcontextprotocol/server-memory"]
+  env:
+    MEMORY_FILE_PATH: "{{file}}"

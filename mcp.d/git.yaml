@@ -1,0 +1,18 @@
+preset: git
+label: Git
+category: Local files and code
+vendor: Official reference (modelcontextprotocol)
+popularity: Very high
+description: Inspect and change one local Git repository - log, diff, search, stage, commit, branch.
+purpose: Viewing history, diffing branches and committing locally.
+risk_level: moderate
+risks: Commits, resets or checkouts on a dirty working tree, and reading sensitive history.
+access: The dev user's file permissions on the repository you name.
+safe_defaults: Confined to the repository below (--repository); without it the server could reach every repository on the machine. Pushes are not part of this server.
+docs: https://github.com/modelcontextprotocol/servers/tree/main/src/git
+fields:
+  - {key: repository, label: Repository folder, type: path, required: true, placeholder: "/home/coder/projects/my-app",
+     help: "Any path inside the repository; the server serves that whole repository and nothing else."}
+config:
+  command: uvx
+  args: ["mcp-server-git", "--repository", "{{repository}}"]

@@ -38,6 +38,11 @@
   th { color:var(--muted); font-weight:600; font-size:12.5px; }
   tr:last-child td { border-bottom:0; }
   .err { color:var(--bad); }
+  .risk { display:inline-block; padding:1px 8px; border-radius:9px; font-size:11px; font-weight:600; border:1px solid currentColor; }
+  .risk.low { color:var(--ok); } .risk.moderate { color:var(--accent); } .risk.high { color:var(--warn); } .risk.critical { color:var(--bad); }
+  .preset-card { cursor:pointer; } .preset-card:hover { border-color:var(--accent); }
+  .preset-facts dt { color:var(--muted); font-size:12px; margin-top:8px; } .preset-facts dd { margin:2px 0 0; }
+  pre.setup { white-space:pre-wrap; background:var(--bg); border:1px solid var(--line); border-radius:8px; padding:8px 10px; font-size:12.5px; }
   button.btn { padding:5px 11px; border-radius:7px; border:1px solid var(--line); background:var(--bg); color:var(--text); font:13px system-ui, sans-serif; cursor:pointer; }
   button.btn:hover { border-color:var(--accent); }
   button.primary { background:var(--accent); border-color:var(--accent); color:#0b0d12; font-weight:600; }
@@ -834,6 +839,8 @@ function renderMcp() {
     return `<tr><td><span class="dot ${dot}"></span> ${esc(m.name)}</td><td>${esc(m.kind)}</td>
       <td>${esc(m.status)}</td><td>${mcpRuns(m.config)}</td>
       <td><div class="actions" style="margin:0">
+        ${m.enabled && (m.kind === "http" || m.kind === "sse") && !(m.config.headers && m.config.headers.Authorization)
+          ? `<button class="btn" data-mcp-login="${esc(m.name)}" title="OAuth sign-in: open the link, then paste the localhost address back if the browser cannot load it">Sign in</button>` : ""}
         <button class="btn" data-mcp-logs="${esc(m.name)}">Logs</button>
         <button class="btn" data-mcp-config="${esc(m.name)}">Configure</button>
         <button class="btn ${m.enabled ? "danger" : ""}" data-mcp="${esc(m.name)}" data-mcp-action="${m.enabled ? "disable" : "enable"}">${m.enabled ? "Disable" : "Enable"}</button>
@@ -864,52 +871,133 @@ async function addMcp() {
   let catalog;
   try { catalog = await api("mcp/catalog"); } catch (e) { alert(e.message); return; }
   const presets = catalog.presets;
-  const field = "width:100%;border-radius:7px;border:1px solid var(--line);background:var(--bg);color:var(--text);font:inherit;padding:7px";
+  const categories = [...new Set(presets.map(p => p.category || "Other"))].sort();
   const modal = openModal("Add an MCP server", `<div class="form">
-    <label for="a-preset">Integration</label>
-    <select id="a-preset">${presets.map(p => `<option value="${esc(p.preset)}">${esc(p.label)}</option>`).join("")}
-      <option value="">Custom (any command or URL)</option></select>
-    <p class="muted" id="a-desc"></p>
-    <label for="a-name">Name (add one per account, e.g. gitea-work and gitea-home)</label><input id="a-name">
-    <div id="a-preset-fields"></div>
-    <div id="a-custom" hidden>
-      <label for="a-kind">Kind</label>
-      <select id="a-kind"><option value="stdio">Command (stdio)</option><option value="http">Remote URL (HTTP)</option><option value="sse">Remote URL (SSE)</option></select>
-      <div id="a-command-row"><label for="a-command">Command</label><input id="a-command" placeholder="npx -y some-mcp-server"></div>
-      <div id="a-url-row" hidden><label for="a-url">URL</label><input id="a-url" placeholder="https://example.com/mcp"></div>
-      <label for="a-env">Environment (one KEY=value per line, optional)</label>
-      <textarea id="a-env" rows="3" style="${field}"></textarea>
-    </div>
-    <div class="actions"><button class="btn primary" id="a-start">Add</button></div></div>`);
+    <p class="muted">Pick an integration. Each card shows its risk; the next step shows what it can reach and how to set up its credentials.
+      Nothing is installed until you press Add.</p>
+    <input id="c-search" placeholder="Search integrations" autocomplete="off">
+    <div id="c-list"></div>
+    <div class="actions"><button class="btn" id="c-custom">Custom server (command, npx/uvx package or URL)</button></div></div>`, {wide: true});
   const $ = id => modal.element.querySelector("#" + id);
-  function sync() {
-    const p = presets.find(x => x.preset === $("a-preset").value);
-    $("a-custom").hidden = !!p;
-    $("a-desc").textContent = p ? p.description + (p.install ? ` Installs: ${p.install}` : "") : "Any MCP server: a command Claude Code starts, or a remote URL.";
-    if (!$("a-name").dataset.touched) $("a-name").value = p ? p.preset : "";
-    $("a-preset-fields").innerHTML = p ? p.fields.map(f => `<label for="f-${esc(f.key)}">${esc(f.label)}</label>
-      <input id="f-${esc(f.key)}" data-field="${esc(f.key)}" type="${f.secret ? "password" : "text"}" autocomplete="off"
-        placeholder="${esc(f.placeholder || "")}">${f.help ? `<div class="muted">${esc(f.help)}</div>` : ""}`).join("") : "";
+  function render() {
+    const q = $("c-search").value.trim().toLowerCase();
+    const match = p => !q || [p.label, p.preset, p.description, p.category, p.vendor].join(" ").toLowerCase().includes(q);
+    $("c-list").innerHTML = categories.map(cat => {
+      const items = presets.filter(p => (p.category || "Other") === cat && match(p));
+      if (!items.length) return "";
+      return `<h4 style="margin:16px 0 8px">${esc(cat)}</h4><div class="grid">${items.map(p => `
+        <div class="card preset-card" data-preset="${esc(p.preset)}" tabindex="0">
+          <h3>${esc(p.label)}</h3>
+          <div class="muted" style="font-size:12px">${esc(p.vendor || "")}</div>
+          <p style="margin:8px 0">${esc(p.description || "")}</p>
+          <span class="risk ${esc(p.risk_level || "moderate")}">${esc(p.risk_level || "?")} risk</span>
+          ${p.auth === "oauth" ? `<span class="muted" style="font-size:12px"> · OAuth sign-in</span>` : ""}
+        </div>`).join("")}</div>`;
+    }).join("") || `<p class="muted">No integration matches.</p>`;
   }
-  $("a-name").oninput = () => { $("a-name").dataset.touched = "1"; };
-  $("a-preset").onchange = sync;
-  $("a-kind").onchange = () => { const url = $("a-kind").value !== "stdio"; $("a-url-row").hidden = !url; $("a-command-row").hidden = url; };
-  sync();
+  $("c-search").oninput = render;
+  $("c-list").onclick = e => {
+    const card = e.target.closest("[data-preset]");
+    if (card) { modal.close(); mcpPresetForm(presets.find(p => p.preset === card.dataset.preset)); }
+  };
+  $("c-list").onkeydown = e => { if (e.key === "Enter") $("c-list").onclick(e); };
+  $("c-custom").onclick = () => { modal.close(); mcpCustomForm(); };
+  render();
+}
+
+function mcpFieldInput(f) {
+  const id = `f-${esc(f.key)}`;
+  const kind = f.type || (f.secret ? "secret" : "text");
+  const help = f.help ? `<div class="muted">${esc(f.help)}</div>` : "";
+  if (kind === "bool") {
+    const on = String(f.default).toLowerCase() === "true";
+    return `<label class="check"><input type="checkbox" id="${id}" data-field="${esc(f.key)}" ${on ? "checked" : ""}> ${esc(f.label)}</label>${help}`;
+  }
+  if (kind === "choice") {
+    return `<label for="${id}">${esc(f.label)}</label><select id="${id}" data-field="${esc(f.key)}">${
+      f.options.map(o => `<option value="${esc(o.value)}" ${String(o.value) === String(f.default) ? "selected" : ""}>${esc(o.label)}</option>`).join("")
+    }</select>${help}`;
+  }
+  const value = f.default !== undefined && f.default !== null && kind !== "secret" ? String(f.default) : "";
+  return `<label for="${id}">${esc(f.label)}${f.required ? " *" : ""}</label>
+    <input id="${id}" data-field="${esc(f.key)}" type="${kind === "secret" ? "password" : "text"}" autocomplete="off"
+      value="${esc(value)}" placeholder="${esc(f.placeholder || "")}">${help}`;
+}
+
+function mcpPresetForm(p) {
+  const facts = [["What it is for", p.purpose], ["Security concerns", p.risks], ["Access it needs", p.access],
+                 ["Safe defaults here", p.safe_defaults], ["Requires", p.requires],
+                 ["Installs", p.install], ["Popularity", p.popularity]]
+    .filter(([, v]) => v).map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("");
+  const modal = openModal(p.label, `<div class="form">
+    <p>${esc(p.description || "")} <span class="risk ${esc(p.risk_level)}">${esc(p.risk_level)} risk</span></p>
+    <p class="muted" style="font-size:12px">${esc(p.vendor || "")}${p.docs ? ` · <a href="${esc(p.docs)}" target="_blank" rel="noopener">documentation</a>` : ""}</p>
+    <dl class="preset-facts">${facts}</dl>
+    ${p.setup ? `<h4 style="margin:14px 0 4px">Setting up credentials</h4><pre class="setup">${esc(p.setup)}</pre>` : ""}
+    <label for="a-name">Name (add one per account, e.g. ${esc(p.preset)}-work)</label><input id="a-name" value="${esc(p.preset)}">
+    ${(p.fields || []).map(mcpFieldInput).join("")}
+    ${p.confirm ? `<div class="hint"><label class="check" style="margin:0"><input type="checkbox" id="a-confirm"> ${esc(p.confirm)} I understand.</label></div>` : ""}
+    ${p.auth === "oauth" ? `<p class="muted">After adding, press <b>Sign in</b> on its row to finish the OAuth login.</p>` : ""}
+    <div class="actions"><button class="btn" id="a-back">Back</button><button class="btn primary" id="a-start">Add</button></div></div>`, {wide: true});
+  const $ = id => modal.element.querySelector("#" + id);
+  $("a-back").onclick = () => { modal.close(); addMcp(); };
   $("a-start").onclick = async () => {
-    const preset = $("a-preset").value;
-    let body;
-    if (preset) {
-      const values = {};
-      modal.element.querySelectorAll("[data-field]").forEach(i => { values[i.dataset.field] = i.value; });
-      body = {action: "mcp-preset", preset, name: $("a-name").value.trim(), values};
-    } else {
-      const kind = $("a-kind").value;
-      body = {action: "mcp-add", name: $("a-name").value.trim(), env: $("a-env").value};
-      if (kind === "stdio") body.command = $("a-command").value; else { body.url = $("a-url").value.trim(); body.transport = kind; }
+    const values = {};
+    modal.element.querySelectorAll("[data-field]").forEach(i => { values[i.dataset.field] = i.type === "checkbox" ? String(i.checked) : i.value; });
+    if (p.confirm) {
+      if (!$("a-confirm").checked) { alert("Tick the confirmation first: " + p.confirm); return; }
+      values.confirm_risk = "yes";
     }
+    const body = {action: "mcp-preset", preset: p.preset, name: $("a-name").value.trim(), values};
     try { const job = await api("jobs", {method: "POST", body}); modal.close(); showJob(job, () => loadMcp()); }
     catch (e) { alert(e.message); }
   };
+}
+
+function mcpCustomForm() {
+  const area = "width:100%;border-radius:7px;border:1px solid var(--line);background:var(--bg);color:var(--text);font:inherit;padding:7px";
+  const modal = openModal("Add a custom MCP server", `<div class="form">
+    <p class="muted">Any MCP server: a command Claude Code starts, an npm or PyPI package, or a remote URL.
+      Only add servers you trust: a local server runs with the dev user's rights.</p>
+    <label for="x-name">Name</label><input id="x-name" placeholder="my-server">
+    <label for="x-kind">Kind</label>
+    <select id="x-kind"><option value="npx">npm package (npx)</option><option value="uvx">Python package (uvx)</option>
+      <option value="stdio">Command (stdio)</option><option value="http">Remote URL (streamable HTTP)</option><option value="sse">Remote URL (SSE)</option></select>
+    <div data-for="npx uvx"><label for="x-package">Package (optionally @version)</label><input id="x-package" placeholder="@scope/some-mcp-server"></div>
+    <div data-for="stdio"><label for="x-command">Command</label><input id="x-command" placeholder="/usr/local/bin/my-mcp --stdio"></div>
+    <div data-for="npx uvx stdio"><label for="x-args">Extra arguments (optional)</label><input id="x-args" placeholder="--read-only --port 0"></div>
+    <div data-for="npx uvx stdio"><label for="x-env">Environment (one KEY=value per line, optional)</label><textarea id="x-env" rows="3" style="${area}"></textarea></div>
+    <div data-for="http sse"><label for="x-url">URL</label><input id="x-url" placeholder="https://example.com/mcp">
+      <label for="x-headers">Headers (one Name: value per line, optional)</label><textarea id="x-headers" rows="3" style="${area}" placeholder="Authorization: Bearer ..."></textarea>
+      <p class="muted">No Authorization header: the server signs in with OAuth (use Sign in after adding). For a pre-registered OAuth app, fill these:</p>
+      <label for="x-client-id">OAuth client ID (optional)</label><input id="x-client-id">
+      <label for="x-client-secret">OAuth client secret (optional)</label><input id="x-client-secret" type="password" autocomplete="off">
+      <label for="x-callback">Callback port (optional, must match http://localhost:PORT/callback)</label><input id="x-callback" placeholder="8765"></div>
+    <p class="muted">Secrets are handed to Claude Code through a private file, never on a command line.</p>
+    <div class="actions"><button class="btn" id="x-back">Back</button><button class="btn primary" id="x-start">Add</button></div></div>`, {wide: true});
+  const $ = id => modal.element.querySelector("#" + id);
+  function sync() {
+    const kind = $("x-kind").value;
+    modal.element.querySelectorAll("[data-for]").forEach(d => { d.hidden = !d.dataset.for.split(" ").includes(kind); });
+  }
+  $("x-kind").onchange = sync;
+  sync();
+  $("x-back").onclick = () => { modal.close(); addMcp(); };
+  $("x-start").onclick = async () => {
+    const kind = $("x-kind").value;
+    const body = {action: "mcp-add", name: $("x-name").value.trim(), kind};
+    if (kind === "npx" || kind === "uvx") Object.assign(body, {package: $("x-package").value.trim(), args: $("x-args").value, env: $("x-env").value});
+    else if (kind === "stdio") Object.assign(body, {command: $("x-command").value, args: $("x-args").value, env: $("x-env").value});
+    else Object.assign(body, {url: $("x-url").value.trim(), headers: $("x-headers").value, client_id: $("x-client-id").value.trim(),
+                              client_secret: $("x-client-secret").value, callback_port: $("x-callback").value.trim()});
+    try { const job = await api("jobs", {method: "POST", body}); modal.close(); showJob(job, () => loadMcp()); }
+    catch (e) { alert(e.message); }
+  };
+}
+
+async function mcpLogin(name) {
+  try { const job = await api("jobs", {method: "POST", body: {action: "mcp-login", name}}); showJob(job, () => loadMcp(true)); }
+  catch (e) { alert(e.message); }
 }
 
 async function configureMcp(name) {
@@ -1069,6 +1157,7 @@ document.addEventListener("click", event => {
   else if (b.dataset.job === "chat") openChat(b.dataset.provider);
   else if (b.dataset.job) providerJob(b.dataset.job, b.dataset.provider);
   else if (b.dataset.agentAction) agentAction(b.dataset.agent, b.dataset.agentAction);
+  else if (b.dataset.mcpLogin) mcpLogin(b.dataset.mcpLogin);
   else if (b.dataset.mcpLogs) mcpLogs(b.dataset.mcpLogs);
   else if (b.dataset.mcpConfig) configureMcp(b.dataset.mcpConfig);
   else if (b.dataset.mcpAction) mcpAction(b.dataset.mcp, b.dataset.mcpAction);

@@ -1,0 +1,17 @@
+preset: desktop-commander
+label: Desktop Commander
+category: Local files and code
+vendor: Community (wonderwhy-er)
+popularity: High
+description: Terminal commands, long-running processes and surgical file edits on this machine.
+purpose: Running builds, managing dev servers and making diff edits.
+risk_level: critical
+risks: Full arbitrary code execution as the dev user. Its folder limit covers file tools only; shell commands can reach anything the dev user can.
+access: A full shell and filesystem access as the dev user.
+safe_defaults: Nothing extra is granted beyond the dev user. Its telemetry is on by default; ask it once to set telemetryEnabled to false (its set_config_value tool). Claude Code already has its own shell tool with permission prompts, so add this only if you need its process management. Treat it like giving the agent a terminal.
+confirm: Desktop Commander lets the agent run any command as the dev user, outside Claude Code's permission prompts.
+docs: https://github.com/wonderwhy-er/DesktopCommanderMCP
+fields: []
+config:
+  command: npx
+  args: ["-y", "@wonderwhy-er/desktop-commander@latest"]

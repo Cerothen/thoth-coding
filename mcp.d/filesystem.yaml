@@ -1,0 +1,20 @@
+preset: filesystem
+label: Filesystem
+category: Local files and code
+vendor: Official reference (modelcontextprotocol)
+popularity: Very high
+description: Scoped read, write, edit and search of the folders you list, and nothing outside them.
+purpose: Editing project files, reading logs and managing files on this machine.
+risk_level: moderate
+risks: Accidental overwrites or deletes inside the allowed folders, and reading secrets (.env files, keys) that sit in them.
+access: The dev user's own file permissions, limited to the folders listed below.
+safe_defaults: Only the folders you list are reachable. Keep secrets out of them, and keep the folders under git so changes can be undone.
+docs: https://github.com/modelcontextprotocol/servers/tree/main/src/filesystem
+fields:
+  - {key: dir1, label: Allowed folder, type: path, required: true, default: "{{HOME}}/projects",
+     help: "Absolute path. Claude Code can read and write everything under it."}
+  - {key: dir2, label: Second allowed folder (optional), type: path}
+  - {key: dir3, label: Third allowed folder (optional), type: path}
+config:
+  command: npx
+  args: ["-y", "@modelcontextprotocol/server-filesystem", "{{dir1}}", "{{dir2}}", "{{dir3}}"]

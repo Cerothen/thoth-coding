@@ -1,0 +1,17 @@
+preset: gcloud
+label: Google Cloud CLI (gcloud-mcp)
+category: Cloud
+vendor: Official (Google Cloud)
+popularity: High
+description: Runs gcloud commands for Cloud Run, GKE, Compute Engine, Logging and the rest of Google Cloud.
+purpose: Inspecting workloads and logs, and managing cloud resources.
+risk_level: high
+risks: Destructive infrastructure changes and exposure of data in logs, with whatever rights the gcloud login has.
+access: The gcloud CLI's own login on this machine (as the dev user).
+safe_defaults: Log gcloud in as a service account that only has viewer roles (roles/viewer, roles/logging.viewer); the server can do no more than that account.
+requires: The gcloud CLI installed and logged in as the dev user (gcloud auth login, or gcloud auth activate-service-account --key-file=...).
+docs: https://github.com/googleapis/gcloud-mcp
+fields: []
+config:
+  command: npx
+  args: ["-y", "@google-cloud/gcloud-mcp"]

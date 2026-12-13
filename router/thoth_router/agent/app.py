@@ -208,26 +208,11 @@ def create_app(paths: Paths | None = None, password_check=check_password) -> Fas
 
         if action == "mcp-add":
             name = str(body.get("name", "")).strip()
-            if not mcp.NAME_RE.match(name):
-                raise HTTPException(status_code=400, detail="name: letters, digits, dot, dash, underscore")
-            args = ["mcp", "add", "--scope", "user"]
-            for line in str(body.get("env", "")).splitlines():
-                if line.strip():
-                    if "=" not in line:
-                        raise HTTPException(status_code=400, detail="environment lines must be KEY=value")
-                    args += ["-e", line.strip()]
-            url = str(body.get("url", "")).strip()
-            if url:
-                if urlsplit(url).scheme not in ("http", "https"):
-                    raise HTTPException(status_code=400, detail="URL must start with http:// or https://")
-                transport = "sse" if body.get("transport") == "sse" else "http"
-                args += ["--transport", transport, name, url]
-            else:
-                command = shlex.split(str(body.get("command", "")))
-                if not command:
-                    raise HTTPException(status_code=400, detail="give a command or a URL")
-                args += [name, "--", *command]
-            return f"Add MCP server {name}", mcp.claude_command(mcp.dev_user(paths), args)
+            return f"Add MCP server {name}", mcp_call(mcp.custom_job, body)
+
+        if action == "mcp-login":
+            name = str(body.get("name", "")).strip()
+            return f"Sign in to MCP server {name}", mcp_call(mcp.login_job, name)
 
         if action == "expose":
             service, mode = str(body.get("service", "")), str(body.get("mode", ""))
@@ -369,8 +354,9 @@ def create_app(paths: Paths | None = None, password_check=check_password) -> Fas
     async def mcp_catalog(request: Request):
         whoami(request)
         presets = await run_in_threadpool(mcp.load_presets, paths)
-        return {"presets": [{k: spec.get(k) for k in ("preset", "label", "description", "fields", "install")}
-                            for spec in presets.values()]}
+        shown = ("preset", "label", "category", "vendor", "popularity", "description", "purpose", "risk_level",
+                 "risks", "access", "safe_defaults", "setup", "docs", "confirm", "auth", "fields", "install", "requires")
+        return {"presets": [{k: spec.get(k) for k in shown} for spec in presets.values()]}
 
     @app.get("/mcp/{name}/config")
     async def mcp_get_config(name: str, request: Request):

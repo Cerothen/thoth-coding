@@ -365,3 +365,21 @@ def test_copilot_paid_backs_up_claude_and_free_only_takes_role_aliases(admin, th
     review = [t["model"] for t in routes["thoth-review"]["targets"]]
     assert review[-2:] == ["copilot/claude-opus-5.5", "copilot/fusion-standard"]
     assert routes["copilot"]["targets"][0]["model"] == "copilot/claude-opus-5.5"
+
+
+def test_thoth_mcp_cli_shows_and_adds_presets(thoth_dirs, monkeypatch, capsys):
+    from thoth_router.agent import mcp
+    cli.main(["mcp", "show", "stripe"])
+    shown = capsys.readouterr().out
+    assert "Concerns:" in shown and "Live-mode keys are refused" in shown and "api_key" in shown
+    calls = {}
+
+    def fake_job(paths, preset, name, values):
+        calls.update(preset=preset, name=name, values=values)
+        return ["true"]
+    monkeypatch.setattr(mcp, "preset_job", fake_job)
+    monkeypatch.setattr(cli.subprocess, "run", lambda argv, check=False: type("R", (), {"returncode": 0})())
+    cli.main(["mcp", "add", "docker", "--name", "docker-ro", "--yes", "--confirm-risk", "--set", "read_only=true"])
+    assert calls == {"preset": "docker", "name": "docker-ro", "values": {"read_only": "true", "confirm_risk": "yes"}}
+    with pytest.raises(SystemExit):
+        cli.main(["mcp", "add", "no-such-preset", "--yes"])

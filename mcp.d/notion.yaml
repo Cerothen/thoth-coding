@@ -1,0 +1,23 @@
+preset: notion
+label: Notion
+category: Productivity and knowledge
+vendor: Official (Notion)
+popularity: High
+description: Search, read and create Notion pages and databases.
+purpose: Finding runbooks and docs, writing RFCs and querying trackers.
+risk_level: moderate
+risks: Prompt injection from shared external pages; confidential pages if the integration is shared too widely.
+access: A Notion internal integration secret, shared only with chosen pages.
+safe_defaults: An internal integration sees only the pages you explicitly share with it (page menu > Connections). Give it Read content only unless it must write.
+setup: |
+  1. notion.so/profile/integrations > New integration (Internal). Capabilities: Read content only, unless it must write.
+  2. Copy the Internal Integration Secret (ntn_...).
+  3. On each page or database it may use: ... menu > Connections > add the integration.
+docs: https://github.com/makenotion/notion-mcp-server
+fields:
+  - {key: token, label: Integration secret, secret: true, required: true}
+config:
+  command: npx
+  args: ["-y", "@notionhq/notion-mcp-server"]
+  env:
+    NOTION_TOKEN: "{{token}}"

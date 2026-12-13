@@ -1,0 +1,30 @@
+preset: kubernetes
+label: Kubernetes
+category: Infrastructure
+vendor: Community (containers / Red Hat)
+popularity: High
+description: Pods, logs, events, deployments and Helm releases on the cluster your kubeconfig points at.
+purpose: Debugging crash loops, reading logs and checking deployments.
+risk_level: critical
+risks: Cluster takeover through exec or privileged workloads if write access is exposed.
+access: A kubeconfig. Best practice is a service account bound to a read-only ClusterRole (view).
+safe_defaults: read_only and disable_destructive are on. These are guardrails; the kubeconfig's RBAC is the real limit, so bind it to the built-in view ClusterRole.
+setup: |
+  Read-only service account:
+  kubectl create serviceaccount thoth-mcp -n kube-system
+  kubectl create clusterrolebinding thoth-mcp-view --clusterrole=view --serviceaccount=kube-system:thoth-mcp
+  kubectl create token thoth-mcp -n kube-system --duration=720h   (put this token in a kubeconfig for the dev user)
+docs: https://github.com/containers/kubernetes-mcp-server
+fields:
+  - {key: kubeconfig, label: Kubeconfig file, type: path, required: true, default: "{{HOME}}/.kube/config"}
+  - {key: read_only, label: Read-only, type: bool, default: true}
+files:
+  - path: "{{HOME}}/.config/thoth-mcp/{{NAME}}.toml"
+    content: |
+      # Written by thoth for the {{NAME}} MCP server.
+      kubeconfig = "{{kubeconfig}}"
+      read_only = {{read_only}}
+      disable_destructive = true
+config:
+  command: npx
+  args: ["-y", "kubernetes-mcp-server@latest", "--config", "{{HOME}}/.config/thoth-mcp/{{NAME}}.toml"]

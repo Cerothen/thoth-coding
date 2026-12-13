@@ -1,0 +1,29 @@
+preset: bigquery
+label: Google Cloud BigQuery (official remote server)
+category: Cloud
+vendor: Official (Google Cloud)
+popularity: High
+description: Query and explore BigQuery datasets through Google's managed MCP server.
+purpose: Querying analytics data and inspecting schemas.
+risk_level: high
+risks: Runaway query costs, and personal data in rows returned to the model.
+access: A Google identity with MCP Tool User, BigQuery Job User and BigQuery Data Viewer on the project.
+safe_defaults: Sign in as a dedicated identity that only has roles/mcp.toolUser, roles/bigquery.jobUser and roles/bigquery.dataViewer (read-only data). Set a per-user query quota in the project to cap cost.
+auth: oauth
+setup: |
+  1. In the project, grant the identity roles/mcp.toolUser, roles/bigquery.jobUser and roles/bigquery.dataViewer.
+  2. Create an OAuth client (Google Auth Platform > Clients), or leave it empty to try Claude Code's automatic registration.
+  3. Add, then use Sign in on the MCP tab.
+docs: https://docs.cloud.google.com/bigquery/docs/use-bigquery-mcp
+oauth_client_secret_field: client_secret
+fields:
+  - {key: client_id, label: OAuth client ID (optional), type: text}
+  - {key: client_secret, label: OAuth client secret (optional), secret: true}
+  - {key: callback_port, label: Callback port (optional), type: text, placeholder: "8765"}
+config:
+  type: http
+  url: https://bigquery.googleapis.com/mcp
+  oauth:
+    clientId: "{{client_id}}"
+    callbackPort: "{{callback_port}}"
+    scopes: https://www.googleapis.com/auth/bigquery

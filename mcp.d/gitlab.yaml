@@ -1,0 +1,25 @@
+preset: gitlab
+label: GitLab (official server)
+category: Code hosting
+vendor: Official (GitLab)
+popularity: High
+description: Merge requests, issues, pipelines, files and wiki on gitlab.com or your own GitLab (19.5 or newer).
+purpose: Reviewing merge requests, triaging issues and reading pipelines.
+risk_level: high
+risks: Prompt injection through external merge requests or issues; accidental pipeline triggers or branch changes.
+access: A fine-grained personal access token with the MCP tool resource (Execute) plus the resources each tool needs, or OAuth with the mcp scope.
+safe_defaults: GitLab checks every tool against the token's permissions, so give the token read permissions only unless you want writes. Leave the token empty to sign in with OAuth instead.
+setup: |
+  1. GitLab > Preferences > Access tokens > Add new token > Fine-grained.
+  2. Add the MCP tool resource with Execute, then read permissions on Merge requests, Issues, Pipelines and Repository.
+  3. Legacy, project and group tokens are refused by the MCP endpoint.
+docs: https://docs.gitlab.com/user/gitlab_duo/model_context_protocol/mcp_server/
+fields:
+  - {key: host, label: GitLab address, type: text, required: true, default: "https://gitlab.com"}
+  - {key: token, label: Fine-grained access token (optional), secret: true,
+     help: "Empty: sign in with OAuth after adding."}
+config:
+  type: http
+  url: "{{host}}/api/v4/mcp"
+  headers:
+    Authorization: "Bearer {{token}}"

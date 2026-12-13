@@ -48,9 +48,22 @@ the rest on `--bind`. `thoth expose <service> all|local|default` (or the service
 Hub popup) changes one service and restarts it. Ollama has no authentication.
 
 MCP servers: the Hub's MCP panel manages the dev user's Claude Code MCP
-servers (`claude mcp ...` under the hood). Presets in `mcp.d/` add GitHub,
-Gitea, Forgejo/Codeberg or Context7 with just a URL and token; add one per
-account (e.g. `gitea-work`, `gitea-home`). Disabled servers are kept in
+servers (`claude mcp ...` under the hood). The catalog (`mcp.d/`, 30+ presets:
+local files and Git, Fetch, Memory, browsers, GitHub/GitLab/Gitea/Forgejo,
+cloud (AWS, Azure, Google, Cloudflare, Microsoft admin), Kubernetes, Docker,
+Terraform, databases, Supabase, Jira/Confluence, Linear, Figma, Notion, Slack,
+Sentry, Datadog, Grafana, Stripe) shows each one's risk level, concerns, the
+access it needs and how to create its credentials, and starts from safe
+defaults (read-only modes, scoped tokens, live Stripe keys refused, Docker
+through a GET-only socket proxy, Fetch's internal-address guard kept on).
+Critical ones need an explicit confirmation. Add one per account (e.g.
+`gitea-work`, `gitea-home`). Any other server: Custom (a command, an npx/uvx
+package or a URL, with env, headers and an optional OAuth client). Remote
+servers without a token sign in with OAuth: Sign in on the row (or
+`thoth mcp login <name>`), open the link, and paste the localhost address back
+if the browser cannot load it. Secrets reach Claude Code through private
+files, never a command line. CLI: `thoth mcp catalog|show|add|add-custom|login`.
+Disabled servers are kept in
 `/etc/thoth/mcp-disabled.json`. Logs come from each session's
 `~/.cache/claude-cli-nodejs/*/mcp-logs-<server>/`.
 

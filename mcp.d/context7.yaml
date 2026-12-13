@@ -1,8 +1,17 @@
 preset: context7
 label: Context7 (library docs)
-description: Up-to-date library documentation. An API key raises the rate limit (optional).
+category: Knowledge and docs
+vendor: Official (Upstash)
+popularity: Very high
+description: Live, version-specific library documentation and code examples on demand.
+purpose: Stopping made-up APIs on fast-moving frameworks and SDKs.
+risk_level: low
+risks: Read-only documentation lookup; your queries name the libraries you use.
+access: Outbound HTTPS only. A free API key raises the rate limit.
+safe_defaults: thoth installs it by default. Add another copy here only to use an API key.
+docs: https://github.com/upstash/context7
 fields:
-  - {key: api_key, label: API key (optional), secret: true, required: false}
+  - {key: api_key, label: API key (optional), secret: true, required: false, help: "context7.com/dashboard"}
 config:
   command: npx
   args: ["-y", "@upstash/context7-mcp", "--api-key", "{{api_key}}"]

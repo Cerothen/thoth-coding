@@ -1,0 +1,29 @@
+preset: stripe
+label: Stripe (official remote server)
+category: Payments
+vendor: Official (Stripe)
+popularity: Moderate to high
+description: Customers, subscriptions, invoices, refunds and Stripe docs.
+purpose: Inspecting billing data and testing integrations during development.
+risk_level: critical
+risks: Real money - refunds, payouts and customer data if connected to live mode.
+access: A Stripe agent API key (or OAuth). Full secret keys stop working for MCP on January 11, 2027.
+safe_defaults: Live-mode keys are refused unless you tick the live-mode box; use a sandbox agent key. Refunds and money movement still ask for human confirmation in the Stripe Dashboard.
+confirm: Stripe tools can move money and read customer payment data.
+setup: |
+  Stripe Dashboard (sandbox) > Developers > API keys > Create agent key, with only the permissions the agent needs.
+  Leave the key empty to sign in with OAuth instead (sessions last 14 days).
+docs: https://docs.stripe.com/mcp
+fields:
+  - key: api_key
+    label: Agent API key (optional)
+    secret: true
+    reject:
+      - {pattern: "^sk_live_", message: "A full live secret key gives unrestricted access to real money; use a restricted agent key."}
+      - {pattern: "_live_", unless: allow_live, message: "That is a live-mode key. Use a sandbox key, or tick 'Allow live mode'."}
+  - {key: allow_live, label: Allow live mode, type: bool, default: false}
+config:
+  type: http
+  url: https://mcp.stripe.com
+  headers:
+    Authorization: "Bearer {{api_key}}"

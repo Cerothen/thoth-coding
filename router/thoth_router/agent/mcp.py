@@ -13,6 +13,7 @@ import json
 import os
 import pwd
 import re
+import shlex
 import subprocess
 import time
 from pathlib import Path
@@ -21,7 +22,7 @@ from typing import Any
 from ..admin.paths import Paths, read_env_file
 from .services import MASK
 
-NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
+NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 CHECK_DIR = ".thoth-mcp-check"  # a folder trusted only for the health check
 
 
@@ -194,7 +195,20 @@ def remove_disabled(paths: Paths, name: str) -> bool:
     return False
 
 
-# ---------- presets (mcp.d/*.yaml): GitHub, Gitea, Forgejo, ... ----------
+# ---------- presets (mcp.d/*.yaml) and custom servers ----------
+#
+# A preset describes one integration: what it is, its risks, the access it
+# needs, the fields the person fills in, and the Claude Code config built
+# from them. Placeholders: {{field}}, {{HOME}} (dev user's home), {{NAME}}
+# (the server's name), {{THOTH_HOME}}, and {{basic:user_field,secret_field}}
+# for an HTTP Basic credential. An args item may be {if: field, then: [...],
+# else: [...]} to add flags only when a yes/no field is on (or a text field
+# is filled in). Optional fields left empty drop their env/header entry,
+# their URL query parameter, or their flag and value from args.
+
+RISK_LEVELS = ("low", "moderate", "high", "critical")
+_TRUE = {"1", "true", "yes", "on"}
+
 
 def load_presets(paths: Paths) -> dict[str, dict[str, Any]]:
     import yaml
@@ -205,71 +219,275 @@ def load_presets(paths: Paths) -> dict[str, dict[str, Any]]:
     return presets
 
 
-def render_preset(spec: dict[str, Any], values: dict[str, str], home: Path) -> dict[str, Any]:
-    """The preset's config with {{field}} filled in. Optional fields left empty
-    drop their env/header entry, or their flag and value from args."""
+def stable_thoth_home(paths: Paths) -> Path:
+    """Configs outlive a release, so point them at the `current` link, not a version folder."""
+    current = Path("/opt/thoth/app/current")
+    return current if current.exists() else paths.home
+
+
+def _is_on(value: str) -> bool:
+    return str(value).strip().lower() in _TRUE
+
+
+def _field_values(spec: dict[str, Any], values: dict[str, str]) -> dict[str, str]:
+    """Fills defaults, normalizes yes/no fields, and checks required, choice and reject rules."""
+    filled: dict[str, str] = {}
     for field in spec.get("fields", []):
-        if field.get("required") and not str(values.get(field["key"], "")).strip():
+        key, kind = field["key"], field.get("type", "secret" if field.get("secret") else "text")
+        raw = values.get(key)
+        value = str(raw).strip() if raw is not None else ""
+        if not value and field.get("default") is not None:
+            value = str(field["default"])
+        if kind == "bool":
+            value = "true" if _is_on(value) else "false"
+        if kind == "choice" and value and value not in [str(o["value"]) for o in field.get("options", [])]:
+            raise McpError(400, f"{field['label']}: choose one of the listed options")
+        if field.get("required") and not value:
             raise McpError(400, f"{field['label']} is required")
-    filled = {f["key"]: str(values.get(f["key"], "")).strip() for f in spec.get("fields", [])}
-    filled["HOME"] = str(home)
+        filled[key] = value
+    for field in spec.get("fields", []):
+        for rule in field.get("reject", []):
+            unless = rule.get("unless")
+            if filled.get(field["key"]) and re.search(rule["pattern"], filled[field["key"]]) \
+                    and not (unless and _is_on(filled.get(unless, ""))):
+                raise McpError(400, rule["message"])
+    if spec.get("confirm") and not _is_on(values.get("confirm_risk", "")):
+        raise McpError(400, "This integration needs you to confirm its risk first: " + spec["confirm"])
+    return filled
+
+
+def _clean_url(url: str) -> str:
+    """Drops query parameters whose value was left empty."""
+    from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+    parts = urlsplit(url)
+    if not parts.query:
+        return url
+    kept = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True) if v != ""]
+    return urlunsplit(parts._replace(query=urlencode(kept, safe=",:/")))
+
+
+def render_preset(spec: dict[str, Any], values: dict[str, str], home: Path, name: str = "",
+                  thoth_home: Path | None = None) -> dict[str, Any]:
+    """The preset's Claude Code config with every placeholder filled in."""
+    import base64
+    filled = _field_values(spec, values)
+    names = {**filled, "HOME": str(home), "NAME": name or spec["preset"],
+             "THOTH_HOME": str(thoth_home or "/opt/thoth/app/current")}
+
+    def basic(match: re.Match) -> str:
+        user, secret = filled.get(match.group(1), ""), filled.get(match.group(2), "")
+        return base64.b64encode(f"{user}:{secret}".encode()).decode() if user and secret else ""
 
     def fill(text: str) -> str:
-        for key, value in filled.items():
+        text = re.sub(r"\{\{basic:(\w+),(\w+)\}\}", basic, str(text))
+        for key, value in names.items():
             text = text.replace("{{" + key + "}}", value)
         return text
+
+    def expand_args(items: list[Any]) -> list[str]:
+        out: list[str] = []
+        for item in items:
+            if isinstance(item, dict):
+                chosen = item.get("then", []) if filled.get(item["if"], "") not in ("", "false") else item.get("else", [])
+                out += expand_args(chosen)
+                continue
+            value = fill(item)
+            if not value and out and out[-1].startswith("-"):
+                out.pop()  # empty optional value: drop its flag too
+                continue
+            if value or not str(item):
+                out.append(value)
+        return out
 
     config = json.loads(json.dumps(spec["config"]))
     for section in ("env", "headers"):
         if isinstance(config.get(section), dict):
-            config[section] = {k: fill(v) for k, v in config[section].items()
-                               if fill(v).strip() and not fill(v).strip().endswith(("Bearer", "Bearer "))}
+            entries = {k: fill(v).strip() for k, v in config[section].items()}
+            config[section] = {k: v for k, v in entries.items() if v and v not in ("Bearer", "Basic")}
+            if not config[section]:
+                del config[section]
     if "url" in config:
-        config["url"] = fill(config["url"])
+        config["url"] = _clean_url(fill(config["url"]))
     if "command" in config:
         config["command"] = fill(config["command"])
-    args = []
-    for arg in config.get("args", []):
-        value = fill(arg)
-        if not value and args and args[-1].startswith("-"):
-            args.pop()  # empty optional value: drop its flag too
-            continue
-        args.append(value)
     if "args" in config:
-        config["args"] = args
+        config["args"] = expand_args(config["args"])
+    if isinstance(config.get("oauth"), dict):
+        oauth = {k: fill(v) for k, v in config["oauth"].items()}
+        oauth = {k: v for k, v in oauth.items() if v}
+        if "callbackPort" in oauth:
+            oauth["callbackPort"] = int(oauth["callbackPort"])
+        if oauth:
+            config["oauth"] = oauth
+        else:
+            del config["oauth"]
     return config
 
 
-def preset_job(paths: Paths, preset: str, name: str, values: dict[str, str]) -> list[str]:
-    """argv for a Hub job: install the server's binary if the preset needs one,
-    then register it. The config (with its token) goes through a private file
-    read on stdin, never on a command line, and the file is removed after."""
+def render_files(spec: dict[str, Any], values: dict[str, str], home: Path, name: str) -> list[tuple[str, str]]:
+    """Extra private files a preset writes (a kubeconfig-style TOML, ...): (path, content)."""
+    filled = _field_values(spec, values)
+    names = {**filled, "HOME": str(home), "NAME": name}
+    files = []
+    for folder in spec.get("dirs", []):  # folders the server expects to exist
+        for key, value in names.items():
+            folder = folder.replace("{{" + key + "}}", value)
+        files.append((folder.rstrip("/") + "/", ""))
+    for entry in spec.get("files", []):
+        path, content = entry["path"], entry["content"]
+        for key, value in names.items():
+            path = path.replace("{{" + key + "}}", value)
+            content = content.replace("{{" + key + "}}", value)
+        files.append((path, content))
+    return files
+
+
+def _user_env(user: str) -> list[str]:
+    home = _home(user)
+    return ["runuser", "-u", user, "--", "env", "-i", "LANG=C.UTF-8", f"HOME={home}", f"USER={user}",
+            "PATH=" + f"{home}/go/bin:{home}/.local/bin:/usr/local/bin:/usr/bin:/bin"]
+
+
+def _private_file(user: str, content: str, suffix: str = ".json") -> Path:
     import secrets as pysecrets
+    home = _home(user)
+    entry = pwd.getpwnam(user)
+    pending = home / ".cache" / f"thoth-mcp-{pysecrets.token_hex(6)}{suffix}"
+    pending.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(pending, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w") as handle:
+        handle.write(content)
+    os.chown(pending, entry.pw_uid, entry.pw_gid)
+    return pending
+
+
+def add_job(paths: Paths, name: str, config: dict[str, Any], install: str = "",
+            files: list[tuple[str, str]] | None = None, client_secret: str = "", replace: bool = False) -> list[str]:
+    """argv for a Hub job (or the CLI) that installs what the server needs and
+    registers it. The config, tokens and files go through private files read
+    by the job, never on a command line, and are removed after."""
+    if not NAME_RE.match(name):
+        raise McpError(400, "name: letters, digits, dash and underscore (Claude Code's rule)")
+    user = dev_user(paths)
+    home = _home(user)
+    pending = _private_file(user, json.dumps(config))
+    cleanup = [str(pending)]
+    steps = []
+    for path, content in files or []:
+        if not path.startswith(str(home) + "/") or "/../" in path:
+            raise McpError(400, f"preset files must live in the dev user's home, not {path}")
+        if path.endswith("/"):
+            steps.append(f"mkdir -p {shlex.quote(path)}")
+            continue
+        source = _private_file(user, content, ".tmp")
+        cleanup.append(str(source))
+        steps.append(f"install -D -m 600 {shlex.quote(str(source))} {shlex.quote(path)}")
+    secret_file = ""
+    if client_secret:
+        secret_file = str(_private_file(user, client_secret, ".secret"))
+        cleanup.append(secret_file)
+    steps.insert(0, "trap 'rm -f " + " ".join(shlex.quote(c) for c in cleanup) + "' EXIT")
+    if install:
+        steps.append(f"echo {shlex.quote('Installing: ' + install)}")
+        steps.append(f'("$HOME/.local/bin/mise" exec go -- {install} || {install})')
+    if replace:
+        steps.append(f"claude mcp remove {name} --scope user >/dev/null 2>&1 || true")
+    add = f"claude mcp add-json {name} - --scope user < {shlex.quote(str(pending))}"
+    if secret_file:
+        add = f'MCP_CLIENT_SECRET="$(cat {shlex.quote(secret_file)})" claude mcp add-json {name} - --scope user --client-secret < {shlex.quote(str(pending))}'
+    steps.append(add)
+    if config.get("type") in ("http", "sse") and "Authorization" not in (config.get("headers") or {}):
+        steps.append(f'echo "Added {name}. It signs in with OAuth: use Sign in on the Hub\'s MCP tab, or run: thoth mcp login {name}"')
+    else:
+        steps.append(f'echo "Added {name}. New Claude Code sessions will load it."')
+    return [*_user_env(user), "bash", "-c", "set -e; " + "; ".join(steps)]
+
+
+def preset_job(paths: Paths, preset: str, name: str, values: dict[str, str]) -> list[str]:
     spec = load_presets(paths).get(preset)
     if not spec:
         raise McpError(400, f"unknown preset {preset}")
     if not NAME_RE.match(name):
-        raise McpError(400, "name: letters, digits, dot, dash, underscore")
-    user = dev_user(paths)
-    home = _home(user)
-    config = render_preset(spec, values, home)
-    entry = pwd.getpwnam(user)
-    pending = home / ".cache" / f"thoth-mcp-{pysecrets.token_hex(6)}.json"
-    pending.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(pending, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(fd, "w") as handle:
-        handle.write(json.dumps(config))
-    os.chown(pending, entry.pw_uid, entry.pw_gid)
-    steps = [f"trap 'rm -f {pending}' EXIT"]
-    if spec.get("install"):
-        install = spec["install"]
-        steps.append(f'echo "Installing: {install}"')
-        steps.append(f'("$HOME/.local/bin/mise" exec go -- {install} || {install})')
-    steps.append(f'claude mcp add-json {name} - --scope user < {pending}')
-    steps.append(f'echo "Added {name}. New Claude Code sessions will load it."')
-    script = "set -e; " + "; ".join(steps)
-    return ["runuser", "-u", user, "--", "env", "-i", "LANG=C.UTF-8", f"HOME={home}", f"USER={user}",
-            "PATH=" + f"{home}/go/bin:{home}/.local/bin:/usr/local/bin:/usr/bin:/bin", "bash", "-c", script]
+        raise McpError(400, "name: letters, digits, dash and underscore (Claude Code's rule)")
+    home = _home(dev_user(paths))
+    config = render_preset(spec, values, home, name, stable_thoth_home(paths))
+    files = render_files(spec, values, home, name)
+    secret_field = spec.get("oauth_client_secret_field", "")
+    client_secret = str(values.get(secret_field, "")).strip() if secret_field else ""
+    return add_job(paths, name, config, spec.get("install", ""), files, client_secret)
+
+
+def _key_values(text: str, separator: str, what: str) -> dict[str, str]:
+    pairs = {}
+    for line in str(text or "").splitlines():
+        if not line.strip():
+            continue
+        if separator not in line:
+            raise McpError(400, f"{what} lines must look like KEY{separator}value")
+        key, value = line.split(separator, 1)
+        if not key.strip():
+            raise McpError(400, f"{what} lines need a name before '{separator.strip()}'")
+        pairs[key.strip()] = value.strip()
+    return pairs
+
+
+def custom_config(body: dict[str, Any]) -> dict[str, Any]:
+    """A server that is not in the catalog: a command, an npx/uvx package, or a remote URL."""
+    from urllib.parse import urlsplit
+    kind = str(body.get("kind") or ("http" if body.get("url") else "stdio"))
+    env = _key_values(body.get("env", ""), "=", "Environment")
+    extra_args = shlex.split(str(body.get("args", "")))
+    if kind in ("http", "sse"):
+        url = str(body.get("url", "")).strip()
+        if urlsplit(url).scheme not in ("http", "https") or not urlsplit(url).netloc:
+            raise McpError(400, "URL must start with http:// or https://")
+        config: dict[str, Any] = {"type": kind, "url": url}
+        headers = _key_values(body.get("headers", ""), ":", "Header")
+        if headers:
+            config["headers"] = headers
+        oauth = {}
+        if str(body.get("client_id", "")).strip():
+            oauth["clientId"] = str(body["client_id"]).strip()
+        if str(body.get("callback_port", "")).strip():
+            port = str(body["callback_port"]).strip()
+            if not port.isdigit() or not 1024 <= int(port) <= 65535:
+                raise McpError(400, "callback port: a number from 1024 to 65535")
+            oauth["callbackPort"] = int(port)
+        if oauth:
+            config["oauth"] = oauth
+        return config
+    if kind in ("npx", "uvx"):
+        package = str(body.get("package", "")).strip()
+        if not re.match(r"^[A-Za-z0-9@][A-Za-z0-9@/._+:=<>~^-]*$", package):
+            raise McpError(400, "package: an npm or PyPI package name, optionally with @version")
+        command, args = ("npx", ["-y", package]) if kind == "npx" else ("uvx", [package])
+        config = {"type": "stdio", "command": command, "args": args + extra_args}
+    elif kind == "stdio":
+        command_line = shlex.split(str(body.get("command", "")))
+        if not command_line:
+            raise McpError(400, "give the command that starts the server")
+        config = {"type": "stdio", "command": command_line[0], "args": command_line[1:] + extra_args}
+    else:
+        raise McpError(400, "kind: stdio, npx, uvx, http or sse")
+    if env:
+        config["env"] = env
+    return config
+
+
+def custom_job(paths: Paths, body: dict[str, Any]) -> list[str]:
+    name = str(body.get("name", "")).strip()
+    if not NAME_RE.match(name):
+        raise McpError(400, "name: letters, digits, dash and underscore (Claude Code's rule)")
+    return add_job(paths, name, custom_config(body), client_secret=str(body.get("client_secret", "")).strip())
+
+
+def login_job(paths: Paths, name: str) -> list[str]:
+    """OAuth sign-in for a remote server. Claude Code prints a link; when the
+    browser ends on a localhost page that does not load, the address is pasted
+    back into the same prompt (the Hub job terminal takes input)."""
+    if not NAME_RE.match(name):
+        raise McpError(400, "bad MCP server name")
+    return claude_command(dev_user(paths), ["mcp", "login", name])
 
 
 def current_config(paths: Paths, name: str) -> tuple[dict[str, Any], bool]:

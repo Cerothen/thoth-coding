@@ -1,0 +1,46 @@
+preset: google-workspace
+label: Google Workspace (official remote servers)
+category: Productivity and knowledge
+vendor: Official (Google)
+popularity: High
+description: Gmail, Drive, Docs, Sheets, Slides, Calendar, Chat, Tasks or People - one server per service.
+purpose: Searching mail and files, drafting messages, scheduling and editing sheets.
+risk_level: high
+risks: Indirect prompt injection from incoming email or shared documents that tricks the agent into forwarding sensitive files.
+access: Your own Google OAuth client, signed in as you, with only the scopes you pin.
+safe_defaults: Add one server per service, and pin read-only scopes (for example https://www.googleapis.com/auth/gmail.readonly) so the token cannot send or delete.
+auth: oauth
+setup: |
+  1. Google Cloud console > Google Auth Platform > Clients > Create client, type Desktop app (or Web application with redirect URI http://localhost:<callback port>/callback).
+  2. Tick "Use this client for an AI-powered agent", and enable the API for the service you pick (for example Gmail API).
+  3. Paste the client ID and secret here, add, then use Sign in on the MCP tab.
+docs: https://developers.google.com/workspace/guides/configure-mcp-servers
+oauth_client_secret_field: client_secret
+fields:
+  - key: service
+    label: Service
+    type: choice
+    default: gmailmcp
+    options:
+      - {value: gmailmcp, label: Gmail}
+      - {value: drivemcp, label: Drive}
+      - {value: docsmcp, label: Docs}
+      - {value: sheetsmcp, label: Sheets}
+      - {value: slidesmcp, label: Slides}
+      - {value: calendarmcp, label: Calendar}
+      - {value: chatmcp, label: Chat}
+      - {value: tasksmcp, label: Tasks}
+      - {value: people, label: People (contacts)}
+  - {key: client_id, label: OAuth client ID, type: text, required: true}
+  - {key: client_secret, label: OAuth client secret, secret: true, required: true}
+  - {key: callback_port, label: Callback port, type: text, default: "8765",
+     help: "Must match the redirect URI registered on the client (http://localhost:PORT/callback)."}
+  - {key: scopes, label: Scopes (space-separated, optional), type: text,
+     placeholder: "https://www.googleapis.com/auth/gmail.readonly"}
+config:
+  type: http
+  url: "https://{{service}}.googleapis.com/mcp/v1"
+  oauth:
+    clientId: "{{client_id}}"
+    callbackPort: "{{callback_port}}"
+    scopes: "{{scopes}}"

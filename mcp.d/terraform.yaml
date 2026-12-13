@@ -1,0 +1,23 @@
+preset: terraform
+label: Terraform (HashiCorp)
+category: Infrastructure
+vendor: Official (HashiCorp)
+popularity: Moderate to high
+description: Accurate provider and module docs from the Terraform Registry, plus HCP Terraform / Terraform Enterprise workspaces when given a token.
+purpose: Looking up provider schemas and inspecting workspace runs.
+risk_level: moderate
+risks: Sensitive state outputs, or runs started with a write-capable token.
+access: Outbound HTTPS for the public registry; an HCP Terraform API token for private workspaces.
+safe_defaults: Operations that need approval stay off (ENABLE_TF_OPERATIONS=false). Without a token it only reads the public registry. Use a team token with read access for workspaces.
+docs: https://github.com/hashicorp/terraform-mcp-server
+install: go install github.com/hashicorp/terraform-mcp-server/cmd/terraform-mcp-server@latest
+fields:
+  - {key: address, label: HCP Terraform / TFE address (optional), type: text, placeholder: "https://app.terraform.io"}
+  - {key: token, label: API token (optional), secret: true}
+config:
+  command: "{{HOME}}/go/bin/terraform-mcp-server"
+  args: ["stdio"]
+  env:
+    TFE_ADDRESS: "{{address}}"
+    TFE_TOKEN: "{{token}}"
+    ENABLE_TF_OPERATIONS: "false"

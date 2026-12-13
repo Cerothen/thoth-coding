@@ -1,0 +1,31 @@
+preset: cloudflare
+label: Cloudflare (official remote servers)
+category: Cloud
+vendor: Official (Cloudflare)
+popularity: High
+description: The whole Cloudflare API (Workers, KV, D1, R2, DNS, Zero Trust), or just the documentation server.
+purpose: Deploying Workers, querying D1, managing DNS and reading analytics.
+risk_level: critical
+risks: DNS hijacking or misconfiguration, deleted R2 buckets or KV data, and firewall changes.
+access: A scoped Cloudflare API token, or an OAuth sign-in.
+safe_defaults: Use an API token limited to the zones and accounts it needs, with Read permissions only, unless you mean to make changes. The documentation server needs no credentials.
+confirm: The Cloudflare API server can change DNS, firewall rules and stored data with whatever the token allows.
+setup: |
+  dash.cloudflare.com > My Profile > API Tokens > Create Token > Custom token.
+  Pick Read permissions for the products you need, and limit Zone and Account resources.
+  Leave the token empty to sign in with OAuth after adding.
+docs: https://developers.cloudflare.com/agents/model-context-protocol/mcp-servers-for-cloudflare/
+fields:
+  - key: server
+    label: Server
+    type: choice
+    default: mcp.cloudflare.com
+    options:
+      - {value: mcp.cloudflare.com, label: Cloudflare API (everything)}
+      - {value: docs.mcp.cloudflare.com, label: Documentation only}
+  - {key: token, label: API token (optional), secret: true}
+config:
+  type: http
+  url: "https://{{server}}/mcp"
+  headers:
+    Authorization: "Bearer {{token}}"

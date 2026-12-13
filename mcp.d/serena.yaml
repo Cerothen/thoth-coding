@@ -1,0 +1,17 @@
+preset: serena
+label: Serena (semantic code tools)
+category: Local files and code
+vendor: Community (Oraios AI)
+popularity: High
+description: Symbol lookup, reference tracing and refactoring through language servers. thoth installs it by default; add a copy pinned to one project here.
+purpose: IDE-grade navigation and safe refactors in large codebases.
+risk_level: moderate
+risks: Its editing tools change files directly; without version control a bad refactor is hard to undo.
+access: Read/write of the project folder.
+safe_defaults: Pinned to the one project you name. Keep that project under git.
+docs: https://github.com/oraios/serena
+fields:
+  - {key: project, label: Project folder, type: path, required: true, placeholder: "/home/coder/projects/my-app"}
+config:
+  command: uvx
+  args: ["--from", "git+https://github.com/oraios/serena", "serena", "start-mcp-server", "--context", "ide-assistant", "--project", "{{project}}"]

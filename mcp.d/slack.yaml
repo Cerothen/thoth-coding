@@ -1,0 +1,31 @@
+preset: slack
+label: Slack (official remote server)
+category: Productivity and knowledge
+vendor: Official (Slack)
+popularity: Moderate to high
+description: Search messages, read channels and threads, and (if allowed) post.
+purpose: Searching engineering discussions and summarizing incident channels.
+risk_level: high
+risks: Cross-channel leaks (private channels summarized somewhere public) and prompt injection through messages.
+access: Your own Slack app's OAuth client, signed in as you, with the scopes you pin.
+safe_defaults: The scopes default to read-only (search and history, no chat:write). Add chat:write only if it should post.
+auth: oauth
+setup: |
+  1. api.slack.com/apps > Create New App (internal to your workspace). Note its client ID and secret.
+  2. OAuth and Permissions > Redirect URLs: http://localhost:<callback port>/callback.
+  3. Add, then use Sign in on the MCP tab.
+docs: https://docs.slack.dev/ai/slack-mcp-server/
+oauth_client_secret_field: client_secret
+fields:
+  - {key: client_id, label: App client ID, type: text, required: true}
+  - {key: client_secret, label: App client secret, secret: true, required: true}
+  - {key: callback_port, label: Callback port, type: text, default: "8766"}
+  - {key: scopes, label: Scopes, type: text,
+     default: "search:read.public search:read.private channels:history groups:history channels:read groups:read users:read"}
+config:
+  type: http
+  url: https://mcp.slack.com/mcp
+  oauth:
+    clientId: "{{client_id}}"
+    callbackPort: "{{callback_port}}"
+    scopes: "{{scopes}}"

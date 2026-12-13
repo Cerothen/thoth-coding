@@ -1,0 +1,34 @@
+preset: azure
+label: Azure MCP Server
+category: Cloud
+vendor: Official (Microsoft)
+popularity: High
+description: Storage, Cosmos DB, Monitor (KQL), Key Vault, AKS, App Service and more.
+purpose: Log queries, resource inspection and diagnosing app issues.
+risk_level: high
+risks: Reading secrets from Key Vault or App Configuration, or changing live resources.
+access: An Azure identity (az login, or a service principal) governed by Azure RBAC.
+safe_defaults: Read-only mode on (--read-only), telemetry off. Give the identity the Reader role only; add Key Vault access only if you need it.
+requires: Either the Azure CLI logged in as the dev user (az login), or a service principal below.
+setup: |
+  Service principal: az ad sp create-for-rbac --name thoth-mcp --role Reader --scopes /subscriptions/<id>
+  It prints appId (client ID), password (secret) and tenant.
+docs: https://github.com/microsoft/mcp/tree/main/servers/Azure.Mcp.Server
+fields:
+  - {key: read_only, label: Read-only, type: bool, default: true}
+  - {key: tenant_id, label: Tenant ID (service principal, optional), type: text}
+  - {key: client_id, label: Client ID (service principal, optional), type: text}
+  - {key: client_secret, label: Client secret (service principal, optional), secret: true}
+config:
+  command: npx
+  args:
+    - "-y"
+    - "@azure/mcp@latest"
+    - server
+    - start
+    - {if: read_only, then: ["--read-only"]}
+  env:
+    AZURE_MCP_COLLECT_TELEMETRY: "false"
+    AZURE_TENANT_ID: "{{tenant_id}}"
+    AZURE_CLIENT_ID: "{{client_id}}"
+    AZURE_CLIENT_SECRET: "{{client_secret}}"
