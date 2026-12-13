@@ -95,30 +95,52 @@ def _store_api_key(paths: Paths, name: str, key_file: str | None) -> None:
     write_private(paths.credentials_dir / f"{name}.key", key + "\n")
 
 
+def cookie_header_from(raw: str) -> str:
+    """Turns what the person pasted or exported into one Cookie header.
+
+    Accepts the Cookie request header (with or without "Cookie:"), a browser
+    extension's JSON export ([{name, value, domain}, ...]) or a JSON object
+    of name -> value. Since late 2026 Google refuses sessions that carry only
+    __Secure-1PSID/__Secure-1PSIDTS, so the whole header is kept.
+    """
+    text = raw.strip()
+    pairs: list[tuple[str, str]] = []
+    if text.startswith(("[", "{")):
+        data = json.loads(text)
+        if isinstance(data, dict) and isinstance(data.get("cookies"), str):
+            return cookie_header_from(data["cookies"])
+        if isinstance(data, list):
+            pairs = [(c.get("name", ""), c.get("value", "")) for c in data
+                     if "google." in str(c.get("domain", "google.com"))]
+        else:
+            legacy = {"secure_1psid": "__Secure-1PSID", "secure_1psidts": "__Secure-1PSIDTS"}
+            pairs = [(legacy.get(k, k), str(v)) for k, v in data.items() if k != "imported_at" and v]
+        text = "; ".join(f"{name}={value}" for name, value in pairs if name)
+    if text.lower().startswith("cookie:"):
+        text = text[len("cookie:"):].strip()
+    return " ".join(text.split())
+
+
 def _store_cookies(paths: Paths, name: str, cookie_file: str | None) -> None:
-    """Accepts a JSON file with __Secure-1PSID / __Secure-1PSIDTS (browser
-    export format or plain keys), or prompts for both values."""
+    """Stores the Cookie header of a signed-in gemini.google.com request."""
     if cookie_file:
-        raw = json.loads(open(cookie_file).read())
-        if isinstance(raw, list):  # browser extension export: [{name, value}, ...]
-            raw = {c.get("name"): c.get("value") for c in raw}
-        psid = raw.get("__Secure-1PSID") or raw.get("secure_1psid")
-        psidts = raw.get("__Secure-1PSIDTS") or raw.get("secure_1psidts", "")
+        header = cookie_header_from(open(cookie_file).read())
     elif sys.stdin.isatty():
-        print("Copy these from gemini.google.com (DevTools > Application > Cookies) while signed in.")
-        print("Typing and pasting are hidden; the length is shown after each one.")
-        psid = ""
-        while not psid:
-            psid = getpass.getpass("__Secure-1PSID: ").strip()
-            print(f"  received {len(psid)} characters" if psid else "  required; paste it again")
-        psidts = getpass.getpass("__Secure-1PSIDTS (Enter to skip): ").strip()
-        print(f"  received {len(psidts)} characters" if psidts else "  skipped")
+        print("While signed in to gemini.google.com, open DevTools > Network, reload, click the first")
+        print("request to gemini.google.com and copy the value of its 'cookie' request header.")
+        print("Pasting is hidden; the length is shown afterwards.")
+        header = ""
+        while "__Secure-1PSID=" not in header:
+            header = cookie_header_from(getpass.getpass("Cookie header: "))
+            if "__Secure-1PSID=" not in header:
+                print(f"  received {len(header)} characters, but no __Secure-1PSID; copy the whole header again")
+        print(f"  received {len(header)} characters")
     else:
-        raise AdminError("no cookies given", "pass --cookie-file <path>")
-    if not psid:
-        raise AdminError("__Secure-1PSID is required")
-    payload = {"secure_1psid": psid, "secure_1psidts": psidts,
-               "imported_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+        raise AdminError("no cookies given", "pass --cookie-file <path> (the Cookie header, or a JSON cookie export)")
+    if "__Secure-1PSID=" not in header:
+        raise AdminError("the cookies must include __Secure-1PSID",
+                         "copy the whole 'cookie' request header from a signed-in gemini.google.com tab")
+    payload = {"cookies": header, "imported_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
     write_private(paths.credentials_dir / f"{name}.cookies.json", json.dumps(payload))
 
 
@@ -252,10 +274,10 @@ def cmd_toggle(paths: Paths, args, enabled: bool) -> None:
     providers = load_providers(paths)
     find(providers, args.name).enabled = enabled
     if not enabled:
+        # Disabling is undone by enabling, so it only warns.
         orphans = _orphaned_aliases(paths, providers)
-        if orphans and not args.force:
-            raise AdminError(f"disabling {args.name} leaves these aliases with no target: {', '.join(orphans)}",
-                             "pass --force to do it anyway")
+        if orphans:
+            print(f"warning: until {args.name} is enabled again, these aliases have no target: {', '.join(orphans)}")
     backup(paths, f"{'enable' if enabled else 'disable'}-{args.name}")
     save_providers(paths, providers)
     _apply(paths, f"{'enabled' if enabled else 'disabled'} {args.name}")

@@ -130,7 +130,11 @@ def check_provider(paths: Paths, provider: Provider, spec: dict[str, Any], secre
     elif spec["auth"] == "cookie":
         cookie_file = paths.credentials_dir / f"{provider.name}.cookies.json"
         if cookie_file.exists():
-            imported = _parse_time(json.loads(cookie_file.read_text()).get("imported_at"))
+            stored = json.loads(cookie_file.read_text())
+            if not stored.get("cookies"):
+                errors.append("saved in the old two-cookie form, which Google now refuses; "
+                              f"import the whole Cookie header: thoth provider reauth {provider.name}")
+            imported = _parse_time(stored.get("imported_at"))
             if imported:
                 row["cookie_age"] = f"{(_now() - imported).days} days"
                 expires = imported + timedelta(days=COOKIE_MAX_AGE_DAYS)

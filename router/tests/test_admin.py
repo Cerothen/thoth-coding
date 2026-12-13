@@ -91,7 +91,8 @@ def test_gemini_web_cookies_render_env(admin, thoth_dirs, tmp_path):
     cookies.write_text(json.dumps([{"name": "__Secure-1PSID", "value": "AAA"}, {"name": "__Secure-1PSIDTS", "value": "BBB"}]))
     admin("provider", "add", "gemini-web", "--name", "gweb", "--cookie-file", str(cookies), "--no-test")
     env = thoth_dirs.gemini_env.read_text()
-    assert "CONFIG_GEMINI__CLIENTS__0__SECURE_1PSID=AAA" in env
+    assert 'CONFIG_GEMINI__CLIENTS__0__COOKIES="__Secure-1PSID=AAA; __Secure-1PSIDTS=BBB"' in env
+    assert "SECURE_1PSID" not in env
     assert "CONFIG_SERVER__HOST=127.0.0.1" in env
     config = yaml.safe_load(thoth_dirs.cliproxy_config.read_text())
     compat = config["api-keys"]["openai-compatibility"][0]
@@ -245,3 +246,34 @@ def test_render_restarts_gateway_only_when_its_config_changes(thoth_dirs, monkey
     calls.clear()
     render.render_all(thoth_dirs)
     assert ("restart", "thoth-cliproxyapi") not in calls
+
+
+def test_gemini_web_takes_a_pasted_cookie_header(admin, thoth_dirs, tmp_path):
+    header = tmp_path / "header.txt"
+    header.write_text('Cookie: SID=x y; __Secure-1PSID=AAA; NID="q"\n')
+    admin("provider", "add", "gemini-web", "--name", "gweb", "--cookie-file", str(header), "--no-test", "--no-discover")
+    stored = json.loads((thoth_dirs.credentials_dir / "gweb.cookies.json").read_text())
+    assert stored["cookies"] == 'SID=x y; __Secure-1PSID=AAA; NID="q"'
+    env = thoth_dirs.gemini_env.read_text()
+    assert 'CONFIG_GEMINI__CLIENTS__0__COOKIES="SID=x y; __Secure-1PSID=AAA; NID=\\"q\\""' in env
+
+
+def test_gemini_web_refuses_cookies_without_psid(admin, thoth_dirs, tmp_path, capsys):
+    header = tmp_path / "header.txt"
+    header.write_text("SID=x; NID=y")
+    with pytest.raises(SystemExit):
+        admin("provider", "add", "gemini-web", "--cookie-file", str(header), "--no-test", "--no-discover")
+    assert "__Secure-1PSID" in capsys.readouterr().err
+
+
+def test_old_two_cookie_files_still_render(thoth_dirs):
+    from thoth_router.admin.render import gemini_cookie_header
+    assert gemini_cookie_header({"secure_1psid": "A", "secure_1psidts": "B"}) == "__Secure-1PSID=A; __Secure-1PSIDTS=B"
+    assert gemini_cookie_header({"cookies": "__Secure-1PSID=A; SID=c"}) == "__Secure-1PSID=A; SID=c"
+
+
+def test_disable_warns_instead_of_refusing_and_hub_yaml_is_written(admin, thoth_dirs, tmp_path, capsys):
+    admin("provider", "add", "openai-api", "--name", "oai", "--api-key-file", key_file(tmp_path), "--no-test")
+    admin("provider", "disable", "oai")
+    assert "warning" in capsys.readouterr().out
+    assert (thoth_dirs.etc / "hub.yaml").exists()

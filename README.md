@@ -46,7 +46,7 @@ or 60 GB free disk, a port is taken, or the network is down.
 thoth provider catalog                       # what you can add
 thoth provider add claude                    # OAuth login, then wired in everywhere
 thoth provider add oneprovider --api-key-file ~/op.key
-thoth provider add gemini-web --cookie-file ~/gemini-cookies.json
+thoth provider add gemini-web --cookie-file ~/gemini-cookie.txt   # the "cookie" request header of a signed-in gemini.google.com tab
 thoth notify set --url https://ntfy.sh/my-topic --format ntfy
 thoth doctor
 ```

@@ -292,7 +292,7 @@ async function addProvider() {
     <p class="muted">Keys, cookies and sign-in links are asked for in the next window, as the CLI would.</p></div>`);
   const $ = id => modal.element.querySelector("#" + id);
   const authText = {oauth: "Signs in through your browser (OAuth). You'll get a link to open.",
-                    api_key: "Asks for an API key.", cookie: "Asks for the Gemini browser cookies (__Secure-1PSID)."};
+                    api_key: "Asks for an API key.", cookie: "Asks for the Cookie header of a signed-in gemini.google.com request."};
   function sync() {
     const t = types.find(x => x.type === $("p-type").value);
     $("p-auth").textContent = authText[t.auth] || "";

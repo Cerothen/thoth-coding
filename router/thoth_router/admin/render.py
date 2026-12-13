@@ -13,6 +13,7 @@ from typing import Any
 
 import yaml
 
+from .. import hubconfig
 from .paths import Paths, read_env_file, write_private
 from .store import Provider, load_catalog, load_providers, plan_models, provider_offers
 
@@ -135,6 +136,25 @@ def build_routes(providers: list[Provider], catalog: dict[str, Any], aliases_spe
     }
 
 
+def gemini_cookie_header(stored: dict[str, Any]) -> str:
+    """The Cookie header Gemini-FastAPI wants. Files saved before it took a
+    whole header hold only the two __Secure-1PSID cookies; those still start
+    the service, and the credential check then asks for a fresh import."""
+    if stored.get("cookies"):
+        return str(stored["cookies"])
+    if stored.get("secure_1psid"):
+        header = f"__Secure-1PSID={stored['secure_1psid']}"
+        if stored.get("secure_1psidts"):
+            header += f"; __Secure-1PSIDTS={stored['secure_1psidts']}"
+        return header
+    return ""
+
+
+def _systemd_quote(value: str) -> str:
+    # EnvironmentFile= keeps a double-quoted value whole, spaces and ';' included.
+    return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
 def build_gemini_env(paths: Paths, providers: list[Provider], secrets: dict[str, str],
                      host: str = "127.0.0.1") -> tuple[str, bool]:
     """Gemini-FastAPI reads CONFIG_* env overrides; one client per gemini-web provider."""
@@ -151,11 +171,12 @@ def build_gemini_env(paths: Paths, providers: list[Provider], secrets: dict[str,
         cookie_file = paths.credentials_dir / f"{provider.name}.cookies.json"
         if not cookie_file.exists():
             continue
-        cookies = json.loads(cookie_file.read_text())
+        header = gemini_cookie_header(json.loads(cookie_file.read_text()))
+        if not header:
+            continue
         lines += [
             f"CONFIG_GEMINI__CLIENTS__{index}__ID={provider.name}",
-            f"CONFIG_GEMINI__CLIENTS__{index}__SECURE_1PSID={cookies['secure_1psid']}",
-            f"CONFIG_GEMINI__CLIENTS__{index}__SECURE_1PSIDTS={cookies.get('secure_1psidts', '')}",
+            f"CONFIG_GEMINI__CLIENTS__{index}__COOKIES={_systemd_quote(header)}",
         ]
         index += 1
     return "\n".join(lines) + "\n", index > 0
@@ -272,6 +293,11 @@ def render_all(paths: Paths, reload: bool = True) -> dict[str, bool]:
 
     # A config an older thoth left root-only was never loaded by the gateway: fix it and restart.
     cliproxy_missed_config = _give_group(paths.cliproxy_config, "thoth-cliproxyapi")
+
+    # Hub access settings start from their defaults, written out so they can be read and edited.
+    hub_file = paths.etc / "hub.yaml"
+    if not hub_file.exists():
+        hubconfig.save(hub_file, hubconfig.load(hub_file))
 
     bind = thoth_env.get("THOTH_BIND", "0.0.0.0")
     services = build_services(components, bind, thoth_env.get("THOTH_DEV_USER", "coder"), gemini_active)
