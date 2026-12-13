@@ -59,7 +59,10 @@ def _known_secrets(paths: Paths) -> set[str]:
             text = file.read_text(errors="replace").strip()
             try:
                 data = json.loads(text)
-                values.update(str(v) for v in data.values() if isinstance(v, str))
+                values.update(str(v) for k, v in data.items() if isinstance(v, str) and k != "imported_at")
+                # A Cookie header: each cookie's value is a secret on its own too.
+                for pair in str(data.get("cookies") or "").split(";"):
+                    values.add(pair.partition("=")[2].strip())
             except ValueError:
                 values.add(text)
     if paths.cliproxy_auth_dir.exists():
@@ -165,11 +168,16 @@ def build_report(paths: Paths, failed_jobs: list[dict[str, Any]]) -> str:
         add(f"### {unit['unit']}: {unit['active']} ({unit['sub']}), restarts {status.get('NRestarts', '?')}")
         journal = _run(["journalctl", "-u", unit["unit"], "-p", "warning", "--since", since_arg,
                         "-n", str(JOURNAL_LINES), "--no-pager", "-o", "short-iso"])
+        restarts = status.get("NRestarts", "0")
         if unit["active"] == "failed" or (journal and "-- No entries --" not in journal):
             add("Warnings and errors:\n```\n" + (journal or "(none)") + "\n```")
-            if unit["active"] in ("failed", "activating"):
-                tail = _run(["journalctl", "-u", unit["unit"], "-n", "40", "--no-pager", "-o", "short-iso"])
-                add("Last log lines:\n```\n" + tail + "\n```")
+            # Services often log their real error at info level, so add the tail
+            # whenever something went wrong, even if the unit is running now.
+            tail = _run(["journalctl", "-u", unit["unit"], "-n", "40", "--no-pager", "-o", "short-iso"])
+            add("Last log lines:\n```\n" + tail + "\n```")
+        elif restarts not in ("", "0", "?"):
+            tail = _run(["journalctl", "-u", unit["unit"], "-n", "40", "--no-pager", "-o", "short-iso"])
+            add(f"Restarted {restarts} times. Last log lines:\n```\n" + tail + "\n```")
         else:
             add("No warnings or errors.")
     add("")

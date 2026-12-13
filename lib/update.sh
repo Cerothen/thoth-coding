@@ -266,6 +266,7 @@ apply_update() {
     die "update stopped at $name; it was rolled back to $from" "see: journalctl -u thoth-$name -n 100"
   done
 
+  install_unit_dropins
   "$THOTH_ADMIN" render >/dev/null || true
   write_update_status "succeeded" "release $tag"
   update_notify update.succeeded "release=$tag"

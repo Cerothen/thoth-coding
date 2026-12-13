@@ -231,6 +231,7 @@ def test_live_test_retries_while_gateway_reloads(monkeypatch):
         notify.httpx.Response(200, json={}),
     ])
     monkeypatch.setattr(credcheck.httpx, "post", lambda *a, **k: next(responses))
+    monkeypatch.setattr(credcheck, "wait_for_gemini_fastapi", lambda *a: True)
     provider = Provider(name="g", type="gemini-web", plan="plus", tier=1, models=["m1"])
     spec = {"cliproxy": {"kind": "gemini-web"}, "test_model": "missing"}
     assert credcheck.live_test(provider, spec, {}, sleep=lambda s: None) == (True, "")
@@ -266,9 +267,10 @@ def test_gemini_web_refuses_cookies_without_psid(admin, thoth_dirs, tmp_path, ca
     assert "__Secure-1PSID" in capsys.readouterr().err
 
 
-def test_old_two_cookie_files_still_render(thoth_dirs):
+def test_old_two_cookie_files_are_left_out(thoth_dirs):
+    # Google refuses them and Gemini-FastAPI would exit at every start.
     from thoth_router.admin.render import gemini_cookie_header
-    assert gemini_cookie_header({"secure_1psid": "A", "secure_1psidts": "B"}) == "__Secure-1PSID=A; __Secure-1PSIDTS=B"
+    assert gemini_cookie_header({"secure_1psid": "A", "secure_1psidts": "B"}) == ""
     assert gemini_cookie_header({"cookies": "__Secure-1PSID=A; SID=c"}) == "__Secure-1PSID=A; SID=c"
 
 
@@ -277,3 +279,16 @@ def test_disable_warns_instead_of_refusing_and_hub_yaml_is_written(admin, thoth_
     admin("provider", "disable", "oai")
     assert "warning" in capsys.readouterr().out
     assert (thoth_dirs.etc / "hub.yaml").exists()
+
+
+def test_gemini_live_test_reports_why_the_service_is_down(monkeypatch):
+    from types import SimpleNamespace
+    monkeypatch.setattr(credcheck.httpx, "get", lambda *a, **k: (_ for _ in ()).throw(credcheck.httpx.ConnectError("refused")))
+    log = "2026-12-13 15:03:35 | ERROR    | app.services.client:init:80 - Google refused the cookies of gweb\n"
+    monkeypatch.setattr(credcheck.subprocess, "run", lambda *a, **k: SimpleNamespace(stdout=log))
+    from thoth_router.admin.store import Provider
+    provider = Provider(name="gweb", type="gemini-web", plan="plus", tier=1, weight=0)
+    spec = {"cliproxy": {"kind": "gemini-web"}, "test_model": "m", "plans": {"plus": ["m"]}}
+    ok, detail = credcheck.live_test(provider, spec, {}, sleep=lambda s: None)
+    assert not ok
+    assert "Google refused the cookies of gweb" in detail and "reauth gweb" in detail

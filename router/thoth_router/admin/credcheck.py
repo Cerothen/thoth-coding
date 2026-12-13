@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import subprocess
 import time
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -62,11 +63,44 @@ def router_auth_failures(paths: Paths) -> dict[str, int]:
 _RELOAD_RETRIES = 10  # about 20 s: the gateway restarts when its config changes
 
 
+GEMINI_FASTAPI_HEALTH = "http://127.0.0.1:8000/health"
+GEMINI_UNIT = "thoth-gemini-fastapi"
+
+
+def gemini_fastapi_error() -> str:
+    """The last error Gemini-FastAPI logged, e.g. why Google refused the cookies."""
+    try:
+        result = subprocess.run(["journalctl", "-u", GEMINI_UNIT, "-n", "80", "-o", "cat", "--no-pager"],
+                                capture_output=True, text=True, timeout=15, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    for line in reversed(result.stdout.splitlines()):
+        if "| ERROR" in line or "| CRITICAL" in line or "Error:" in line:
+            # loguru lines look like "<time> | ERROR | where - message"
+            return line.split(" - ", 1)[-1].strip()[:300]
+    return ""
+
+
+def wait_for_gemini_fastapi(seconds: int, sleep=time.sleep) -> bool:
+    """A just-restarted Gemini-FastAPI needs a few seconds to sign in."""
+    for _ in range(max(1, seconds // 2)):
+        try:
+            httpx.get(GEMINI_FASTAPI_HEALTH, timeout=5)
+            return True
+        except httpx.HTTPError:
+            sleep(2)
+    return False
+
+
 def live_test(provider: Provider, spec: dict[str, Any], secrets: dict[str, str], sleep=time.sleep) -> tuple[bool, str]:
     model = test_model(spec, provider)
     if not model:
         return True, "no test model configured; skipped"
     kind = spec["cliproxy"]["kind"]
+    if kind == "gemini-web" and not wait_for_gemini_fastapi(40, sleep):
+        reason = gemini_fastapi_error() or f"see: journalctl -u {GEMINI_UNIT} -n 40"
+        return False, (f"Gemini-FastAPI is not running ({reason}). If Google refused the cookies, "
+                       f"import fresh ones: thoth provider reauth {provider.name}")
     detail = ""
     for attempt in range(_RELOAD_RETRIES):
         try:

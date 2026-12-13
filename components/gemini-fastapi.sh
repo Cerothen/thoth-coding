@@ -49,6 +49,7 @@ comp_gemini_fastapi_configure() {
   secret_get_or_create GEMINI_FASTAPI_KEY >/dev/null
   GEMINI_DIR="$(current_link gemini-fastapi)" \
     install_unit thoth-gemini-fastapi.service GEMINI_DIR
+  install_unit_dropins
   # Writes env/gemini-fastapi.env and enables the unit only if cookies exist.
   run_step "$THOTH_ADMIN_BIN" render
 }

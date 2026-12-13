@@ -282,6 +282,10 @@ cmd_uninstall() {
   local unit
   for unit in "$THOTH_SYSTEMD_DIR"/thoth-*; do
     [[ -e "$unit" ]] || continue
+    if [[ -d "$unit" ]]; then  # a drop-in folder (<unit>.d)
+      rm -rf "$unit"
+      continue
+    fi
     systemctl disable --now "$(basename "$unit")" 2>/dev/null || true
     rm -f "$unit"
   done

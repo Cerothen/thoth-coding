@@ -164,3 +164,14 @@ teardown() { teardown_thoth_env; }
   download_soft "$url" "$BATS_TEST_TMPDIR/out"
   [ "$(cat "$BATS_TEST_TMPDIR/out")" = "cached" ]
 }
+
+@test "unit drop-ins are installed only for units that exist" {
+  mkdir -p "$THOTH_SYSTEMD_DIR"
+  touch "$THOTH_SYSTEMD_DIR/thoth-gemini-fastapi.service"
+  systemctl() { :; }
+  install_unit_dropins
+  grep -q StartLimitBurst "$THOTH_SYSTEMD_DIR/thoth-gemini-fastapi.service.d/10-start-limit.conf"
+  rm -rf "$THOTH_SYSTEMD_DIR/thoth-gemini-fastapi.service" "$THOTH_SYSTEMD_DIR/thoth-gemini-fastapi.service.d"
+  install_unit_dropins
+  [ ! -d "$THOTH_SYSTEMD_DIR/thoth-gemini-fastapi.service.d" ]
+}

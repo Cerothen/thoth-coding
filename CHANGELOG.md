@@ -8,7 +8,14 @@ All user-facing changes are recorded here. Releases use `YY.MM.DDHHmm` (UTC) ver
 
 ### IMPROVED
 
+- The provider test for Gemini Web waits for Gemini-FastAPI to finish starting, and when it is down shows the error it logged (for example Google refusing the cookies) with the reauth command.
+- Debug reports include a service's last log lines whenever it logged warnings or restarted, also while it is running.
+- Gemini-FastAPI stops retrying after 5 failed starts in 5 minutes instead of restarting forever; saving new cookies clears the limit.
+
 ### FIXED
+
+- Gemini-FastAPI no longer crash-loops on cookies saved in the old two-cookie form: they are left out until re-imported with `thoth provider reauth`.
+- Cookie values are redacted one by one in debug reports, not only as a whole header.
 
 ## [26.12.131508]
 

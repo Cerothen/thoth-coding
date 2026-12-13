@@ -138,16 +138,10 @@ def build_routes(providers: list[Provider], catalog: dict[str, Any], aliases_spe
 
 def gemini_cookie_header(stored: dict[str, Any]) -> str:
     """The Cookie header Gemini-FastAPI wants. Files saved before it took a
-    whole header hold only the two __Secure-1PSID cookies; those still start
-    the service, and the credential check then asks for a fresh import."""
-    if stored.get("cookies"):
-        return str(stored["cookies"])
-    if stored.get("secure_1psid"):
-        header = f"__Secure-1PSID={stored['secure_1psid']}"
-        if stored.get("secure_1psidts"):
-            header += f"; __Secure-1PSIDTS={stored['secure_1psidts']}"
-        return header
-    return ""
+    whole header hold only the two __Secure-1PSID cookies, which Google
+    refuses and which would make the service exit at every start; they are
+    left out, and the credential check asks for a fresh import."""
+    return str(stored.get("cookies") or "")
 
 
 def _systemd_quote(value: str) -> str:
@@ -320,6 +314,8 @@ def render_all(paths: Paths, reload: bool = True) -> dict[str, bool]:
         if gemini_active:
             _systemctl("enable", "thoth-gemini-fastapi")
             if changed["gemini"]:
+                # New cookies after a crash loop: clear the start limit first.
+                _systemctl("reset-failed", "thoth-gemini-fastapi")
                 _systemctl("restart", "thoth-gemini-fastapi")
         else:
             _systemctl("disable", "--now", "thoth-gemini-fastapi")

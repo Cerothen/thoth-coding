@@ -373,6 +373,29 @@ install_unit() {
   run_step systemctl daemon-reload
 }
 
+# Installs the static drop-ins in templates/systemd/<unit>.d/ for every unit
+# that is installed. Run on install and on every update, so drop-in changes
+# reach components whose version did not change.
+install_unit_dropins() {
+  local dir unit changed=0
+  for dir in "$THOTH_HOME"/templates/systemd/*.d; do
+    [[ -d "$dir" ]] || continue
+    unit="$(basename "$dir" .d)"
+    [[ -f "$THOTH_SYSTEMD_DIR/$unit" ]] || continue
+    run_step mkdir -p "$THOTH_SYSTEMD_DIR/$unit.d"
+    local file
+    for file in "$dir"/*.conf; do
+      if ! cmp -s "$file" "$THOTH_SYSTEMD_DIR/$unit.d/$(basename "$file")"; then
+        run_step install -m 644 "$file" "$THOTH_SYSTEMD_DIR/$unit.d/"
+        changed=1
+      fi
+    done
+  done
+  if [[ $changed -eq 1 ]]; then
+    run_step systemctl daemon-reload
+  fi
+}
+
 enable_and_restart() {
   run_step systemctl enable "$1" >/dev/null 2>&1 || true
   run_step systemctl restart "$1"
