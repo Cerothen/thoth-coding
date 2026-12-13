@@ -1,0 +1,69 @@
+"""The debug report's journal scanner: error blocks with context, repeats counted."""
+
+import json
+
+from thoth_router.agent import logscan
+
+
+def journal(*records):
+    lines, ts = [], 1765639000.0
+    for source, message, priority in records:
+        ts += 0.5
+        lines.append(json.dumps({"__REALTIME_TIMESTAMP": str(int(ts * 1e6)), "PRIORITY": str(priority),
+                                 "SYSLOG_IDENTIFIER": source, "MESSAGE": message}))
+    return logscan.parse_journal_json("\n".join(lines))
+
+
+def crash(cycle):
+    return [
+        ("systemd", "Started thoth-x.service.", 6),
+        ("python", "Traceback (most recent call last):", 6),
+        ("python", '  File "/opt/x/run.py", line 7, in <module>', 6),
+        ("python", "OSError: [Errno 30] Read-only file system: 'data'", 6),
+        ("systemd", "thoth-x.service: Main process exited, code=exited, status=1/FAILURE", 5),
+        ("systemd", "thoth-x.service: Failed with result 'exit-code'.", 4),
+        ("systemd", f"thoth-x.service: Scheduled restart job, restart counter is at {cycle}.", 6),
+    ]
+
+
+def test_crash_loop_is_one_counted_block_with_the_whole_traceback():
+    records = [("python", "INFO ready", 6)]
+    for cycle in range(1, 21):
+        records += crash(cycle)
+    text = logscan.summarize(journal(*records))
+    assert text.count("Read-only file system") == 1      # one block for the whole loop
+    assert "seen 20 times" in text and "restart counter is at 20" in text
+    assert 'File "/opt/x/run.py"' in text and "Traceback" in text
+    assert "Failed with result" in text
+
+
+def test_context_lines_around_an_error_but_not_the_rest():
+    records = [("app", f"INFO step {i}", 6) for i in range(20)]
+    records[10] = ("app", "ERROR could not open the store", 6)
+    text = logscan.summarize(journal(*records))
+    assert "step 8" in text and "step 9" in text and "step 11" in text and "step 12" in text
+    assert "step 7" not in text and "step 13" not in text
+
+
+def test_warnings_get_their_own_section_after_errors():
+    text = logscan.summarize(journal(("app", "WARNING disk nearly full", 6), ("app", "INFO ok", 6),
+                                     ("app", "INFO ok", 6), ("app", "INFO ok", 6),
+                                     ("app", "ERROR boom", 3)))
+    assert text.index("Errors:") < text.index("Warnings:")
+    assert "disk nearly full" in text.split("Warnings:")[1]
+
+
+def test_quiet_log_gives_nothing():
+    assert logscan.summarize(journal(("app", "INFO all fine", 6), ("app", "INFO still fine", 6))) == ""
+
+
+def test_os_errors_are_caught_even_without_an_error_level():
+    for line in ("open /var/lib/x: permission denied (errno 13)", "listen EADDRINUSE: address already in use :::3000",
+                 "mkdir failed [Errno 30] Read-only file system", "socket: Connection refused",
+                 "migration FAILURE on step 3", "Failed to start thoth-x.service.",
+                 "Main process exited, code=killed, status=9/KILL", "child process exited with code 137"):
+        assert logscan.summarize(journal(("svc", line, 6))), line
+
+
+def test_clean_exits_are_not_errors():
+    assert logscan.summarize(journal(("systemd", "Main process exited, code=exited, status=0/SUCCESS", 6))) == ""

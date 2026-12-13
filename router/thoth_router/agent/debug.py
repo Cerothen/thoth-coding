@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from ..admin.paths import Paths, read_env_file
-from . import services
+from . import logscan, services
 
 REDACTED = "[REDACTED]"
 _GENERIC_SECRETS = [
@@ -28,7 +28,7 @@ _GENERIC_SECRETS = [
     re.compile(r"(?i)([?&](?:code|state|token|key|access_token|refresh_token)=)[^&\s]+"),
 ]
 _EMAIL = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
-JOURNAL_LINES = 60
+JOURNAL_LINES = 3000  # scanned for error blocks; only those go in the report
 
 
 def marker_file(paths: Paths) -> Path:
@@ -166,18 +166,16 @@ def build_report(paths: Paths, failed_jobs: list[dict[str, Any]]) -> str:
     for unit in _thoth_units():
         status = services.unit_status(unit["unit"])
         add(f"### {unit['unit']}: {unit['active']} ({unit['sub']}), restarts {status.get('NRestarts', '?')}")
-        journal = _run(["journalctl", "-u", unit["unit"], "-p", "warning", "--since", since_arg,
-                        "-n", str(JOURNAL_LINES), "--no-pager", "-o", "short-iso"])
+        journal = _run(["journalctl", "-u", unit["unit"], "--since", since_arg, "-n", str(JOURNAL_LINES),
+                        "--no-pager", "-o", "json"], timeout=30)
+        summary = logscan.summarize(logscan.parse_journal_json(journal))
         restarts = status.get("NRestarts", "0")
-        if unit["active"] == "failed" or (journal and "-- No entries --" not in journal):
-            add("Warnings and errors:\n```\n" + (journal or "(none)") + "\n```")
-            # Services often log their real error at info level, so add the tail
-            # whenever something went wrong, even if the unit is running now.
-            tail = _run(["journalctl", "-u", unit["unit"], "-n", "40", "--no-pager", "-o", "short-iso"])
-            add("Last log lines:\n```\n" + tail + "\n```")
-        elif restarts not in ("", "0", "?"):
-            tail = _run(["journalctl", "-u", unit["unit"], "-n", "40", "--no-pager", "-o", "short-iso"])
-            add(f"Restarted {restarts} times. Last log lines:\n```\n" + tail + "\n```")
+        if summary:
+            add(summary)
+        elif unit["active"] == "failed" or restarts not in ("", "0", "?"):
+            # Something went wrong but logged nothing that looks like an error.
+            tail = _run(["journalctl", "-u", unit["unit"], "-n", "15", "--no-pager", "-o", "short-iso"])
+            add("No error lines found. Last log lines:\n```\n" + tail + "\n```")
         else:
             add("No warnings or errors.")
     add("")
