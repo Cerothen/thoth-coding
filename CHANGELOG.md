@@ -5,6 +5,14 @@ All user-facing changes are recorded here. Releases use `YY.MM.DDHHmm` (UTC) ver
 ## [Unreleased]
 
 ### NEW
+
+### IMPROVED
+
+### FIXED
+
+## [26.12.130400]
+
+### NEW
 - `--no-system-upgrade` install option (system packages are upgraded by default).
 
 ### IMPROVED
