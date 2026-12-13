@@ -12,10 +12,25 @@ image="thoth-test:${base//[:.]/-}"
 
 docker build -q --build-arg BASE="$base" -t "$image" "$repo/tests/distro" >/dev/null
 docker rm -f "$name" >/dev/null 2>&1 || true
-docker run -d --name "$name" --privileged --cgroupns=host \
+# THOTH_CI_CACHE (optional): a host folder that keeps downloads, uv and npm
+# caches and apt packages between CI runs. apt packages are per distro.
+cache_mounts=()
+in_box_env=(-e THOTH_VERSIONS_OVERRIDE="${THOTH_VERSIONS_OVERRIDE:-}")
+if [[ -n "${THOTH_CI_CACHE:-}" ]]; then
+  mkdir -p "$THOTH_CI_CACHE"/{downloads,uv,npm} "$THOTH_CI_CACHE/apt-${base//[:.]/-}"
+  cache_mounts=(
+    -v "$THOTH_CI_CACHE/downloads:/var/cache/thoth-downloads"
+    -v "$THOTH_CI_CACHE/uv:/root/.cache/uv"
+    -v "$THOTH_CI_CACHE/npm:/root/.npm"
+    -v "$THOTH_CI_CACHE/apt-${base//[:.]/-}:/var/cache/apt/archives"
+  )
+  in_box_env+=(-e THOTH_DOWNLOAD_CACHE=/var/cache/thoth-downloads -e UV_LINK_MODE=copy)
+fi
+
+docker run -d --name "$name" --privileged --cgroupns=host "${cache_mounts[@]}" \
   -v /sys/fs/cgroup:/sys/fs/cgroup:rw --tmpfs /run --tmpfs /run/lock --tmpfs /tmp:exec "$image" >/dev/null
 docker cp "$repo" "$name:/src"
-in_box() { docker exec -e THOTH_VERSIONS_OVERRIDE="${THOTH_VERSIONS_OVERRIDE:-}" "$name" "$@"; }
+in_box() { docker exec "${in_box_env[@]}" "$name" "$@"; }
 
 # Wait for systemd to finish booting.
 for _ in $(seq 1 30); do
@@ -55,6 +70,6 @@ preflight_args=()
 for arg in "${install_args[@]}"; do
   [[ "$arg" == "--skip-preflight" ]] || preflight_args+=("$arg")
 done
-docker exec -e THOTH_VERSIONS_OVERRIDE="${THOTH_VERSIONS_OVERRIDE:-}" \
+docker exec "${in_box_env[@]}" \
   -e PREFLIGHT_MIN_DISK_GB=1 -e PREFLIGHT_MIN_RAM_GB=1 "$name" thoth install "${preflight_args[@]}"
 echo "::endgroup::"

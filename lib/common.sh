@@ -274,9 +274,21 @@ download_soft() {
     printf '[dry-run] download %s -> %s\n' "$url" "$dest" >&2
     return 0
   fi
-  curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors -o "$dest.part" "$url" || { rm -f "$dest.part"; return 1; }
+  local cached=""
+  if [[ -n "${THOTH_DOWNLOAD_CACHE:-}" ]]; then
+    # Opt-in (CI uses it): keeps a copy of every download, keyed by URL.
+    cached="$THOTH_DOWNLOAD_CACHE/$(printf '%s' "$url" | sha256sum | cut -c1-32)-$(basename "$url")"
+  fi
+  if [[ -n "$cached" && -f "$cached" ]]; then
+    cp -f "$cached" "$dest.part"
+  else
+    curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors -o "$dest.part" "$url" || { rm -f "$dest.part"; return 1; }
+  fi
   if [[ -n "$sha256" ]]; then
-    echo "$sha256  $dest.part" | sha256sum -c --quiet - || { rm -f "$dest.part"; die "checksum mismatch for $url"; }
+    echo "$sha256  $dest.part" | sha256sum -c --quiet - || { rm -f "$dest.part" "$cached"; die "checksum mismatch for $url"; }
+  fi
+  if [[ -n "$cached" && ! -f "$cached" ]]; then
+    mkdir -p "$THOTH_DOWNLOAD_CACHE" && cp -f "$dest.part" "$cached" || true
   fi
   mv -f "$dest.part" "$dest"
 }

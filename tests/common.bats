@@ -154,3 +154,13 @@ teardown() { teardown_thoth_env; }
   declare -F service_bind
   [ "$(service_bind ollama 127.0.0.1)" = "127.0.0.1" ]
 }
+
+@test "downloads are served from THOTH_DOWNLOAD_CACHE when set" {
+  export THOTH_DOWNLOAD_CACHE="$BATS_TEST_TMPDIR/dl-cache"
+  url="https://example.invalid/tool-1.0.tar.gz"
+  mkdir -p "$THOTH_DOWNLOAD_CACHE"
+  echo cached > "$THOTH_DOWNLOAD_CACHE/$(printf '%s' "$url" | sha256sum | cut -c1-32)-tool-1.0.tar.gz"
+  # The host does not resolve, so only the cache can satisfy this.
+  download_soft "$url" "$BATS_TEST_TMPDIR/out"
+  [ "$(cat "$BATS_TEST_TMPDIR/out")" = "cached" ]
+}
