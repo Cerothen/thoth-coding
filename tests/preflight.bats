@@ -23,7 +23,13 @@ STUB
   cat > "$STUBS/pgrep" <<'STUB'
 #!/usr/bin/env bash
 grep -q '^kill' "$CALLS" 2>/dev/null && exit 1
-[[ -n "$OLLAMA_PIDS" ]] && printf '%s\n' $OLLAMA_PIDS
+# -x matches `ollama serve`; -f matches runners (llama-server).
+if [[ "$1" == "-x" ]]; then
+  [[ -n "$OLLAMA_PIDS" ]] && printf '%s\n' $OLLAMA_PIDS
+else
+  [[ -n "$RUNNER_PIDS" ]] && printf '%s\n' $RUNNER_PIDS
+fi
+exit 0
 STUB
   printf '#!/usr/bin/env bash\necho "kill $*" >> "$CALLS"\n' > "$STUBS/kill"
   printf '#!/usr/bin/env bash\nexit 0\n' > "$STUBS/ss"
@@ -57,4 +63,14 @@ teardown() { teardown_thoth_env; }
 @test "a hand-started ollama serve is terminated" {
   ACTIVE_UNITS="" OLLAMA_PIDS="4242" preflight_release_ollama
   grep -q "kill -TERM 4242" "$CALLS"
+}
+
+@test "an orphaned llama-server runner is terminated too" {
+  ACTIVE_UNITS="" OLLAMA_PIDS="" RUNNER_PIDS="3757" preflight_release_ollama
+  grep -q "kill -TERM 3757" "$CALLS"
+}
+
+@test "ollama serve and its runner are both terminated" {
+  ACTIVE_UNITS="" OLLAMA_PIDS="3375" RUNNER_PIDS="3757" preflight_release_ollama
+  grep -q "kill -TERM 3375 3757" "$CALLS"
 }

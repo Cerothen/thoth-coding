@@ -103,6 +103,13 @@ preflight_network() {
 # `ollama serve`, or thoth's own from an earlier run) holds port 11434 and
 # VRAM. thoth must own the GPU, so stop it; thoth-ollama starts again later
 # in the install. Models already pulled into ~/.ollama are not touched.
+ollama_pids() {
+  {
+    pgrep -x ollama 2>/dev/null
+    pgrep -f -- '/lib/ollama/llama-server|ollama runner' 2>/dev/null
+  } | sort -u
+}
+
 preflight_release_ollama() {
   local stopped=0 unit pid
   for unit in ollama.service thoth-ollama.service; do
@@ -118,18 +125,19 @@ preflight_release_ollama() {
     fi
   done
 
-  # Stray processes: `ollama serve` started by hand, or orphaned runners.
+  # Stray processes: `ollama serve` started by hand, and model runners
+  # (llama-server / `ollama runner`), which keep the VRAM even when orphaned.
   local -a pids=()
-  mapfile -t pids < <(pgrep -x ollama 2>/dev/null || true)
+  mapfile -t pids < <(ollama_pids)
   if [[ ${#pids[@]} -gt 0 ]]; then
     log_warn "stopping running ollama processes: ${pids[*]}"
     run_step kill -TERM "${pids[@]}" 2>/dev/null || true
     stopped=1
     is_dry_run || for _ in $(seq 1 10); do
-      pgrep -x ollama >/dev/null 2>&1 || break
+      [[ -z "$(ollama_pids)" ]] && break
       sleep 1
     done
-    mapfile -t pids < <(pgrep -x ollama 2>/dev/null || true)
+    mapfile -t pids < <(ollama_pids)
     for pid in "${pids[@]}"; do
       run_step kill -KILL "$pid" 2>/dev/null || true
     done
