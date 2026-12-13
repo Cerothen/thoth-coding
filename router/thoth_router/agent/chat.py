@@ -3,6 +3,7 @@ that a provider really answers. Nothing is stored; the page keeps the history.""
 
 from __future__ import annotations
 
+import json
 from typing import Any, AsyncIterator
 
 import httpx
@@ -49,25 +50,42 @@ def clean_messages(raw: Any) -> list[dict[str, str]]:
     return messages
 
 
-async def stream(paths: Paths, upstream: str, messages: list[dict[str, str]]) -> AsyncIterator[bytes]:
+async def stream(paths: Paths, upstream: str, messages: list[dict[str, str]],
+                 transport: httpx.AsyncBaseTransport | None = None) -> AsyncIterator[bytes]:
     """Relays the gateway's OpenAI-style SSE stream; errors become one SSE event."""
     key = read_env_file(paths.secrets_file).get("CLIPROXY_CLIENT_KEY", "")
     body = {"model": upstream, "messages": messages, "stream": True}
     timeout = httpx.Timeout(connect=5, read=300, write=30, pool=5)
     try:
-        async with httpx.AsyncClient(timeout=timeout) as client:
+        async with httpx.AsyncClient(timeout=timeout, transport=transport) as client:
             async with client.stream("POST", CLIPROXY_CHAT_URL, json=body,
                                      headers={"authorization": f"Bearer {key}"}) as response:
                 if response.status_code >= 300:
                     detail = (await response.aread()).decode("utf-8", "replace")[:500]
                     yield _error_event(f"HTTP {response.status_code}: {detail}")
                     return
-                async for chunk in response.aiter_raw():
+                if "text/event-stream" not in response.headers.get("content-type", ""):
+                    # Some upstreams answer a stream request with one JSON reply.
+                    yield _json_reply_as_events(await response.aread())
+                    return
+                # aiter_bytes, not aiter_raw: the gateway may gzip its reply, and
+                # the browser only gets plain text from us.
+                async for chunk in response.aiter_bytes():
                     yield chunk
     except httpx.HTTPError as exc:
         yield _error_event(f"gateway unreachable: {type(exc).__name__}")
 
 
+def _json_reply_as_events(raw: bytes) -> bytes:
+    try:
+        reply = json.loads(raw)
+        message = reply["choices"][0]["message"]
+    except (ValueError, KeyError, IndexError, TypeError):
+        return _error_event(f"unexpected reply from the gateway: {raw[:300].decode('utf-8', 'replace')}")
+    delta = {"content": message.get("content") or "", "reasoning_content": message.get("reasoning_content") or ""}
+    return (f"data: {json.dumps({'choices': [{'index': 0, 'delta': delta}]})}\n\n"
+            "data: [DONE]\n\n").encode()
+
+
 def _error_event(message: str) -> bytes:
-    import json
     return f"data: {json.dumps({'error': {'message': message}})}\n\n".encode()

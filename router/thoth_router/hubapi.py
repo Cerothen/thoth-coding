@@ -224,7 +224,7 @@ def install(app: FastAPI, settings: Settings) -> None:
 
         async def relay():
             try:
-                async for chunk in upstream.aiter_raw():
+                async for chunk in upstream.aiter_bytes():
                     yield chunk
             finally:
                 await upstream.aclose()

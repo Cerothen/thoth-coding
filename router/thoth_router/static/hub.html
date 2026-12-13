@@ -526,7 +526,7 @@ async function openChat(provider) {
     history.push({role: "user", content: text});
     bubble("user", text);
     const reply = bubble("assistant", "…");
-    let answer = "";
+    let answer = "", thinking = "";
     controller = new AbortController();
     $("ch-send").disabled = true;
     try {
@@ -541,7 +541,7 @@ async function openChat(provider) {
         const {value, done} = await reader.read();
         if (done) break;
         buffer += decoder.decode(value, {stream: true});
-        const lines = buffer.split("\n");
+        const lines = buffer.split(/\r?\n/);
         buffer = lines.pop();
         for (const line of lines) {
           if (!line.startsWith("data:")) continue;
@@ -550,12 +550,16 @@ async function openChat(provider) {
           let event;
           try { event = JSON.parse(payload); } catch (e) { continue; }
           if (event.error) throw new Error(event.error.message || JSON.stringify(event.error));
-          answer += ((event.choices || [])[0] || {}).delta?.content || "";
-          reply.textContent = answer || "…";
+          const delta = ((event.choices || [])[0] || {}).delta || {};
+          answer += delta.content || "";
+          thinking += delta.reasoning_content || "";
+          reply.textContent = answer || (thinking ? "(thinking) " + thinking : "…");
           $("ch-log").scrollTop = $("ch-log").scrollHeight;
         }
       }
+      if (!answer && thinking) answer = thinking;  // a reply that came back only as reasoning
       if (!answer) throw new Error("the model sent an empty reply");
+      reply.textContent = answer;
       history.push({role: "assistant", content: answer});
     } catch (e) {
       if (e.name !== "AbortError") { reply.className = "chat-msg error"; reply.textContent = e.message; }

@@ -107,6 +107,19 @@ def test_streaming_passthrough(client):
 
 
 @respx.mock
+def test_gzipped_upstream_stream_reaches_the_client_decoded(client):
+    # CLIProxyAPI gzips its SSE replies; the router must not pass the compressed bytes on.
+    import gzip
+    sse = b'event: message_start\ndata: {"usage":{"input_tokens":5}}\n\nevent: message_delta\ndata: {"usage":{"output_tokens":2}}\n\n'
+    respx.post("http://ollama.test/v1/messages").mock(return_value=httpx.Response(
+        200, content=gzip.compress(sse), headers={"content-type": "text/event-stream", "content-encoding": "gzip"}))
+    response = client.post("/v1/messages", headers=AUTH, json={"model": "thoth-coordinator", "stream": True, "messages": []})
+    assert response.content == sse
+    usage = client.app.state.router.ledger.summary(24)["rows"][0]
+    assert (usage["input_tokens"], usage["output_tokens"]) == (5, 2)
+
+
+@respx.mock
 def test_openai_endpoint_and_all_targets_failing(client):
     respx.post("http://cliproxy.test/v1/chat/completions").mock(return_value=httpx.Response(503, json={}))
     respx.post("http://ollama.test/v1/chat/completions").mock(side_effect=httpx.ConnectError("down"))

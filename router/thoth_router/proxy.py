@@ -145,7 +145,9 @@ class Forwarder:
         tail = bytearray()
 
         async def relay() -> AsyncIterator[bytes]:
-            async for chunk in upstream.aiter_raw():
+            # Decoded bytes: CLIProxyAPI gzips streams, and the content-encoding
+            # header is not passed on, so raw bytes would reach clients as garbage.
+            async for chunk in upstream.aiter_bytes():
                 tail.extend(chunk)
                 del tail[:-4096]
                 yield chunk

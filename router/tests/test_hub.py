@@ -547,3 +547,45 @@ def test_chat_lists_models_and_streams_through_the_agent(hub, monkeypatch):
     assert seen["upstream"].endswith("m1") and seen["messages"][0]["content"] == "hello"
     bad = dict(body, model="not-offered")
     assert hub.post("/hub/api/chat/stream", json=bad, headers=CSRF).status_code == 400
+
+
+def test_chat_stream_decodes_a_gzipped_gateway_reply_and_json_replies():
+    import asyncio
+    import gzip
+    import httpx
+    from thoth_router.agent import chat
+    sse = b'data: {"choices":[{"delta":{"content":"Hello"}}]}\n\ndata: [DONE]\n\n'
+
+    def gzipped(request):
+        return httpx.Response(200, content=gzip.compress(sse),
+                              headers={"content-type": "text/event-stream", "content-encoding": "gzip"})
+
+    def plain_json(request):
+        return httpx.Response(200, json={"choices": [{"message": {"content": "Hi there"}}]})
+
+    async def collect(handler):
+        out = b""
+        async for chunk in chat.stream(_paths_with_key(), "m", [{"role": "user", "content": "x"}],
+                                       transport=httpx.MockTransport(handler)):
+            out += chunk
+        return out.decode()
+
+    assert collect_text(asyncio.run(collect(gzipped))) == "Hello"
+    assert collect_text(asyncio.run(collect(plain_json))) == "Hi there"
+
+
+def _paths_with_key():
+    import tempfile
+    from pathlib import Path
+    from thoth_router.admin.paths import Paths
+    root = Path(tempfile.mkdtemp())
+    (root / "secrets.env").write_text("CLIPROXY_CLIENT_KEY=k\n")
+    return Paths(etc=root, var=root, home=root)
+
+
+def collect_text(sse_text):
+    text = ""
+    for line in sse_text.splitlines():
+        if line.startswith("data:") and line[5:].strip() not in ("", "[DONE]"):
+            text += json.loads(line[5:])["choices"][0]["delta"].get("content", "")
+    return text
