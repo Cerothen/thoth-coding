@@ -233,3 +233,14 @@ def test_live_test_retries_while_gateway_reloads(monkeypatch):
     provider = Provider(name="g", type="gemini-web", plan="plus", tier=1, models=["m1"])
     spec = {"cliproxy": {"kind": "gemini-web"}, "test_model": "missing"}
     assert credcheck.live_test(provider, spec, {}, sleep=lambda s: None) == (True, "")
+
+
+def test_render_restarts_gateway_only_when_its_config_changes(thoth_dirs, monkeypatch):
+    # CLIProxyAPI does not notice an atomically replaced config, so a change must restart it.
+    calls = []
+    monkeypatch.setattr(render, "_systemctl", lambda *a: calls.append(a))
+    render.render_all(thoth_dirs)
+    assert ("try-restart", "thoth-cliproxyapi") in calls
+    calls.clear()
+    render.render_all(thoth_dirs)
+    assert ("try-restart", "thoth-cliproxyapi") not in calls

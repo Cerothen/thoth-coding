@@ -14,6 +14,7 @@ All user-facing changes are recorded here. Releases use `YY.MM.DDHHmm` (UTC) ver
 
 ### FIXED
 - `thoth provider add` no longer fails its test when the plan's default model names don't exist upstream, and the test waits for the gateway to reload its config.
+- Provider changes now reach CLIProxyAPI: it is restarted when its generated config changes, because it never noticed the atomically replaced file.
 
 ## [26.12.130526]
 
