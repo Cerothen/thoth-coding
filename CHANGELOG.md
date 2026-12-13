@@ -6,6 +6,14 @@ All user-facing changes are recorded here. Releases use `YY.MM.DDHHmm` (UTC) ver
 
 ### NEW
 
+### IMPROVED
+
+### FIXED
+
+## [26.12.131922]
+
+### NEW
+
 - code-server serves HTTPS by default with a self-signed certificate made for this machine's names and addresses (`/etc/thoth/code-server/tls.crt`, 10 years, remade if the addresses change). The Hub's code-server card links `https://` and offers the certificate for download, to import as trusted on each device. `thoth code-server tls [on|off|renew]` switches it, e.g. `off` for a reverse proxy that talks plain HTTP to its upstream.
 
 ### IMPROVED
