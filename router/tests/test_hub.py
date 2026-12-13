@@ -361,6 +361,8 @@ def test_mcp_panel_lists_checks_disables_and_shows_logs(hub, tmp_path, monkeypat
     config = {"mcpServers": {"context7": {"command": "npx", "args": ["-y", "@upstash/context7-mcp"]},
                              "gh": {"type": "http", "url": "https://mcp.example/", "headers": {"Authorization": "x"}}}}
     (home / ".claude.json").write_text(json.dumps(config))
+    (home / ".local" / "bin").mkdir(parents=True)
+    (home / ".local" / "bin" / "claude").write_text("")  # run_claude is faked below
     log_dir = home / ".cache" / "claude-cli-nodejs" / "-home-coder-app" / "mcp-logs-context7"
     log_dir.mkdir(parents=True)
     (log_dir / "a.jsonl").write_text(json.dumps({"debug": "Starting connection", "timestamp": "t1", "cwd": "/x"}) + "\n")
