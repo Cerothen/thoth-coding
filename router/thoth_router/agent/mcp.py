@@ -148,10 +148,16 @@ def servers(paths: Paths, check: bool) -> dict[str, Any]:
                 error = (result.stderr or result.stdout).strip()[-500:]
         except (OSError, subprocess.TimeoutExpired, McpError) as exc:
             error = str(exc)
+    # How each server reaches Open WebUI, from the last `thoth-admin mcp-sync`.
+    try:
+        openwebui = json.loads((paths.hub_dir / "mcp-openwebui.json").read_text()).get("servers") or {}
+    except (OSError, ValueError):
+        openwebui = {}
     rows = []
     for name, config in configured.items():
         row = {"name": name, "enabled": True, "config": _masked(config),
-               "kind": config.get("type", "stdio"), "state": "unchecked", "status": "not checked yet"}
+               "kind": config.get("type", "stdio"), "state": "unchecked", "status": "not checked yet",
+               "openwebui": openwebui.get(name, "")}
         row.update({k: v for k, v in health.get(name, {}).items() if k in ("state", "status")})
         rows.append(row)
     for name, config in _stash(paths).items():

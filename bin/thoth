@@ -79,6 +79,7 @@ Hub access (sign-in, forward_auth, root terminal)
   mcp add-custom <name> --command '...' | --npx pkg | --uvx pkg | --url URL [--transport sse]
                  [--arg a] [--env K=V] [--header 'K: V'] [--client-id id --client-secret-file f --callback-port p]
   mcp login|remove|enable|disable <name>
+  mcp sync                                      share the MCP servers with Open WebUI now (automatic on every change)
   hub show
   hub login-users <user,...> [--session-hours N]   system-password sign-in (default root)
   hub forward-auth [on|off] [--user-header H] [--groups-header H] [--trusted-proxies ip,cidr]

@@ -416,6 +416,20 @@ wait_for_http() {
   return 0
 }
 
+# Like wait_for_http, but any HTTP answer counts (a 401 from a keyed service
+# still proves it is up).
+wait_for_http_any() {
+  local url="$1" timeout="${2:-60}" waited=0 code
+  is_dry_run && return 0
+  while true; do
+    code="$(curl -sk -o /dev/null -w '%{http_code}' --max-time 3 "$url" || true)"
+    [[ -n "$code" && "$code" != "000" ]] && return 0
+    [[ $waited -ge $timeout ]] && return 1
+    sleep 2
+    waited=$((waited + 2))
+  done
+}
+
 port_in_use() {
   ss -ltnH "sport = :$1" 2>/dev/null | grep -q .
 }

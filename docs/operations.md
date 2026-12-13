@@ -125,6 +125,26 @@ apart by their router key, so give another tool its own key
 `Authorization: Bearer <key>`. Changes made through it are logged by
 `thoth-hub-agent`.
 
+## MCP servers in every app
+
+Claude Code's list (`~dev/.claude.json`, managed with `thoth mcp` or the Hub's
+MCP tab) is the one source of truth:
+
+- Claude Code CLI, the code-server Claude extension and CloudCLI all run the same
+  `claude` as the dev user, so they share it as is.
+- Open WebUI gets every server too, kept in step by `thoth-admin mcp-sync`
+  (a path unit runs it whenever the list changes; `thoth mcp sync` runs it now):
+  - stdio and SSE servers run in mcpo (`thoth-mcpo`, 127.0.0.1:8811, keyed) and
+    show up as tool servers named after the server;
+  - Streamable HTTP servers (and the thoth server) are added as native MCP;
+  - OAuth servers are skipped (their tokens live in Claude Code's store): add
+    them in Open WebUI, Admin Settings, and sign in there.
+- Open WebUI loads OpenAPI tool servers when it starts, so adding or removing a
+  stdio server restarts it (a few seconds).
+- The servers are admin-only in Open WebUI, like any connection added there.
+  Turn tools on per chat (the + menu), or per model in Workspace, Models.
+- The Hub's MCP tab shows how each server reaches Open WebUI.
+
 ## Model names
 
 Provider model names change often. `thoth provider models <name>` shows what

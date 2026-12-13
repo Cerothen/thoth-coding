@@ -39,11 +39,11 @@ SCARF_NO_ANALYTICS=true" 600 || true
     install_unit thoth-open-webui.service OPEN_WEBUI_BIN BIND_ADDR
   enable_and_restart thoth-open-webui
 
-  # The thoth MCP server (router /mcp) as an Open WebUI tool server. Open WebUI
-  # creates its settings rows on first start, so wait for it before writing.
-  # Stdio MCP servers (the Claude Code ones) need an HTTP bridge such as mcpo.
+  # The thoth MCP server and every Claude Code MCP server, as Open WebUI tool
+  # servers (components/mcpo.sh). Open WebUI creates its settings rows on
+  # first start, so wait for it before writing.
   if ! is_dry_run && wait_for_http "http://127.0.0.1:3000/health" 180; then
-    "$THOTH_ADMIN_BIN" openwebui-mcp || log_warn "could not register the thoth MCP server in Open WebUI"
+    "$THOTH_ADMIN_BIN" mcp-sync || log_warn "could not register the MCP servers in Open WebUI; retry: thoth mcp sync"
   fi
 }
 

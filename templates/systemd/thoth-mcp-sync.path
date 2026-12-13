@@ -1,0 +1,10 @@
+[Unit]
+Description=thoth: watch Claude Code's MCP list
+
+[Path]
+PathChanged={{DEV_HOME}}/.claude.json
+TriggerLimitIntervalSec=10s
+TriggerLimitBurst=3
+
+[Install]
+WantedBy=paths.target

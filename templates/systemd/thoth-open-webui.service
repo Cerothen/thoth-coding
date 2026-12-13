@@ -1,6 +1,6 @@
 [Unit]
 Description=thoth: Open WebUI
-After=network-online.target thoth-router.service
+After=network-online.target thoth-router.service thoth-mcpo.service
 Wants=network-online.target
 
 [Service]

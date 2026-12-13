@@ -562,9 +562,24 @@ def _pairs(items: list[str] | None, separator: str = "=") -> dict[str, str]:
     return pairs
 
 
+def cmd_mcp_sync(paths: Paths, restart_bridge: bool = False) -> None:
+    from .openwebui import sync
+    report = sync(paths, restart_bridge=restart_bridge)
+    print("Claude Code's MCP servers in Open WebUI (the code-server extension and CloudCLI share Claude Code's list):")
+    for name, via in sorted(report["servers"].items()):
+        print(f"  {name:<20} {via}")
+    if not report["servers"]:
+        print("  (none yet: thoth mcp add <preset>)")
+    for note in report["notes"]:
+        print(f"note: {note}")
+
+
 def cmd_mcp(paths: Paths, args) -> None:
     mcp = _mcp()
     action = args.mcp_cmd
+    if action == "sync":
+        cmd_mcp_sync(paths, restart_bridge=True)
+        return
     if action == "catalog":
         presets = mcp.load_presets(paths)
         for category in sorted({s.get("category", "Other") for s in presets.values()}):
@@ -688,7 +703,9 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     sub.add_parser("render", help="regenerate gateway config, routes and hub data")
-    sub.add_parser("openwebui-mcp", help=argparse.SUPPRESS)  # installer: thoth MCP server in Open WebUI
+    sub.add_parser("openwebui-mcp", help=argparse.SUPPRESS)  # older installers
+    ms = sub.add_parser("mcp-sync", help=argparse.SUPPRESS)  # installer and the thoth-mcp-sync path unit
+    ms.add_argument("--restart-bridge", action="store_true")
 
     prov = sub.add_parser("provider", help="add, remove and test plans and subscriptions")
     psub = prov.add_subparsers(dest="provider_cmd", required=True)
@@ -772,6 +789,7 @@ def build_parser() -> argparse.ArgumentParser:
     msub.add_parser("catalog", help="the integrations thoth knows how to set up")
     sh = msub.add_parser("show", help="what a preset does, its risks and its fields")
     sh.add_argument("preset")
+    msub.add_parser("sync", help="share Claude Code's servers with Open WebUI now (also runs on every change)")
     ls = msub.add_parser("list", help="configured servers")
     ls.add_argument("--check", action="store_true", help="run Claude Code's health check")
     ma = msub.add_parser("add", help="add a server from the catalog")
@@ -829,9 +847,8 @@ def main(argv: list[str] | None = None) -> None:
                         "enable": lambda p, a: cmd_toggle(p, a, True),
                         "disable": lambda p, a: cmd_toggle(p, a, False)}
             handlers[args.provider_cmd](paths, args)
-        elif args.cmd == "openwebui-mcp":
-            from .openwebui import register_from_paths
-            print(f"Open WebUI thoth MCP server: {register_from_paths(paths)}")
+        elif args.cmd in ("openwebui-mcp", "mcp-sync"):
+            cmd_mcp_sync(paths, restart_bridge=getattr(args, "restart_bridge", False))
         elif args.cmd == "notify":
             cmd_notify(paths, args)
         elif args.cmd == "event":

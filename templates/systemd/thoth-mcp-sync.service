@@ -1,0 +1,8 @@
+[Unit]
+Description=thoth: share Claude Code's MCP servers with Open WebUI
+# Claude Code rewrites ~/.claude.json often; a sync with no MCP change is a no-op.
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/thoth/thoth-admin mcp-sync

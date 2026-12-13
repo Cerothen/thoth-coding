@@ -1,0 +1,21 @@
+[Unit]
+Description=thoth: MCP bridge for Open WebUI (mcpo)
+After=network-online.target thoth-router.service
+Wants=network-online.target
+Before=thoth-open-webui.service
+
+[Service]
+User={{DEV_USER}}
+WorkingDirectory=~
+EnvironmentFile=/etc/thoth/env/mcpo.env
+# Nothing to bridge yet: skip cleanly instead of failing.
+ExecCondition=/usr/bin/jq -e '(.mcpServers // {}) | length > 0' /etc/thoth/mcpo/config.json
+ExecStart={{MCPO_PYTHON}} {{MCPO_LAUNCHER}}
+# mcpo connects every server before it listens; waiting here lets Open WebUI
+# (ordered after this unit) find the tools on its first start.
+ExecStartPost=/bin/sh -c 'for i in $(seq 1 120); do curl -s -o /dev/null http://127.0.0.1:8811/docs && exit 0; sleep 1; done; exit 0'
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

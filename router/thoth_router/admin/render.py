@@ -236,6 +236,11 @@ SERVICES = [
      "purpose": "Resume Claude Code sessions from a phone.", "unit": "thoth-cloudcli",
      "login": "Account created on first visit", "config": "/etc/thoth/env/cloudcli.env",
      "probe": "http://127.0.0.1:3001/", "docs": "https://github.com/siteboon/claudecodeui"},
+    {"name": "mcpo", "component": "mcpo", "title": "MCP bridge (mcpo)", "port": 8811, "public": False,
+     "bind": "127.0.0.1", "purpose": "Gives Open WebUI the stdio MCP servers Claude Code has (thoth mcp sync).",
+     "unit": "thoth-mcpo", "login": "API key (MCPO_API_KEY), used by Open WebUI",
+     "config": "/etc/thoth/mcpo/config.json", "probe": "http://127.0.0.1:8811/docs",
+     "docs": "https://github.com/open-webui/mcpo"},
     {"name": "caddy", "component": "caddy", "title": "HTTPS front door (Caddy)", "port": 443, "public": True,
      "scheme": "https", "purpose": "One HTTPS address for every web UI; port 80 redirects here.",
      "unit": "thoth-caddy", "login": "none (each app keeps its own sign-in)",
@@ -257,7 +262,8 @@ CADDY_LINKS: dict[str, list[tuple[str, str]]] = {
 }
 
 
-def build_services(components: dict[str, Any], bind: str, dev_user: str, gemini_active: bool) -> list[dict[str, Any]]:
+def build_services(components: dict[str, Any], bind: str, dev_user: str, gemini_active: bool,
+                   bridge_servers: int = 0) -> list[dict[str, Any]]:
     cards = []
     caddy_public = "caddy" in components and listen_address(components, "caddy", bind) != "127.0.0.1"
     for svc in SERVICES:
@@ -284,6 +290,9 @@ def build_services(components: dict[str, Any], bind: str, dev_user: str, gemini_
             # Added next to the direct port links, which stay as they are.
             card["links"] = list(card.get("links") or []) + [
                 {"label": label, "https": path} for label, path in CADDY_LINKS[svc["name"]]]
+        if svc["name"] == "mcpo" and not bridge_servers:
+            card["probe"] = ""
+            card["purpose"] += " Idle: no stdio MCP servers to bridge yet."
         if svc["name"] == "gemini-fastapi" and not gemini_active:
             card["probe"] = ""
             card["purpose"] += " Idle until a gemini-web provider is added."
@@ -342,7 +351,12 @@ def render_all(paths: Paths, reload: bool = True) -> dict[str, bool]:
         hubconfig.save(hub_file, hubconfig.load(hub_file))
 
     bind = thoth_env.get("THOTH_BIND", "0.0.0.0")
-    services = build_services(components, bind, thoth_env.get("THOTH_DEV_USER", "coder"), gemini_active)
+    try:
+        bridge_servers = len(json.loads((paths.etc / "mcpo" / "config.json").read_text()).get("mcpServers") or {})
+    except (OSError, ValueError):
+        bridge_servers = 0
+    services = build_services(components, bind, thoth_env.get("THOTH_DEV_USER", "coder"), gemini_active,
+                              bridge_servers)
     write_private(paths.hub_dir / "services.json", json.dumps(services, indent=2), 0o644)
     ports = [{"name": s["title"], "port": s["port"]} for s in services if s.get("public") and s.get("port")]
     write_private(paths.hub_dir / "setup.json",

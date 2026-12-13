@@ -990,7 +990,7 @@ function renderMcp() {
   document.getElementById("mcp").innerHTML = rows.map(m => {
     const dot = m.state === "ok" ? "ok" : m.state === "failing" ? "failing" : m.state === "disabled" ? "disabled" : "expiring";
     return `<tr><td><span class="dot ${dot}"></span> ${esc(m.name)}</td><td>${esc(m.kind)}</td>
-      <td>${esc(m.status)}</td><td>${mcpRuns(m.config)}</td>
+      <td>${esc(m.status)}${m.openwebui ? `<div class="muted" style="font-size:12px">Open WebUI: ${esc(m.openwebui)}</div>` : ""}</td><td>${mcpRuns(m.config)}</td>
       <td><div class="actions" style="margin:0">
         ${m.enabled && (m.kind === "http" || m.kind === "sse") && !(m.config.headers && m.config.headers.Authorization)
           ? `<button class="btn" data-mcp-login="${esc(m.name)}" title="OAuth sign-in: open the link, then paste the localhost address back if the browser cannot load it">Sign in</button>` : ""}

@@ -73,6 +73,7 @@ component_upstream_latest() {
     code-server) curl -fsSL https://registry.npmjs.org/code-server/latest | jq -r .version ;;
     ollama) curl -fsSL https://api.github.com/repos/ollama/ollama/releases/latest | jq -r '.tag_name | ltrimstr("v")' ;;
     cliproxyapi) curl -fsSL https://api.github.com/repos/router-for-me/CLIProxyAPI/releases/latest | jq -r '.tag_name | ltrimstr("v")' ;;
+    mcpo) curl -fsSL https://pypi.org/pypi/mcpo/json | jq -r .info.version ;;
     caddy) curl -fsSL https://api.github.com/repos/caddyserver/caddy/releases/latest | jq -r '.tag_name | ltrimstr("v")' ;;
     *) die "--component-latest is not supported for $1" ;;
   esac

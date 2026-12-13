@@ -13,6 +13,9 @@ CODE_SERVER_VERSION=4.150.0
 CLAUDE_CODE_VERSION=2.1.346
 OPEN_WEBUI_VERSION=0.14.0
 CLOUDCLI_VERSION=1.37.13
+# Bridge that gives Open WebUI the stdio MCP servers (components/mcpo.sh)
+MCPO_VERSION=0.0.22
+MCPO_PYTHON=3.12
 # HTTPS front door on :80/:443 (components/caddy.sh)
 CADDY_VERSION=2.11.9
 NODE_VERSION=26.15.0

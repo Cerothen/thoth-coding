@@ -1,17 +1,32 @@
-"""Registers the thoth MCP server in Open WebUI.
+"""Shares Claude Code's MCP servers with Open WebUI (`thoth-admin mcp-sync`).
+
+Claude Code's user-scope list (~dev/.claude.json) is the one source of truth:
+the code-server extension and CloudCLI run the same claude and already see it.
+Open WebUI gets every server too:
+
+- the thoth server and other Streamable HTTP servers as native MCP connections;
+- stdio and SSE servers through mcpo (components/mcpo.sh), which serves each
+  one as an OpenAPI tool server at http://127.0.0.1:8811/<name>;
+- servers that sign in with OAuth are skipped: their tokens live in Claude
+  Code's own store, so they have to be signed in to in Open WebUI itself.
 
 Open WebUI (0.14) keeps its settings as one row per key in the `config` table
-of webui.db and reads them from there on every request. TOOL_SERVER_CONNECTIONS
-in the environment only seeds that row on the very first start, so thoth
-upserts its own entry in the row instead: Open WebUI picks it up without a
-restart, and connections the user added in Admin Settings are left alone.
+of webui.db. MCP connections are read from there on every request; OpenAPI
+tool servers are read once at start, so a change to those restarts it.
+Entries thoth manages carry an info.id starting with "thoth"; everything else
+in the list belongs to the user and is left alone.
 """
 
 from __future__ import annotations
 
 import json
+import os
+import pwd
 import sqlite3
+import subprocess
 import time
+import urllib.error
+import urllib.request
 from pathlib import Path
 from typing import Any
 
@@ -19,10 +34,14 @@ from .paths import Paths, read_env_file
 
 CONFIG_KEY = "tool_server.connections"
 THOTH_ID = "thoth"
+MANAGED_PREFIX = "thoth-mcp-"
+MCPO_URL = "http://127.0.0.1:8811"
 
+
+# ---------- Open WebUI connection entries ----------
 
 def thoth_connection(key: str, url: str = "http://127.0.0.1:4000/mcp") -> dict[str, Any]:
-    """Open WebUI's native MCP client speaks Streamable HTTP, which the router's /mcp is."""
+    """The router's own MCP server (Streamable HTTP), keyed as the open-webui client."""
     return {
         "type": "mcp",
         "url": url,
@@ -36,26 +55,67 @@ def thoth_connection(key: str, url: str = "http://127.0.0.1:4000/mcp") -> dict[s
     }
 
 
-def merge_connection(connections: list[dict[str, Any]], entry: dict[str, Any]) -> list[dict[str, Any]]:
-    """Replaces thoth's own entry (by info.id) and keeps everything else in order.
-    A user's choice to switch thoth off in Open WebUI is kept."""
-    merged, found = [], False
+def bridged_connection(name: str, key: str) -> dict[str, Any]:
+    return {
+        "type": "openapi",
+        "url": f"{MCPO_URL}/{name}",
+        "path": "openapi.json",
+        "auth_type": "bearer",
+        "key": key,
+        "config": {"enable": True, "access_grants": []},
+        "info": {"id": MANAGED_PREFIX + name, "name": name,
+                 "description": f"Claude Code MCP server {name} (via the thoth mcpo bridge)"},
+    }
+
+
+def native_connection(name: str, server: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "type": "mcp",
+        "url": server["url"],
+        "path": "",
+        "auth_type": "none",  # any credentials are in the headers, as for Claude Code
+        "headers": dict(server.get("headers") or {}),
+        "key": "",
+        "config": {"enable": True, "access_grants": []},
+        "info": {"id": MANAGED_PREFIX + name, "name": name,
+                 "description": f"Claude Code MCP server {name}"},
+    }
+
+
+def _is_managed(conn: Any) -> bool:
+    entry_id = (conn.get("info") or {}).get("id", "") if isinstance(conn, dict) else ""
+    return entry_id == THOTH_ID or entry_id.startswith(MANAGED_PREFIX)
+
+
+def merge_managed(connections: list[Any], desired: list[dict[str, Any]]) -> list[Any]:
+    """Puts thoth's entries in place of the old ones (same position when it
+    can), drops managed entries no longer wanted and keeps the user's own.
+    A server switched off in Open WebUI stays off."""
+    wanted = {entry["info"]["id"]: entry for entry in desired}
+    merged: list[Any] = []
+    placed: set[str] = set()
     for conn in connections:
-        if isinstance(conn, dict) and (conn.get("info") or {}).get("id") == THOTH_ID:
-            updated = dict(entry)
-            enabled = (conn.get("config") or {}).get("enable", True)
-            updated["config"] = {**(conn.get("config") or {}), **entry["config"], "enable": enabled}
-            merged.append(updated)
-            found = True
-        else:
+        if not _is_managed(conn):
             merged.append(conn)
-    if not found:
-        merged.append(entry)
+            continue
+        entry_id = conn["info"]["id"]
+        if entry_id not in wanted or entry_id in placed:
+            continue
+        updated = dict(wanted[entry_id])
+        enabled = (conn.get("config") or {}).get("enable", True)
+        updated["config"] = {**(conn.get("config") or {}), **updated["config"], "enable": enabled}
+        merged.append(updated)
+        placed.add(entry_id)
+    merged.extend(entry for entry_id, entry in wanted.items() if entry_id not in placed)
     return merged
 
 
-def register(db: Path, entry: dict[str, Any]) -> bool:
-    """Upserts thoth's connection; True when the stored value changed."""
+def _openapi_part(connections: list[Any]) -> list[Any]:
+    return [c for c in connections if isinstance(c, dict) and c.get("type", "openapi") == "openapi"]
+
+
+def write_connections(db: Path, desired: list[dict[str, Any]]) -> tuple[bool, bool]:
+    """Upserts the managed entries. Returns (changed, OpenAPI servers changed)."""
     con = sqlite3.connect(db, timeout=30)
     try:
         columns = {row[1] for row in con.execute("PRAGMA table_info(config)")}
@@ -65,9 +125,9 @@ def register(db: Path, entry: dict[str, Any]) -> bool:
         current = json.loads(row[0]) if row and row[0] else []
         if not isinstance(current, list):
             current = []
-        merged = merge_connection(current, entry)
+        merged = merge_managed(current, desired)
         if merged == current:
-            return False
+            return False, False
         value = json.dumps(merged)
         if row:
             con.execute("UPDATE config SET value = ?, updated_at = ? WHERE key = ?",
@@ -76,17 +136,158 @@ def register(db: Path, entry: dict[str, Any]) -> bool:
             con.execute("INSERT INTO config (key, value, updated_at) VALUES (?, ?, ?)",
                         (CONFIG_KEY, value, int(time.time())))
         con.commit()
-        return True
+        return True, _openapi_part(merged) != _openapi_part(current)
     finally:
         con.close()
 
 
-def register_from_paths(paths: Paths) -> str:
+# ---------- planning ----------
+
+def plan(servers: dict[str, Any]) -> tuple[dict[str, Any], list[tuple[str, dict[str, Any]]], dict[str, str]]:
+    """Splits Claude Code's servers into (mcpo config, native HTTP servers, how each one is shared)."""
+    bridged: dict[str, Any] = {}
+    native: list[tuple[str, dict[str, Any]]] = []
+    via: dict[str, str] = {}
+    for name, server in sorted(servers.items()):
+        if not isinstance(server, dict):
+            continue
+        if name == THOTH_ID:
+            via[name] = "native (thoth)"
+            continue
+        kind = server.get("type") or ("stdio" if server.get("command") else "sse")
+        if server.get("oauth") or server.get("headersHelper"):
+            via[name] = "skipped: signs in with OAuth; add it in Open WebUI (Admin, Connectors) and sign in there"
+        elif kind == "stdio" and server.get("command"):
+            entry = {"command": server["command"], "args": list(server.get("args") or [])}
+            if server.get("env"):
+                entry["env"] = dict(server["env"])
+            if server.get("cwd"):
+                entry["cwd"] = server["cwd"]
+            bridged[name] = entry
+            via[name] = "bridge (mcpo)"
+        elif kind == "http" and server.get("url"):
+            native.append((name, server))
+            via[name] = "native"
+        elif kind == "sse" and server.get("url"):
+            # Open WebUI's MCP client speaks Streamable HTTP only.
+            bridged[name] = {"type": "sse", "url": server["url"], "headers": dict(server.get("headers") or {})}
+            via[name] = "bridge (mcpo)"
+        else:
+            via[name] = f"skipped: unsupported server type {kind}"
+    return {"mcpServers": bridged}, native, via
+
+
+# ---------- the sync ----------
+
+def _dev_user(paths: Paths) -> str:
+    return read_env_file(paths.thoth_env).get("THOTH_DEV_USER", "coder")
+
+
+def _claude_servers(user: str) -> dict[str, Any]:
+    try:
+        home = Path(pwd.getpwnam(user).pw_dir)
+        return json.loads((home / ".claude.json").read_text()).get("mcpServers") or {}
+    except (KeyError, OSError, ValueError):
+        return {}
+
+
+def _systemctl(*args: str) -> int:
+    return subprocess.run(["systemctl", *args], check=False, capture_output=True).returncode
+
+
+def _unit_exists(unit: str) -> bool:
+    return Path("/etc/systemd/system", unit).exists()
+
+
+def _write_bridge_config(path: Path, config: dict[str, Any], user: str) -> bool:
+    content = json.dumps(config, indent=2, sort_keys=True) + "\n"
+    if path.exists() and path.read_text() == content:
+        return False
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(content)
+    os.chmod(tmp, 0o600)  # holds the servers' env, tokens included
+    try:
+        entry = pwd.getpwnam(user)
+        os.chown(tmp, entry.pw_uid, entry.pw_gid)
+    except (KeyError, PermissionError):
+        pass
+    tmp.replace(path)
+    return True
+
+
+def _wait_for_bridge(names: list[str], key: str, timeout: float = 120) -> list[str]:
+    """Waits until mcpo serves each server's spec; returns the ones that never came up."""
+    pending = list(names)
+    deadline = time.monotonic() + timeout
+    while pending and time.monotonic() < deadline:
+        for name in list(pending):
+            request = urllib.request.Request(f"{MCPO_URL}/{name}/openapi.json",
+                                             headers={"Authorization": f"Bearer {key}"})
+            try:
+                with urllib.request.urlopen(request, timeout=5) as response:
+                    if response.status == 200:
+                        pending.remove(name)
+            except (urllib.error.URLError, OSError):
+                pass
+        if pending:
+            time.sleep(2)
+    return pending
+
+
+def status_file(paths: Paths) -> Path:
+    return paths.hub_dir / "mcp-openwebui.json"
+
+
+def sync(paths: Paths, restart_bridge: bool = False) -> dict[str, Any]:
+    user = _dev_user(paths)
+    secrets = read_env_file(paths.secrets_file)
+    bridge_config, native, via = plan(_claude_servers(user))
+    bridged = sorted(bridge_config["mcpServers"])
+    report: dict[str, Any] = {"at": time.time(), "servers": via, "notes": []}
+
+    bridge_installed = _unit_exists("thoth-mcpo.service")
+    mcpo_key = secrets.get("MCPO_API_KEY", "")
+    if not bridge_installed and bridged:
+        for name in bridged:
+            via[name] = "skipped: the mcpo bridge is not installed (thoth install --components mcpo)"
+        bridged = []
+    if bridge_installed:
+        changed = _write_bridge_config(paths.etc / "mcpo" / "config.json", bridge_config, user)
+        if bridged and (changed or restart_bridge or _systemctl("is-active", "--quiet", "thoth-mcpo") != 0):
+            _systemctl("reset-failed", "thoth-mcpo")
+            _systemctl("restart", "thoth-mcpo")
+            for name in _wait_for_bridge(bridged, mcpo_key):
+                via[name] = "bridge (mcpo): not answering yet, see journalctl -u thoth-mcpo"
+        elif not bridged:
+            _systemctl("stop", "thoth-mcpo")
+
+    desired: list[dict[str, Any]] = []
+    router_secret = secrets.get("ROUTER_KEY_open_webui", "")
+    if router_secret:
+        desired.append(thoth_connection(f"thk-{router_secret}"))
+    desired += [bridged_connection(name, mcpo_key) for name in bridged]
+    desired += [native_connection(name, server) for name, server in native]
+
     db = paths.var / "open-webui" / "webui.db"
     if not db.exists():
-        return f"skipped: {db} does not exist yet (Open WebUI has not started)"
-    secret = read_env_file(paths.secrets_file).get("ROUTER_KEY_open_webui", "")
-    if not secret:
-        return "skipped: no router key for open-webui"
-    changed = register(db, thoth_connection(f"thk-{secret}"))
-    return "registered" if changed else "already registered"
+        report["notes"].append("Open WebUI has not started yet; it is registered on its first start")
+    else:
+        changed, openapi_changed = write_connections(db, desired)
+        report["openwebui_changed"] = changed
+        if openapi_changed and _systemctl("is-active", "--quiet", "thoth-open-webui") == 0:
+            # Open WebUI reads OpenAPI tool servers once at start.
+            _systemctl("restart", "thoth-open-webui")
+            report["notes"].append("restarted Open WebUI to load the changed tool servers")
+    try:
+        status_file(paths).parent.mkdir(parents=True, exist_ok=True)
+        status_file(paths).write_text(json.dumps(report, indent=2) + "\n")
+    except OSError:
+        pass
+    return report
+
+
+def register_from_paths(paths: Paths) -> str:
+    """Kept for older installers that call `thoth-admin openwebui-mcp`."""
+    report = sync(paths)
+    return "; ".join(report["notes"]) or "registered"
