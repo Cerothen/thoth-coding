@@ -6,6 +6,14 @@ All user-facing changes are recorded here. Releases use `YY.MM.DDHHmm` (UTC) ver
 
 ### NEW
 
+### IMPROVED
+
+### FIXED
+
+## [26.12.131842]
+
+### NEW
+
 - Thoth MCP server, registered for Claude Code as `thoth` (router `/mcp`, the client's router key as its identity). Tools: `thoth_status`, `thoth_providers`, `thoth_usage`, `thoth_routing`, `thoth_subagents`, `thoth_mcp_servers`, plus changes (enable/disable or re-tier a provider, point an alias at another model, change a sub-agent's model, toggle an MCP server) where allowed.
 - Hub tab "Thoth MCP": access per information area (status, providers, usage, routing, sub-agents, MCP) for everyone and per router client: off, read or write. Read-only for all by default.
 
