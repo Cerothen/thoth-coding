@@ -6,11 +6,15 @@ All user-facing changes are recorded here. Releases use `YY.MM.DDHHmm` (UTC) ver
 
 ### NEW
 
-- Debug popup: "Download full logs" saves every service's log (since the last reset, or the last 15 minutes) as a redacted text file, and rewrites the report to point to that file instead of carrying log excerpts.
-
 ### IMPROVED
 
 ### FIXED
+
+## [26.12.131541]
+
+### NEW
+
+- Debug popup: "Download full logs" saves every service's log (since the last reset, or the last 15 minutes) as a redacted text file, and rewrites the report to point to that file instead of carrying log excerpts.
 
 ## [26.12.131539]
 
