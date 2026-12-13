@@ -227,6 +227,27 @@ changelog_url() {
   esac
 }
 
+# A release can change a component's settings without changing its version
+# (code-server's HTTPS, Claude Code's settings.json, the extension settings).
+# Components that were not updated above still get their configure step, so
+# those changes land. A failure here is reported but rolls nothing back: the
+# component's version did not change.
+reconfigure_unchanged() {
+  local updated=" " line name
+  for line in "$@"; do
+    read -r name _ <<< "$line"
+    updated+="$name "
+  done
+  for name in "${COMPONENT_ORDER[@]}"; do
+    [[ -n "$(state_get "$name" version)" ]] || continue
+    [[ "$updated" == *" $name "* ]] && continue
+    log_info "[$name] applying this release's settings"
+    if ! ( call_fn "$name" configure ) || ! healthy_within "$name"; then
+      log_warn "[$name] settings from $THOTH_VERSION did not apply cleanly; see: journalctl -u thoth-$name -n 100"
+    fi
+  done
+}
+
 apply_update() {
   local tag="$1" new_home="$2"
   shift 2
@@ -266,6 +287,7 @@ apply_update() {
     die "update stopped at $name; it was rolled back to $from" "see: journalctl -u thoth-$name -n 100"
   done
 
+  reconfigure_unchanged "$@"
   install_unit_dropins
   "$THOTH_ADMIN" render >/dev/null || true
   write_update_status "succeeded" "release $tag"
