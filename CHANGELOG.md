@@ -6,6 +6,14 @@ All user-facing changes are recorded here. Releases use `YY.MM.DDHHmm` (UTC) ver
 
 ### NEW
 
+### IMPROVED
+
+### FIXED
+
+## [26.12.131647]
+
+### NEW
+
 - Debug popup: "Copy and clear recorded reports" copies the report and starts the next one from now, so reports never overlap.
 
 ### IMPROVED
