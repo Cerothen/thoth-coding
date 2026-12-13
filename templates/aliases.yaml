@@ -40,6 +40,8 @@ aliases:
     description: Gemini family, direct
   gemini-web:
     description: Gemini Web (cookie) chat
+  copilot:
+    description: GitHub Copilot, direct
 # Full model IDs that Claude Code may send map onto aliases.
 match:
   "claude-opus-*": opus

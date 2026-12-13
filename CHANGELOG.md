@@ -6,9 +6,15 @@ All user-facing changes are recorded here. Releases use `YY.MM.DDHHmm` (UTC) ver
 
 ### NEW
 
+- GitHub Copilot provider (`thoth provider add copilot`), Free and paid plans (Pro, Pro+, Max, Business), through CLIProxyAPI's own Copilot device login. Models come from the account's catalog; it sits in tier 2 so it backs up direct Claude and ChatGPT subscriptions, and Free (automatic model selection only) serves just the role aliases. New `copilot` router alias.
+
 ### IMPROVED
 
+- CLIProxyAPI 8.1.24 (Copilot support, atomic auth-file writes, config reload across atomic renames).
+
 ### FIXED
+
+- Grok login used a flag CLIProxyAPI does not have; it now uses `-xai-login` with current Grok model names.
 
 ## [26.12.131647]
 

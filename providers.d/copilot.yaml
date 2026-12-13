@@ -1,0 +1,38 @@
+type: copilot
+label: GitHub Copilot (Free / Pro / Pro+ / Max / Business) via CLIProxyAPI Copilot login
+auth: oauth
+# Copilot spends a monthly AI-credit allowance, so it backs up the direct
+# subscriptions instead of competing with them for the same aliases.
+default_tier: 2
+privacy_ok: true
+cliproxy:
+  kind: copilot
+  login_flag: -copilot-login
+  auth_type: copilot
+  # GitHub device login: open github.com/login/device anywhere and type the code.
+  device_flow: true
+# The account's own catalog decides what is really there; these are only the
+# preselection. Free (and Student) only get automatic model selection.
+plans:
+  free: [fusion-standard]
+  pro: [claude-sonnet-5.5, claude-haiku-5.5, gpt-6.1-terra, gemini-4-hydrogen]
+  pro-plus: [claude-opus-5.5, claude-sonnet-5.5, claude-haiku-5.5, gpt-6.2-sol, gpt-6.1-terra, gemini-4-hydrogen, grok-4.7]
+  max: [claude-opus-5.5, claude-sonnet-5.5, claude-haiku-5.5, claude-fable-5.2, gpt-6.2-sol, gpt-6.1-terra, gemini-4-hydrogen, grok-4.7]
+  business: [claude-opus-5.5, claude-sonnet-5.5, claude-haiku-5.5, gpt-6.2-sol, gpt-6.1-terra, gemini-4-hydrogen, grok-4.7]
+default_plan: pro
+# Each alias lists models in order of preference; "*" means the first model you chose.
+# opus/sonnet/haiku only take Claude models; the role aliases take whatever the plan has.
+offers:
+  opus: [claude-opus-5.5]
+  sonnet: [claude-sonnet-5.5]
+  haiku: [claude-haiku-5.5]
+  thoth-single-file: [claude-sonnet-5.5, gpt-6.1-terra, "*"]
+  thoth-multi-file: [claude-opus-5.5, claude-sonnet-5.5, gpt-6.2-sol, "*"]
+  thoth-review: [claude-opus-5.5, gpt-6.2-sol, claude-sonnet-5.5, "*"]
+  thoth-research: [gemini-4-hydrogen, gpt-6.2-sol, claude-sonnet-5.5, "*"]
+  thoth-specialist: [claude-fable-5.2]
+  gpt: [gpt-6.2-sol, gpt-6.1-terra]
+  grok: [grok-4.7]
+  gemini: [gemini-4-hydrogen]
+  copilot: ["*"]
+test_model: claude-haiku-5.5

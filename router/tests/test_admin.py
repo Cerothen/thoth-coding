@@ -337,3 +337,31 @@ def test_shipped_subagents_have_valid_yaml_front_matter():
         header = path.read_text().split("---")[1]
         meta = yaml.safe_load(header)
         assert meta["name"] == path.stem and meta["description"] and meta["model"], path.name
+
+
+def test_copilot_discovery_keeps_only_its_prefixed_models(thoth_dirs, monkeypatch):
+    from thoth_router.admin.store import Provider
+    listed = ["claude-sonnet-5-5", "copilot/claude-sonnet-5.5", "copilot/gpt-6.2-sol", "gemini-web/x"]
+    monkeypatch.setattr(discover, "_get", lambda *a, **k: {"data": [{"id": i} for i in listed]})
+    spec = yaml.safe_load((thoth_dirs.home / "providers.d" / "copilot.yaml").read_text())
+    provider = Provider(name="copilot", type="copilot", plan="pro", tier=2)
+    assert discover.discover(thoth_dirs, provider, spec, {}) == ["claude-sonnet-5.5", "gpt-6.2-sol"]
+    assert render.upstream_model(provider, "copilot", "gpt-6.2-sol") == "copilot/gpt-6.2-sol"
+
+
+def test_copilot_paid_backs_up_claude_and_free_only_takes_role_aliases(admin, thoth_dirs, monkeypatch):
+    logins = iter([["claude-a.json"], ["copilot-1.json"], ["copilot-2.json"]])
+    monkeypatch.setattr(cli, "_oauth_login", lambda *a: next(logins))
+    admin("provider", "add", "claude", "--name", "claude", "--plan", "max", "--yes", "--no-test")
+    monkeypatch.setattr(discover, "discover", lambda *a: ["claude-opus-5.5", "claude-sonnet-5.5", "gpt-6.2-sol"])
+    admin("provider", "add", "copilot", "--name", "copilot-pro", "--plan", "pro-plus", "--yes", "--no-test")
+    monkeypatch.setattr(discover, "discover", lambda *a: ["fusion-standard"])
+    admin("provider", "add", "copilot", "--name", "copilot-free", "--plan", "free", "--yes", "--no-test")
+
+    routes = yaml.safe_load(thoth_dirs.routes_file.read_text())["aliases"]
+    sonnet = [t["model"] for t in routes["sonnet"]["targets"]]
+    assert sonnet[:2] == ["claude-sonnet-5-5", "copilot/claude-sonnet-5.5"]  # Claude first, Copilot backs it up
+    assert all(t["provider"] != "copilot-free" for t in routes["opus"]["targets"])
+    review = [t["model"] for t in routes["thoth-review"]["targets"]]
+    assert review[-2:] == ["copilot/claude-opus-5.5", "copilot/fusion-standard"]
+    assert routes["copilot"]["targets"][0]["model"] == "copilot/claude-opus-5.5"

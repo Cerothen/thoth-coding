@@ -6,8 +6,10 @@ plugs into CLIProxyAPI.
 
 Keys:
 - `auth`: `oauth` (CLIProxyAPI login flow), `cookie` (Gemini Web), or `api_key`.
-- `cliproxy.kind`: `oauth`, `claude-api`, `gemini-api`, `openai-compat`, or `gemini-web`.
-- `offers`: router alias -> upstream model. Only models in the chosen plan are used.
+- `cliproxy.kind`: `oauth`, `copilot`, `claude-api`, `gemini-api`, `openai-compat`, or `gemini-web`.
+  `copilot` is OAuth whose models CLIProxyAPI lists as `copilot/<model>`.
+- `cliproxy.device_flow`: the login shows a code to type at a URL instead of a localhost callback.
+- `offers`: router alias -> upstream model, or a list in order of preference (`"*"` = first chosen model). Only models in the chosen plan are used.
 - `privacy_ok`: when false, requests that look like they carry secrets skip this provider.
 - `test_model`: the cheap model used by `thoth provider test` (falls back to the first chosen model).
 - `model_filter`: for OAuth types, a regex picking this provider's models out of the gateway's list.

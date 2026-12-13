@@ -6,6 +6,7 @@ Each provider kind is asked in its own way:
   claude-api     <base_url>/v1/models (Anthropic format)
   gemini-api     Google's model list
   oauth          the gateway's /v1/models, filtered by the template's model_filter
+  copilot        the same, keeping the copilot/<model> entries (the account's own catalog)
 """
 
 from __future__ import annotations
@@ -78,10 +79,13 @@ def discover(paths: Paths, provider: Provider, spec: dict[str, Any], secrets: di
     else:  # oauth: whatever the gateway now serves for this login
         ids = _ids(_get(f"{CLIPROXY_URL}/v1/models",
                         {"authorization": f"Bearer {secrets.get('CLIPROXY_CLIENT_KEY', '')}"}, wait_seconds=20))
+        if kind == "copilot":  # Copilot's models are listed as copilot/<model>, per account
+            ids = [i.removeprefix("copilot/") for i in ids if i.startswith("copilot/")]
+        else:
+            ids = [i for i in ids if "/" not in i]  # skip other providers' prefixed aliases
         pattern = spec.get("model_filter")
         if pattern:
             ids = [i for i in ids if re.search(pattern, i)]
-        ids = [i for i in ids if "/" not in i]  # skip other providers' prefixed aliases
 
     ids = sorted(set(ids))
     if not ids:

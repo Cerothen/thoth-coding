@@ -1,18 +1,18 @@
 type: grok
-label: Grok subscription (SuperGrok) via CLIProxyAPI Grok OAuth
+label: Grok subscription (SuperGrok) via CLIProxyAPI xAI OAuth
 auth: oauth
 default_tier: 1
 privacy_ok: true
 cliproxy:
   kind: oauth
-  login_flag: -grok-login
-  auth_type: grok
+  login_flag: -xai-login
+  auth_type: xai
 plans:
-  supergrok: [grok-5, grok-5-mini]
+  supergrok: [grok-4.7, grok-4.7-build-fast]
 default_plan: supergrok
 offers:
-  thoth-research: grok-5
-  thoth-review: grok-5
-  grok: grok-5
+  thoth-research: [grok-4.7, "*"]
+  thoth-review: [grok-4.7, "*"]
+  grok: [grok-4.7, "*"]
 model_filter: "^grok"
-test_model: grok-5-mini
+test_model: grok-4.7-build-fast

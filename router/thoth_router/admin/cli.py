@@ -42,13 +42,17 @@ def _oauth_login(paths: Paths, spec: dict[str, Any], unattended: bool) -> list[s
     """Runs CLIProxyAPI's login flow and returns the auth files it created."""
     before = set(os.listdir(paths.cliproxy_auth_dir)) if paths.cliproxy_auth_dir.exists() else set()
     flag = spec["cliproxy"]["login_flag"]
-    print(f"Starting {spec['label']} login. Open the printed link in your browser.")
+    device_flow = bool(spec["cliproxy"].get("device_flow"))
+    if device_flow:
+        print(f"Starting {spec['label']} login. Open the printed link in any browser and enter the code shown.")
+    else:
+        print(f"Starting {spec['label']} login. Open the printed link in your browser.")
     command = ["runuser", "-u", "thoth-cliproxyapi", "--", CLIPROXY_BIN,
                "-config", str(paths.cliproxy_config), flag, "-no-browser"]
     # The login waits for the browser to come back to a localhost callback,
     # which can't load on a headless LXC. Pasting that address here delivers it.
     process = subprocess.Popen(command, stdin=subprocess.DEVNULL)
-    if not unattended and sys.stdin.isatty():
+    if not unattended and sys.stdin.isatty() and not device_flow:
         print("When the browser ends on a localhost page that fails to load, copy its full")
         print("address from the address bar, paste it here and press Enter.")
         while process.poll() is None:

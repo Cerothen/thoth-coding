@@ -32,6 +32,8 @@ def cliproxy_priority(provider: Provider) -> int:
 def upstream_model(provider: Provider, kind: str, model: str) -> str:
     if kind == "gemini-web":
         return f"gemini-web/{model}"
+    if kind == "copilot":  # CLIProxyAPI lists every Copilot model as copilot/<model>
+        return f"copilot/{model}"
     return f"{provider.name}/{model}" if kind in _PREFIXED_KINDS else model
 
 

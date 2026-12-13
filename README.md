@@ -10,7 +10,7 @@ lifting as sub-agents through one gateway.
 | code-server | 8080 (LAN) | VS Code in the browser, Claude Code extension pinned to the router |
 | Open WebUI | 3000 (LAN) | Chat with sub-agents, timers and automations |
 | CloudCLI | 3001 (LAN) | Claude Code sessions from a phone |
-| CLIProxyAPI | 8317 (local) | Single gateway to Claude, ChatGPT, Grok, Antigravity, Gemini Web, OneProvider, API keys |
+| CLIProxyAPI | 8317 (local) | Single gateway to Claude, ChatGPT, Grok, GitHub Copilot, Antigravity, Gemini Web, OneProvider, API keys |
 | Gemini-FastAPI | 8000 (local) | Gemini Web (Plus) on cookies, behind CLIProxyAPI |
 | Ollama | 11434 (local) | `thoth-coordinator` (qwen3.5:9b), pinned in VRAM |
 
@@ -45,6 +45,7 @@ or 60 GB free disk, a port is taken, or the network is down.
 ```bash
 thoth provider catalog                       # what you can add
 thoth provider add claude                    # OAuth login, then wired in everywhere
+thoth provider add copilot --plan free       # GitHub device login (github.com/login/device); plans: free, pro, pro-plus, max, business
 thoth provider add oneprovider --api-key-file ~/op.key
 thoth provider add gemini-web --cookie-file ~/gemini-cookie.txt   # the "cookie" request header of a signed-in gemini.google.com tab
 thoth notify set --url https://ntfy.sh/my-topic --format ntfy

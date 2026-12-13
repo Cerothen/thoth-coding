@@ -105,7 +105,9 @@ to install automatically).
 ## Known limits
 
 - Gemini-FastAPI has no tagged releases; `versions.lock` follows `main` until a commit SHA is pinned.
-- The Grok OAuth login flag and default model names in `providers.d/` follow the
-  reference setup; adjust with `thoth provider set` if your gateway reports others.
+- Default model names in `providers.d/` are only the preselection; `thoth provider add`
+  asks the gateway what each account really serves.
+- GitHub Copilot Free only offers automatic model selection (`fusion-standard`), so it
+  serves the role aliases and never `opus`/`sonnet`/`haiku`.
 - OneProvider balance is not read; its live test only proves the key works.
 - VBA has no mature Linux language server; only syntax support is installed.
