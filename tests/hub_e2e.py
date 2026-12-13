@@ -104,7 +104,9 @@ check(call("/hub/api/keys/ci-laptop/remove", {})[0] == 200, "router key removed 
 check(call("/hub/api/keys/claude-code/remove", {})[0] == 400, "built-in keys can't be removed")
 
 status, mcp = call("/hub/api/mcp?check=true")
-check(status == 200 and any(m["name"] == "context7" for m in mcp["servers"]), f"MCP servers listed: {mcp}")
+# CI's minimal install skips claude-code: the panel must say so instead of failing.
+check(status == 200 and (any(m["name"] == "context7" for m in mcp["servers"]) or "not installed" in mcp["error"]),
+      f"MCP panel answers: {mcp}")
 status, catalog = call("/hub/api/mcp/catalog")
 check({"github", "gitea", "forgejo"} <= {p["preset"] for p in catalog["presets"]}, "MCP presets offered")
 

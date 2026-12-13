@@ -137,7 +137,9 @@ def servers(paths: Paths, check: bool) -> dict[str, Any]:
     configured = (_user_config(user).get("mcpServers") or {})
     health: dict[str, dict[str, str]] = {}
     error = ""
-    if check:
+    if check and not Path(_claude(user)).exists():
+        error = f"Claude Code is not installed for {user} (component claude-code); nothing to check"
+    elif check:
         try:
             result = run_claude(user, ["mcp", "list"], cwd=_trust_check_dir(user))
             health = parse_list(result.stdout)
