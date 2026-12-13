@@ -19,6 +19,7 @@ comp_router_install() {
   # Always reinstall the package: cheap, and picks up a changed checkout.
   run_step uv pip install --reinstall-package thoth-router --python "$dir/venv/bin/python" "$THOTH_HOME/router"
   router_fetch_xterm "$dir/static"
+  router_fetch_novnc "$dir/static"
   mark_complete router "$version"
   flip_current router "$version"
   run_step mkdir -p "$(dirname "$THOTH_ADMIN_BIN")"
@@ -44,6 +45,21 @@ router_fetch_xterm() {
   rm -rf "$tmp"
 }
 
+# noVNC's browser client, for watching the Playwright browser from the Hub.
+router_fetch_novnc() {
+  local static="$1" archive="$THOTH_VAR/downloads/novnc-${NOVNC_VERSION}.tgz" tmp
+  [[ -f "$static/novnc/core/rfb.js" ]] && return 0
+  run_step mkdir -p "$static" "$THOTH_VAR/downloads"
+  download "https://registry.npmjs.org/@novnc/novnc/-/novnc-${NOVNC_VERSION}.tgz" "$archive" "$NOVNC_SHA256"
+  is_dry_run && return 0
+  tmp="$(mktemp -d)"
+  tar -xzf "$archive" -C "$tmp" package/core package/vendor
+  rm -rf "$static/novnc"
+  mv "$tmp/package" "$static/novnc"
+  chmod -R a+rX "$static/novnc"
+  rm -rf "$tmp"
+}
+
 # The Hub's privileged half: sign-in through PAM, service control, provider
 # jobs. Root, but reachable only through a Unix socket in thoth-router's group.
 router_install_hub_agent() {
@@ -57,13 +73,22 @@ PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" 600 || true
   enable_and_restart thoth-hub-agent
 }
 
-# Creates one router key per client; clients never share a key.
+# Creates one router key per client; clients never share a key. Keys added
+# later with `thoth key add` (or the Hub) are kept.
+ROUTER_BUILTIN_CLIENTS=(claude-code open-webui cloudcli admin)
 router_ensure_keys() {
-  local keys_file="$THOTH_ETC/router-keys" client key content=""
-  for client in claude-code open-webui cloudcli admin; do
+  local keys_file="$THOTH_ETC/router-keys" client key content="" line
+  for client in "${ROUTER_BUILTIN_CLIENTS[@]}"; do
     key="$(secret_get_or_create "ROUTER_KEY_${client//-/_}")"
     content+="${client} thk-${key}"$'\n'
   done
+  if [[ -f "$keys_file" ]]; then
+    while read -r client key; do
+      [[ -z "$client" || " ${ROUTER_BUILTIN_CLIENTS[*]} " == *" $client "* ]] && continue
+      line="$client $key"
+      content+="$line"$'\n'
+    done < "$keys_file"
+  fi
   write_if_changed "$keys_file" "${content%$'\n'}" 640 || true
   run_step chgrp thoth-router "$keys_file"
 }

@@ -38,7 +38,7 @@ class HubAgent:
         self.socket_path = socket_path
         self.http = httpx.AsyncClient(transport=httpx.AsyncHTTPTransport(uds=str(socket_path)),
                                       base_url="http://hub-agent",
-                                      timeout=httpx.Timeout(connect=3, read=60, write=30, pool=5))
+                                      timeout=httpx.Timeout(connect=3, read=240, write=30, pool=5))
 
     @staticmethod
     def forward_headers(headers, cookies, peer: str) -> dict[str, str]:
@@ -136,6 +136,62 @@ def install(app: FastAPI, settings: Settings) -> None:
         if not path.exists():
             raise HTTPException(status_code=404, detail="terminal files not installed; re-run thoth install")
         return FileResponse(path, media_type=STATIC_FILES[name], headers={"cache-control": "max-age=86400"})
+
+    @app.get("/hub/static/novnc/{path:path}")
+    async def hub_novnc(path: str):
+        root = (settings.hub_static_dir / "novnc").resolve()
+        target = (root / path).resolve()
+        if not str(target).startswith(str(root) + "/") or target.suffix != ".js" or not target.is_file():
+            raise HTTPException(status_code=404)
+        return FileResponse(target, media_type="text/javascript", headers={"cache-control": "max-age=86400"})
+
+    @app.websocket("/hub/api/vnc")
+    async def hub_vnc(ws: WebSocket):
+        # The router itself plays websockify: noVNC speaks VNC over this
+        # WebSocket, relayed to x11vnc on 127.0.0.1:5900.
+        if not _same_origin(ws.headers):
+            await ws.close(code=4403)
+            return
+        try:
+            who = await agent.http.get("/session", headers=agent.forward_headers(ws.headers, ws.cookies, _peer(ws)))
+        except httpx.TransportError:
+            await ws.close(code=4503)
+            return
+        if who.status_code != 200:
+            await ws.close(code=4401)
+            return
+        try:
+            reader, writer = await asyncio.open_connection("127.0.0.1", settings.vnc_port)
+        except OSError:
+            await ws.close(code=4404)
+            return
+        subprotocol = "binary" if "binary" in ws.headers.get("sec-websocket-protocol", "") else None
+        await ws.accept(subprotocol=subprotocol)
+
+        async def browser_to_vnc():
+            while True:
+                message = await ws.receive()
+                if message["type"] == "websocket.disconnect":
+                    return
+                if message.get("bytes"):
+                    writer.write(message["bytes"])
+                    await writer.drain()
+
+        async def vnc_to_browser():
+            while data := await reader.read(65536):
+                await ws.send_bytes(data)
+
+        tasks = [asyncio.create_task(browser_to_vnc()), asyncio.create_task(vnc_to_browser())]
+        try:
+            await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            for task in tasks:
+                task.cancel()
+            writer.close()
+            try:
+                await ws.close()
+            except RuntimeError:
+                pass
 
     @app.api_route("/hub/api/{path:path}", methods=["GET", "POST"])
     async def hub_api(path: str, request: Request):

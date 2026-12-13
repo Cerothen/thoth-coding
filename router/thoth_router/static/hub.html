@@ -67,6 +67,7 @@
            background:var(--panel); border:1px solid var(--ok); box-shadow:0 4px 18px rgba(0,0,0,.35); }
   textarea.report { width:100%; height:55vh; resize:vertical; padding:10px; border-radius:8px; border:1px solid var(--line);
                     background:var(--term); color:#d7dae0; font:12px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; }
+  #vnc { height:68vh; background:#000; border-radius:8px; overflow:hidden; }
   #terminal { height:62vh; background:#000; border-radius:8px; padding:6px; }
 </style>
 </head>
@@ -99,7 +100,15 @@
   <table><thead><tr><th>Alias</th><th>Provider</th><th>Requests</th><th>Tokens in / out</th><th>Errors</th><th>Avg latency</th><th>Escalations</th></tr></thead>
   <tbody id="usage"></tbody></table>
 
-  <h2>Connect a client</h2>
+  <h2>MCP servers (Claude Code)
+    <button class="btn" id="mcp-check">Check health</button>
+    <button class="btn primary" id="mcp-add">Add MCP server</button>
+    <button class="btn" id="browser-view" hidden>Watch the browser</button></h2>
+  <p class="muted" id="mcp-note">Started by each Claude Code session for itself; health is Claude Code's own check.</p>
+  <table><thead><tr><th>Server</th><th>Type</th><th>Status</th><th>Runs</th><th>Actions</th></tr></thead>
+  <tbody id="mcp"><tr><td colspan="5" class="muted">loading…</td></tr></tbody></table>
+
+  <h2>Connect a client <button class="btn" id="manage-keys">Manage keys</button></h2>
   <div class="grid" id="setup"></div>
 
   <h2>Updates and alerts</h2>
@@ -316,7 +325,7 @@ async function providerJob(action, name) {
   try { showJob(await api("jobs", {method: "POST", body: {action, name}})); } catch (e) { alert(e.message); }
 }
 
-function showJob(job) {
+function showJob(job, onDone = null) {
   let offset = 0, stopped = false;
   const modal = openModal(job.title, `<pre class="box tall" id="j-out"></pre>
     <div class="hint" id="j-callback" hidden>Signing in through the browser: open the link above. If the browser ends on a
@@ -357,6 +366,7 @@ function showJob(job) {
         $("j-inputrow").hidden = true;
         $("j-state").innerHTML = snap.exit_code === 0 ? "Finished." : `<span class="err">Exited with code ${esc(snap.exit_code)}.</span>`;
         refresh();
+        if (onDone) onDone(snap);
       }
     } catch (e) {
       $("j-state").textContent = e.message;
@@ -470,6 +480,215 @@ async function resetDebug() {
   }
 })();
 
+// ---------- router keys ----------
+
+async function manageKeys() {
+  let revealed = false;
+  const modal = openModal("Router keys", `<p class="muted">Each client sends its own key as <code>x-api-key</code> or
+      <code>Authorization: Bearer</code>. Built-in keys are recreated by thoth install.</p>
+    <table><thead><tr><th>Client</th><th>Key</th><th></th></tr></thead><tbody id="k-rows"></tbody></table>
+    <div class="actions"><button class="btn" id="k-reveal">Reveal keys</button></div>
+    <h4>New key</h4>
+    <div class="inputrow"><input id="k-client" placeholder="client name, e.g. my-laptop" pattern="[a-z0-9][a-z0-9-]*">
+      <button class="btn primary" id="k-add">Create</button></div>
+    <div id="k-new"></div>`, {wide: true});
+  const $ = id => modal.element.querySelector("#" + id);
+  async function load() {
+    try {
+      const data = await api("keys" + (revealed ? "?reveal=true" : ""));
+      $("k-rows").innerHTML = data.keys.map(k => `<tr><td>${esc(k.client)} ${k.builtin ? '<span class="muted">(built-in)</span>' : ""}</td>
+        <td>${code(k.key)} ${revealed ? `<button class="btn" data-copy="${esc(k.key)}">Copy</button>` : ""}</td>
+        <td>${k.builtin ? "" : `<button class="btn danger" data-remove="${esc(k.client)}">Remove</button>`}</td></tr>`).join("");
+      $("k-reveal").textContent = revealed ? "Hide keys" : "Reveal keys";
+      modal.element.querySelectorAll("[data-copy]").forEach(b => b.onclick = () => navigator.clipboard.writeText(b.dataset.copy).then(() => toast("Copied")));
+      modal.element.querySelectorAll("[data-remove]").forEach(b => b.onclick = async () => {
+        if (!confirm(`Remove the key for ${b.dataset.remove}? That client stops working.`)) return;
+        try { await api(`keys/${encodeURIComponent(b.dataset.remove)}/remove`, {method: "POST"}); load(); } catch (e) { alert(e.message); }
+      });
+    } catch (e) { $("k-rows").innerHTML = `<tr><td colspan="3" class="err">${esc(e.message)}</td></tr>`; }
+  }
+  $("k-reveal").onclick = () => { revealed = !revealed; load(); };
+  $("k-add").onclick = async () => {
+    try {
+      const data = await api("keys", {method: "POST", body: {client: $("k-client").value.trim()}});
+      $("k-new").innerHTML = `<p>Key for <b>${esc(data.client)}</b>: ${code(data.key)}
+        <button class="btn" id="k-copy">Copy</button></p>`;
+      $("k-copy").onclick = () => navigator.clipboard.writeText(data.key).then(() => toast("Copied"));
+      $("k-client").value = "";
+      load();
+    } catch (e) { alert(e.message); }
+  };
+  load();
+}
+
+// ---------- MCP servers ----------
+
+let mcpState = null;
+async function loadMcp(check = false) {
+  const button = document.getElementById("mcp-check");
+  if (check) { button.disabled = true; button.textContent = "Checking…"; }
+  try {
+    mcpState = await api("mcp" + (check ? "?check=true" : ""));
+    renderMcp();
+    if (mcpState.error) document.getElementById("mcp-note").innerHTML = `<span class="err">${esc(mcpState.error)}</span>`;
+    else if (check) document.getElementById("mcp-note").textContent = `Checked ${new Date().toLocaleTimeString()} as ${mcpState.user}.`;
+  } catch (e) {
+    document.getElementById("mcp").innerHTML = `<tr><td colspan="5" class="err">${esc(e.message)}</td></tr>`;
+  } finally {
+    button.disabled = false; button.textContent = "Check health";
+  }
+}
+
+function mcpRuns(config) {
+  if (config.url) return code(config.url);
+  return code([config.command, ...(config.args || [])].join(" ")) +
+    (config.env && Object.keys(config.env).length ? ` <span class="muted">env: ${esc(Object.keys(config.env).join(", "))}</span>` : "");
+}
+
+function renderMcp() {
+  const rows = mcpState.servers;
+  document.getElementById("mcp").innerHTML = rows.map(m => {
+    const dot = m.state === "ok" ? "ok" : m.state === "failing" ? "failing" : m.state === "disabled" ? "disabled" : "expiring";
+    return `<tr><td><span class="dot ${dot}"></span> ${esc(m.name)}</td><td>${esc(m.kind)}</td>
+      <td>${esc(m.status)}</td><td>${mcpRuns(m.config)}</td>
+      <td><div class="actions" style="margin:0">
+        <button class="btn" data-mcp-logs="${esc(m.name)}">Logs</button>
+        <button class="btn" data-mcp-config="${esc(m.name)}">Configure</button>
+        <button class="btn ${m.enabled ? "danger" : ""}" data-mcp="${esc(m.name)}" data-mcp-action="${m.enabled ? "disable" : "enable"}">${m.enabled ? "Disable" : "Enable"}</button>
+        <button class="btn danger" data-mcp="${esc(m.name)}" data-mcp-action="remove">Remove</button></div></td></tr>`;
+  }).join("") || `<tr><td colspan="5" class="muted">No MCP servers configured.</td></tr>`;
+}
+
+async function mcpAction(name, action) {
+  if (action === "remove" && !confirm(`Remove MCP server ${name}?`)) return;
+  try { await api(`mcp/${encodeURIComponent(name)}/${action}`, {method: "POST"}); toast(`${name}: ${action}d`); loadMcp(); }
+  catch (e) { alert(e.message); }
+}
+
+function mcpLogs(name) {
+  let source = null;
+  const modal = openModal(`${name}: MCP log`, `<p class="muted">Every Claude Code session writes its own log for this server; new lines appear live.</p>
+    <pre class="box tall" id="m-log"></pre>`, {wide: true, onClose: () => source && source.close()});
+  const log = modal.element.querySelector("#m-log");
+  source = new EventSource(`hub/api/mcp/${encodeURIComponent(name)}/logs`);
+  source.onmessage = event => {
+    const atBottom = log.scrollTop + log.clientHeight >= log.scrollHeight - 30;
+    log.insertAdjacentHTML("beforeend", linkify(event.data) + "\n");
+    if (atBottom) log.scrollTop = log.scrollHeight;
+  };
+}
+
+async function addMcp() {
+  let catalog;
+  try { catalog = await api("mcp/catalog"); } catch (e) { alert(e.message); return; }
+  const presets = catalog.presets;
+  const field = "width:100%;border-radius:7px;border:1px solid var(--line);background:var(--bg);color:var(--text);font:inherit;padding:7px";
+  const modal = openModal("Add an MCP server", `<div class="form">
+    <label for="a-preset">Integration</label>
+    <select id="a-preset">${presets.map(p => `<option value="${esc(p.preset)}">${esc(p.label)}</option>`).join("")}
+      <option value="">Custom (any command or URL)</option></select>
+    <p class="muted" id="a-desc"></p>
+    <label for="a-name">Name (add one per account, e.g. gitea-work and gitea-home)</label><input id="a-name">
+    <div id="a-preset-fields"></div>
+    <div id="a-custom" hidden>
+      <label for="a-kind">Kind</label>
+      <select id="a-kind"><option value="stdio">Command (stdio)</option><option value="http">Remote URL (HTTP)</option><option value="sse">Remote URL (SSE)</option></select>
+      <div id="a-command-row"><label for="a-command">Command</label><input id="a-command" placeholder="npx -y some-mcp-server"></div>
+      <div id="a-url-row" hidden><label for="a-url">URL</label><input id="a-url" placeholder="https://example.com/mcp"></div>
+      <label for="a-env">Environment (one KEY=value per line, optional)</label>
+      <textarea id="a-env" rows="3" style="${field}"></textarea>
+    </div>
+    <div class="actions"><button class="btn primary" id="a-start">Add</button></div></div>`);
+  const $ = id => modal.element.querySelector("#" + id);
+  function sync() {
+    const p = presets.find(x => x.preset === $("a-preset").value);
+    $("a-custom").hidden = !!p;
+    $("a-desc").textContent = p ? p.description + (p.install ? ` Installs: ${p.install}` : "") : "Any MCP server: a command Claude Code starts, or a remote URL.";
+    if (!$("a-name").dataset.touched) $("a-name").value = p ? p.preset : "";
+    $("a-preset-fields").innerHTML = p ? p.fields.map(f => `<label for="f-${esc(f.key)}">${esc(f.label)}</label>
+      <input id="f-${esc(f.key)}" data-field="${esc(f.key)}" type="${f.secret ? "password" : "text"}" autocomplete="off"
+        placeholder="${esc(f.placeholder || "")}">${f.help ? `<div class="muted">${esc(f.help)}</div>` : ""}`).join("") : "";
+  }
+  $("a-name").oninput = () => { $("a-name").dataset.touched = "1"; };
+  $("a-preset").onchange = sync;
+  $("a-kind").onchange = () => { const url = $("a-kind").value !== "stdio"; $("a-url-row").hidden = !url; $("a-command-row").hidden = url; };
+  sync();
+  $("a-start").onclick = async () => {
+    const preset = $("a-preset").value;
+    let body;
+    if (preset) {
+      const values = {};
+      modal.element.querySelectorAll("[data-field]").forEach(i => { values[i.dataset.field] = i.value; });
+      body = {action: "mcp-preset", preset, name: $("a-name").value.trim(), values};
+    } else {
+      const kind = $("a-kind").value;
+      body = {action: "mcp-add", name: $("a-name").value.trim(), env: $("a-env").value};
+      if (kind === "stdio") body.command = $("a-command").value; else { body.url = $("a-url").value.trim(); body.transport = kind; }
+    }
+    try { const job = await api("jobs", {method: "POST", body}); modal.close(); showJob(job, () => loadMcp()); }
+    catch (e) { alert(e.message); }
+  };
+}
+
+async function configureMcp(name) {
+  let data;
+  try { data = await api(`mcp/${encodeURIComponent(name)}/config`); } catch (e) { alert(e.message); return; }
+  const c = data.config;
+  const rows = section => Object.entries(c[section] || {}).map(([k, v]) => `<tr data-section="${section}" data-key="${esc(k)}">
+      <td>${code(k)}</td><td><input value="${esc(v)}" data-value style="width:100%"></td>
+      <td><label class="check" style="margin:0"><input type="checkbox" data-delete> delete</label></td></tr>`).join("");
+  const modal = openModal(`Configure ${name}`, `<div class="form">
+    ${c.url !== undefined ? `<label for="c-url">URL</label><input id="c-url" value="${esc(c.url)}">` : ""}
+    ${c.command !== undefined ? `<label for="c-command">Command</label><input id="c-command" value="${esc(c.command)}">
+      <label for="c-args">Arguments (one per line)</label>
+      <textarea id="c-args" rows="4" style="width:100%;border-radius:7px;border:1px solid var(--line);background:var(--bg);color:var(--text);font:12.5px ui-monospace, monospace;padding:7px">${esc((c.args || []).join("\n"))}</textarea>` : ""}
+    <h4>${c.url !== undefined ? "Headers" : "Environment"} <span class="muted">(secret values stay masked; type a new value to replace one)</span></h4>
+    <table><tbody id="c-rows">${rows(c.url !== undefined ? "headers" : "env")}</tbody></table>
+    <div class="inputrow"><input id="c-new-key" placeholder="${c.url !== undefined ? "Header name" : "VARIABLE_NAME"}">
+      <input id="c-new-value" placeholder="value" type="password" autocomplete="off"></div>
+    <div class="actions"><button class="btn primary" id="c-save">Save</button></div>
+    <p class="muted">Saving re-registers the server; open Claude Code sessions pick it up when restarted.</p></div>`, {wide: true});
+  const $ = id => modal.element.querySelector("#" + id);
+  $("c-save").onclick = async () => {
+    const section = c.url !== undefined ? "headers" : "env";
+    const changes = {[section]: {}};
+    modal.element.querySelectorAll("#c-rows tr").forEach(tr => {
+      changes[section][tr.dataset.key] = tr.querySelector("[data-delete]").checked ? null : tr.querySelector("[data-value]").value;
+    });
+    if ($("c-new-key").value.trim()) changes[section][$("c-new-key").value.trim()] = $("c-new-value").value;
+    if ($("c-url")) changes.url = $("c-url").value.trim();
+    if ($("c-command")) changes.command = $("c-command").value.trim();
+    if ($("c-args")) changes.args = $("c-args").value.split("\n").map(a => a.trim()).filter(Boolean);
+    try { await api(`mcp/${encodeURIComponent(name)}/config`, {method: "POST", body: changes}); modal.close(); toast(`${name} saved`); loadMcp(); }
+    catch (e) { alert(e.message); }
+  };
+}
+
+// ---------- the Playwright browser, through noVNC ----------
+
+async function watchBrowser() {
+  let rfb = null;
+  const modal = openModal("Playwright browser (live)", `<div id="vnc"></div>
+    <p class="muted">The browser Claude Code's Playwright MCP drives, on a virtual screen. You can click and type in it too.
+      It is empty until a session uses the browser.</p>
+    <label class="check" style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="v-view" checked> View only</label>`,
+    {wide: true, onClose: () => { if (rfb) rfb.disconnect(); }});
+  try {
+    const {default: RFB} = await import(new URL("hub/static/novnc/core/rfb.js", location.href));
+    const url = `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}${location.pathname.replace(/[^/]*$/, "")}hub/api/vnc`;
+    rfb = new RFB(modal.element.querySelector("#vnc"), url);
+    rfb.scaleViewport = true;
+    rfb.viewOnly = true;
+    rfb.addEventListener("disconnect", e => {
+      modal.element.querySelector("#vnc").insertAdjacentHTML("beforeend",
+        `<p class="err" style="padding:10px">Disconnected${e.detail.clean ? "" : ": is thoth-x11vnc running? (systemctl status thoth-x11vnc)"}</p>`);
+    });
+    modal.element.querySelector("#v-view").onchange = e => { rfb.viewOnly = e.target.checked; };
+  } catch (e) {
+    modal.element.querySelector("#vnc").innerHTML = `<p class="err" style="padding:10px">${esc(e.message)}</p>`;
+  }
+}
+
 // ---------- page ----------
 
 function render(d) {
@@ -480,6 +699,7 @@ function render(d) {
   document.getElementById("me").textContent = d.me ? `signed in as ${d.me.user}${d.me.method === "forward_auth" ? " (proxy)" : ""}` : "";
   document.getElementById("terminal-button").hidden = !(d.me && d.me.terminal);
   document.getElementById("logout").hidden = d.me && d.me.method === "forward_auth";
+  document.getElementById("browser-view").hidden = !d.versions["browser-view"];
   document.getElementById("cred-counts").innerHTML =
     [["ok","OK"],["expiring","expiring"],["failing","failing"],["disabled","disabled"],["unchecked","not checked"]]
       .map(([k,l]) => `<span class="pill"><span class="dot ${k}"></span> ${c[k] || 0} ${l}</span>`).join("");
@@ -565,9 +785,16 @@ document.addEventListener("click", event => {
   else if (b.dataset.details) openDetails(b.dataset.details);
   else if (b.dataset.service) serviceAction(b.dataset.service, b.dataset.action, b);
   else if (b.dataset.job) providerJob(b.dataset.job, b.dataset.provider);
+  else if (b.dataset.mcpLogs) mcpLogs(b.dataset.mcpLogs);
+  else if (b.dataset.mcpConfig) configureMcp(b.dataset.mcpConfig);
+  else if (b.dataset.mcpAction) mcpAction(b.dataset.mcp, b.dataset.mcpAction);
 });
 document.getElementById("add-provider").onclick = addProvider;
 document.getElementById("terminal-button").onclick = openTerminal;
+document.getElementById("manage-keys").onclick = manageKeys;
+document.getElementById("mcp-check").onclick = () => loadMcp(true);
+document.getElementById("mcp-add").onclick = addMcp;
+document.getElementById("browser-view").onclick = watchBrowser;
 document.getElementById("logout").onclick = async () => {
   await fetch("hub/logout", {method: "POST"});
   location.reload();
@@ -583,6 +810,7 @@ async function refresh() {
   }
 }
 refresh();
+loadMcp();
 setInterval(refresh, 15000);
 </script>
 </body>

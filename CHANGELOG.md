@@ -13,6 +13,10 @@ All user-facing changes are recorded here. Releases use `YY.MM.DDHHmm` (UTC) ver
 - OAuth logins accept the pasted `http://localhost:<port>/...` callback address at the prompt, so no SSH tunnel is needed.
 - Hub Debug button: a redacted, paste-ready report of every service's errors (right-click or long-press clears the recorded errors).
 - Optional root terminal (xterm.js) in the Hub, off by default: `thoth hub terminal on`.
+- Hub key manager: list, reveal, copy, create and remove router keys per client ("Manage keys"). Keys you add survive re-installs.
+- Hub MCP panel: Claude Code's MCP servers with health checks, live logs per server, enable/disable/remove, a Configure dialog (env vars, headers, args; secrets stay masked) and an Add dialog with presets for GitHub, Gitea, Forgejo/Codeberg and Context7, or any custom command or URL. Tokens never appear on a command line.
+- Watch the Playwright browser live from the Hub (noVNC): the new `browser-view` component runs it headed on a virtual screen, relayed through the Hub for signed-in users only.
+- Dev tooling per language: TypeScript/ESLint/Prettier/Vitest/Biome, Bun, pyright/ruff/pytest, intelephense/PHPUnit/PHPStan/php-cs-fixer/Xdebug, gopls/delve/staticcheck/gofumpt/gotestsum, cargo-nextest, busted/luacheck, Maven and Gradle. Plus the `chrome-devtools` MCP server.
 - Switch any service between loopback and all interfaces: `thoth expose <service> all|local|default`, or the Network section of its Hub popup. `thoth expose` lists what each service listens on.
 
 ### IMPROVED

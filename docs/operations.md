@@ -47,6 +47,17 @@ Exposure: Ollama, CLIProxyAPI and Gemini-FastAPI listen on loopback by default,
 the rest on `--bind`. `thoth expose <service> all|local|default` (or the service's
 Hub popup) changes one service and restarts it. Ollama has no authentication.
 
+MCP servers: the Hub's MCP panel manages the dev user's Claude Code MCP
+servers (`claude mcp ...` under the hood). Presets in `mcp.d/` add GitHub,
+Gitea, Forgejo/Codeberg or Context7 with just a URL and token; add one per
+account (e.g. `gitea-work`, `gitea-home`). Disabled servers are kept in
+`/etc/thoth/mcp-disabled.json`. Logs come from each session's
+`~/.cache/claude-cli-nodejs/*/mcp-logs-<server>/`.
+
+Browser view: with the `browser-view` component (full profile), Playwright's
+Chromium runs headed on Xvfb `:99`; x11vnc serves it on 127.0.0.1:5900 and the
+Hub's "Watch the browser" button relays it (view-only by default).
+
 Root terminal (xterm.js) in the Hub: off by default, `thoth hub terminal on`.
 Settings live in `/etc/thoth/hub.yaml`; `thoth hub show` prints them.
 

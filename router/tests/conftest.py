@@ -17,6 +17,7 @@ def thoth_dirs(tmp_path, monkeypatch):
     var.mkdir()
     home.mkdir()
     shutil.copytree(REPO_ROOT / "providers.d", home / "providers.d")
+    shutil.copytree(REPO_ROOT / "mcp.d", home / "mcp.d")
     shutil.copytree(REPO_ROOT / "templates", home / "templates")
     (etc / "secrets.env").write_text(
         "CLIPROXY_CLIENT_KEY=client-key\nCLIPROXY_MANAGEMENT_KEY=mgmt\nGEMINI_FASTAPI_KEY=gem\n")

@@ -1,0 +1,13 @@
+preset: gitea
+label: Gitea (gitea-mcp)
+description: Repositories, issues and pull requests on a Gitea instance.
+install: go install gitea.com/gitea/gitea-mcp@latest
+fields:
+  - {key: host, label: Gitea URL, required: true, placeholder: "https://gitea.example.com"}
+  - {key: token, label: Access token, secret: true, required: true,
+     help: "Gitea > Settings > Applications > Generate new token"}
+config:
+  command: "{{HOME}}/go/bin/gitea-mcp"
+  args: ["-t", "stdio", "--host", "{{host}}"]
+  env:
+    GITEA_ACCESS_TOKEN: "{{token}}"

@@ -9,6 +9,7 @@ import stat
 import sys
 import threading
 import time
+import types
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
@@ -53,8 +54,10 @@ def hub(thoth_dirs, tmp_path, monkeypatch):
     fake_cli.chmod(fake_cli.stat().st_mode | stat.S_IEXEC)
     monkeypatch.setenv("THOTH_CLI", str(fake_cli))
     calls = []
-    monkeypatch.setattr(services.subprocess, "run", lambda argv, **kw: calls.append(argv) or
-                        type("R", (), {"returncode": 0, "stdout": "ActiveState=active\nSubState=running\n", "stderr": ""})())
+    # Only the services module's systemctl calls are faked, not subprocess everywhere.
+    fake_run = (lambda argv, **kw: calls.append(argv) or
+                type("R", (), {"returncode": 0, "stdout": "ActiveState=active\nSubState=running\n", "stderr": ""})())
+    monkeypatch.setattr(services, "subprocess", types.SimpleNamespace(run=fake_run))
     monkeypatch.setattr(services, "log_command", lambda unit, lines=100: [sys.executable, "-c", "print('line one'); print('line two')"])
 
     sock = tmp_path / "agent.sock"
@@ -321,3 +324,180 @@ def test_render_honours_listen_overrides(thoth_dirs, monkeypatch):
     assert cards["router"]["bind"] == "127.0.0.1" and not cards["router"]["public"]
     assert cards["cliproxyapi"]["bind"] == "0.0.0.0" and cards["cliproxyapi"]["public"]
     assert cards["ollama"]["bind"] == "127.0.0.1" and cards["ollama"]["listen"] == "default"
+
+
+def test_router_keys_managed_from_the_hub(hub, tmp_path, monkeypatch):
+    sign_in(hub)
+    keys = hub.get("/hub/api/keys").json()["keys"]
+    assert keys == [{"client": "claude-code", "key": services.MASK, "builtin": True}]
+    assert hub.get("/hub/api/keys?reveal=true").json()["keys"][0]["key"] == "thk-secret"
+    # A stand-in for `thoth key add|remove` that edits the same file.
+    fake = tmp_path / "fake-key-cli"
+    fake.write_text(f"""#!{sys.executable}
+import sys
+path = {str(hub.paths.router_keys_file)!r}
+lines = [l for l in open(path).read().splitlines() if l.strip()]
+action, client = sys.argv[2], sys.argv[3]
+if action == "add":
+    lines.append(client + " thk-new-" + client)
+else:
+    lines = [l for l in lines if l.split()[0] != client]
+open(path, "w").write("\\n".join(lines) + "\\n")
+""")
+    fake.chmod(0o755)
+    monkeypatch.setenv("THOTH_CLI", str(fake))
+    added = hub.post("/hub/api/keys", headers=CSRF, json={"client": "laptop"}).json()
+    assert added == {"client": "laptop", "key": "thk-new-laptop"}
+    assert hub.post("/hub/api/keys/claude-code/remove", headers=CSRF).status_code == 400
+    assert hub.post("/hub/api/keys/laptop/remove", headers=CSRF).status_code == 200
+    assert [k["client"] for k in hub.get("/hub/api/keys").json()["keys"]] == ["claude-code"]
+
+
+def test_mcp_panel_lists_checks_disables_and_shows_logs(hub, tmp_path, monkeypatch):
+    from thoth_router.agent import mcp
+    sign_in(hub)
+    home = tmp_path / "devhome"
+    home.mkdir()
+    config = {"mcpServers": {"context7": {"command": "npx", "args": ["-y", "@upstash/context7-mcp"]},
+                             "gh": {"type": "http", "url": "https://mcp.example/", "headers": {"Authorization": "x"}}}}
+    (home / ".claude.json").write_text(json.dumps(config))
+    log_dir = home / ".cache" / "claude-cli-nodejs" / "-home-coder-app" / "mcp-logs-context7"
+    log_dir.mkdir(parents=True)
+    (log_dir / "a.jsonl").write_text(json.dumps({"debug": "Starting connection", "timestamp": "t1", "cwd": "/x"}) + "\n")
+    monkeypatch.setattr(mcp, "_home", lambda user: home)
+    monkeypatch.setattr(mcp, "_trust_check_dir", lambda user: home)
+    calls = []
+
+    def fake_claude(user, args, timeout=180, cwd=None, stdin=None):
+        calls.append(args)
+        if args[:2] == ["mcp", "list"]:
+            out = "Checking MCP server health…\n\ncontext7: npx -y @upstash/context7-mcp - ✓ Connected\n" \
+                  "gh: https://mcp.example/ (HTTP) - ✗ Failed to connect\n"
+            return type("R", (), {"returncode": 0, "stdout": out, "stderr": ""})()
+        if args[:2] == ["mcp", "remove"]:
+            servers = json.loads((home / ".claude.json").read_text())
+            servers["mcpServers"].pop(args[2])
+            (home / ".claude.json").write_text(json.dumps(servers))
+        if args[:2] == ["mcp", "add-json"]:
+            servers = json.loads((home / ".claude.json").read_text())
+            servers["mcpServers"][args[2]] = json.loads(stdin)
+            (home / ".claude.json").write_text(json.dumps(servers))
+        return type("R", (), {"returncode": 0, "stdout": "", "stderr": ""})()
+
+    monkeypatch.setattr(mcp, "run_claude", fake_claude)
+    listed = {m["name"]: m for m in hub.get("/hub/api/mcp?check=true").json()["servers"]}
+    assert listed["context7"]["state"] == "ok" and listed["gh"]["state"] == "failing"
+    assert listed["gh"]["config"]["headers"] == {"Authorization": services.MASK}
+    assert hub.post("/hub/api/mcp/gh/disable", headers=CSRF).status_code == 200
+    listed = {m["name"]: m for m in hub.get("/hub/api/mcp").json()["servers"]}
+    assert listed["gh"]["state"] == "disabled" and not listed["gh"]["enabled"]
+    assert hub.post("/hub/api/mcp/gh/enable", headers=CSRF).status_code == 200
+    assert "gh" in json.loads((home / ".claude.json").read_text())["mcpServers"]
+    with hub.stream("GET", "/hub/api/mcp/context7/logs") as response:
+        for line in response.iter_lines():
+            if line.startswith("data:"):
+                assert "[debug] Starting connection" in line
+                break
+
+
+def test_mcp_add_job_builds_the_claude_command(hub, monkeypatch):
+    from thoth_router.agent import mcp
+    sign_in(hub)
+    monkeypatch.setattr(mcp, "claude_command", lambda user, args: [sys.executable, "-c",
+                        "import sys; print('claude', *sys.argv[1:])", *args])
+    job = hub.post("/hub/api/jobs", headers=CSRF, json={
+        "action": "mcp-add", "name": "github", "command": "npx -y @modelcontextprotocol/server-github",
+        "env": "GITHUB_TOKEN=abc"}).json()
+    for _ in range(100):
+        snap = hub.get(f"/hub/api/jobs/{job['id']}").json()
+        if not snap["running"]:
+            break
+        time.sleep(0.05)
+    assert "claude mcp add --scope user -e GITHUB_TOKEN=abc github -- npx -y @modelcontextprotocol/server-github" in snap["output"]
+    bad = hub.post("/hub/api/jobs", headers=CSRF, json={"action": "mcp-add", "name": "x", "url": "file:///etc/passwd"})
+    assert bad.status_code == 400
+
+
+def test_vnc_relay_needs_sign_in_and_pipes_bytes(hub):
+    import socketserver
+
+    class Echo(socketserver.BaseRequestHandler):
+        def handle(self):
+            self.request.sendall(b"RFB 003.008\n")
+            data = self.request.recv(100)
+            self.request.sendall(b"echo:" + data)
+
+    server = socketserver.TCPServer(("127.0.0.1", 0), Echo)
+    threading.Thread(target=server.handle_request, daemon=True).start()
+    from starlette.websockets import WebSocketDisconnect
+    with pytest.raises(WebSocketDisconnect):
+        with hub.websocket_connect("/hub/api/vnc") as ws:
+            ws.receive_bytes()
+    sign_in(hub)
+    cookie = {"cookie": f"thoth_hub={hub.cookies.get('thoth_hub')}"}
+    hub_settings_port(hub, server.server_address[1])
+    with hub.websocket_connect("/hub/api/vnc", headers=cookie) as ws:
+        assert ws.receive_bytes() == b"RFB 003.008\n"
+        ws.send_bytes(b"hello")
+        assert ws.receive_bytes() == b"echo:hello"
+    server.server_close()
+
+
+def hub_settings_port(client, port):
+    # The vnc route closes over the Settings object; change its port in place.
+    for route in client.app.routes:
+        if getattr(route, "path", "") == "/hub/api/vnc":
+            for cell in route.endpoint.__closure__ or []:
+                value = cell.cell_contents
+                if isinstance(value, Settings):
+                    value.vnc_port = port
+
+
+def test_mcp_presets_render_and_register_without_exposing_tokens(thoth_dirs, tmp_path, monkeypatch):
+    import pwd as pwd_module
+    from thoth_router.agent import mcp
+    presets = mcp.load_presets(thoth_dirs)
+    assert {"github", "gitea", "forgejo", "context7"} <= set(presets)
+    home = tmp_path / "devhome"
+    gh = mcp.render_preset(presets["github"], {"token": "ghp_x"}, home)
+    assert gh == {"type": "http", "url": "https://api.githubcopilot.com/mcp", "headers": {"Authorization": "Bearer ghp_x"}}
+    gitea = mcp.render_preset(presets["gitea"], {"host": "https://git.example", "token": "t0k"}, home)
+    assert gitea["command"] == f"{home}/go/bin/gitea-mcp" and gitea["args"][-1] == "https://git.example"
+    assert gitea["env"] == {"GITEA_ACCESS_TOKEN": "t0k"}
+    c7 = mcp.render_preset(presets["context7"], {}, home)
+    assert c7["args"] == ["-y", "@upstash/context7-mcp"]  # empty optional key drops its flag
+    with pytest.raises(mcp.McpError):
+        mcp.render_preset(presets["forgejo"], {"url": "https://codeberg.org"}, home)  # token required
+
+    me = pwd_module.getpwuid(os.getuid()).pw_name
+    home.mkdir()
+    monkeypatch.setattr(mcp, "dev_user", lambda paths: me)
+    monkeypatch.setattr(mcp, "_home", lambda user: home)
+    argv = mcp.preset_job(thoth_dirs, "gitea", "gitea-work", {"host": "https://git.example", "token": "t0k"})
+    assert "t0k" not in " ".join(argv)
+    pending = list((home / ".cache").glob("thoth-mcp-*.json"))
+    assert len(pending) == 1 and oct(pending[0].stat().st_mode)[-3:] == "600"
+    assert json.loads(pending[0].read_text())["env"]["GITEA_ACCESS_TOKEN"] == "t0k"
+    assert "go install gitea.com/gitea/gitea-mcp@latest" in argv[-1]
+
+
+def test_mcp_config_edit_keeps_masked_secrets(thoth_dirs, tmp_path, monkeypatch):
+    from thoth_router.agent import mcp
+    home = tmp_path / "devhome"
+    home.mkdir()
+    (home / ".claude.json").write_text(json.dumps({"mcpServers": {
+        "gitea": {"command": "gitea-mcp", "args": ["-t", "stdio"], "env": {"GITEA_ACCESS_TOKEN": "old", "DEBUG": "1"}}}}))
+    monkeypatch.setattr(mcp, "_home", lambda user: home)
+    calls = []
+
+    def fake_claude(user, args, timeout=180, cwd=None, stdin=None):
+        calls.append((args, stdin))
+        return type("R", (), {"returncode": 0, "stdout": "", "stderr": ""})()
+
+    monkeypatch.setattr(mcp, "run_claude", fake_claude)
+    mcp.update_config(thoth_dirs, "gitea", {"env": {"GITEA_ACCESS_TOKEN": services.MASK, "DEBUG": None, "NEW": "v"},
+                                            "args": ["-t", "stdio", "-d"]})
+    assert calls[0][0][:2] == ["mcp", "remove"]
+    added = json.loads(calls[1][1])
+    assert added["env"] == {"GITEA_ACCESS_TOKEN": "old", "NEW": "v"} and added["args"][-1] == "-d"
+    assert calls[1][0] == ["mcp", "add-json", "gitea", "-", "--scope", "user"]  # token via stdin only

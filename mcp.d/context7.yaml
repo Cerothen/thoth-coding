@@ -1,0 +1,8 @@
+preset: context7
+label: Context7 (library docs)
+description: Up-to-date library documentation. An API key raises the rate limit (optional).
+fields:
+  - {key: api_key, label: API key (optional), secret: true, required: false}
+config:
+  command: npx
+  args: ["-y", "@upstash/context7-mcp", "--api-key", "{{api_key}}"]

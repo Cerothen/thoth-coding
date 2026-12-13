@@ -32,6 +32,8 @@ class Paths:
     @property
     def catalog_dir(self) -> Path: return self.home / "providers.d"
     @property
+    def mcp_catalog_dir(self) -> Path: return self.home / "mcp.d"
+    @property
     def credentials_dir(self) -> Path: return self.etc / "credentials"
     @property
     def secrets_file(self) -> Path: return self.etc / "secrets.env"

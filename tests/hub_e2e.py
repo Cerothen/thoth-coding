@@ -96,6 +96,18 @@ rows = {r["name"]: r for r in call("/hub.json")[1]["credentials"]["providers"]}
 check(rows["hubfake"]["state"] == "disabled", "provider shows as disabled")
 check(run_job({"action": "remove", "name": "hubfake"}, {})["exit_code"] == 0, "provider removed through the Hub")
 
+status, keys = call("/hub/api/keys")
+check(status == 200 and any(k["client"] == "claude-code" and k["builtin"] for k in keys["keys"]), "router keys listed")
+status, added = call("/hub/api/keys", {"client": "ci-laptop"})
+check(status == 200 and added["key"].startswith("thk-"), "router key created from the Hub")
+check(call("/hub/api/keys/ci-laptop/remove", {})[0] == 200, "router key removed from the Hub")
+check(call("/hub/api/keys/claude-code/remove", {})[0] == 400, "built-in keys can't be removed")
+
+status, mcp = call("/hub/api/mcp?check=true")
+check(status == 200 and any(m["name"] == "context7" for m in mcp["servers"]), f"MCP servers listed: {mcp}")
+status, catalog = call("/hub/api/mcp/catalog")
+check({"github", "gitea", "forgejo"} <= {p["preset"] for p in catalog["presets"]}, "MCP presets offered")
+
 status, report = call("/hub/api/debug")
 check(status == 200 and "# Thoth debug report" in report["report"], "debug report builds")
 check(SECRET not in report["report"], "debug report is redacted")

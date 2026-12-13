@@ -1,0 +1,11 @@
+[Unit]
+Description=thoth: virtual screen {{DISPLAY_NUM}} for the Playwright browser
+
+[Service]
+User={{DEV_USER}}
+ExecStart=/usr/bin/Xvfb {{DISPLAY_NUM}} -screen 0 1600x1000x24 -nolisten tcp
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

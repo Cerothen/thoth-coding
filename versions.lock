@@ -26,6 +26,10 @@ RIPGREP_VERSION=14.1.1
 FD_VERSION=10.2.0
 SHFMT_VERSION=3.10.0
 YQ_VERSION=4.45.1
+# Playwright (browser download for the MCP) and noVNC for watching it in the Hub
+PLAYWRIGHT_MCP_VERSION=0.0.87
+NOVNC_VERSION=1.7.0
+NOVNC_SHA256=32689f18d6abe96bc6530828a6bd0b9ae33bda07c083a6575ed255b5a8f2e903
 # xterm.js for the Hub's optional root terminal (npm tarballs, sha256 of the .tgz)
 XTERM_VERSION=6.0.0
 XTERM_SHA256=908e66e04af6c8dc6b00dd3b54de088e2e81e5ed866284fd6c2fb3c2d1c7a3f6

@@ -13,6 +13,7 @@ import json
 import logging
 import os
 import re
+import shlex
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -23,7 +24,7 @@ from fastapi.responses import StreamingResponse
 from .. import hubconfig
 from ..admin.paths import Paths
 from ..admin.store import load_catalog, load_providers
-from . import debug, pty, services
+from . import debug, mcp, pty, services
 from .auth import LoginLimiter, Sessions, check_password
 
 log = logging.getLogger("thoth.hub")
@@ -43,6 +44,11 @@ def _job_env() -> dict[str, str]:
     env.setdefault("PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
     env.update({"TERM": "dumb", "NO_COLOR": "1", "PYTHONUNBUFFERED": "1", "HOME": "/root", "COLUMNS": "120"})
     return env
+
+
+def subprocess_run(argv: list[str]):
+    import subprocess
+    return subprocess.run(argv, capture_output=True, text=True, timeout=60, check=False, env=_job_env())
 
 
 def create_app(paths: Paths | None = None, password_check=check_password) -> FastAPI:
@@ -193,6 +199,36 @@ def create_app(paths: Paths | None = None, password_check=check_password) -> Fas
                 argv.append("--privacy-ok" if body["privacy_ok"] else "--no-privacy-ok")
             return f"Add {name} ({spec['type']})", argv
 
+        if action == "mcp-preset":
+            name = str(body.get("name", "")).strip()
+            values = body.get("values") or {}
+            argv = mcp_call(mcp.preset_job, str(body.get("preset", "")), name,
+                            {str(k): str(v) for k, v in values.items()})
+            return f"Add MCP server {name}", argv
+
+        if action == "mcp-add":
+            name = str(body.get("name", "")).strip()
+            if not mcp.NAME_RE.match(name):
+                raise HTTPException(status_code=400, detail="name: letters, digits, dot, dash, underscore")
+            args = ["mcp", "add", "--scope", "user"]
+            for line in str(body.get("env", "")).splitlines():
+                if line.strip():
+                    if "=" not in line:
+                        raise HTTPException(status_code=400, detail="environment lines must be KEY=value")
+                    args += ["-e", line.strip()]
+            url = str(body.get("url", "")).strip()
+            if url:
+                if urlsplit(url).scheme not in ("http", "https"):
+                    raise HTTPException(status_code=400, detail="URL must start with http:// or https://")
+                transport = "sse" if body.get("transport") == "sse" else "http"
+                args += ["--transport", transport, name, url]
+            else:
+                command = shlex.split(str(body.get("command", "")))
+                if not command:
+                    raise HTTPException(status_code=400, detail="give a command or a URL")
+                args += [name, "--", *command]
+            return f"Add MCP server {name}", mcp.claude_command(mcp.dev_user(paths), args)
+
         if action == "expose":
             service, mode = str(body.get("service", "")), str(body.get("mode", ""))
             card = services.load_cards(paths).get(service)
@@ -251,6 +287,113 @@ def create_app(paths: Paths | None = None, password_check=check_password) -> Fas
         whoami(request)
         await run_in_threadpool(job_for(job_id).cancel)
         return {"ok": True}
+
+    # ---------- router keys ("Connect a client") ----------
+
+    builtin_clients = ("claude-code", "open-webui", "cloudcli", "admin")
+
+    def read_keys() -> list[tuple[str, str]]:
+        if not paths.router_keys_file.exists():
+            return []
+        return [tuple(line.split(None, 1)) for line in paths.router_keys_file.read_text().splitlines()
+                if len(line.split()) == 2]
+
+    @app.get("/keys")
+    async def list_keys(request: Request, reveal: bool = False):
+        user = whoami(request)
+        if reveal:
+            audit(user, request, "revealed the router keys")
+        return {"keys": [{"client": c, "key": k if reveal else services.MASK, "builtin": c in builtin_clients}
+                         for c, k in read_keys()]}
+
+    @app.post("/keys")
+    async def add_key(request: Request):
+        user = whoami(request)
+        client = str((await request.json()).get("client", "")).strip()
+        if not NAME_RE.match(client):
+            raise HTTPException(status_code=400, detail="client name: lowercase letters, digits and dashes")
+        result = await run_in_threadpool(subprocess_run, [_thoth_cli(), "key", "add", client])
+        if result.returncode != 0:
+            raise HTTPException(status_code=400, detail=(result.stderr or result.stdout).strip())
+        audit(user, request, f"added router key {client}")
+        key = dict(read_keys()).get(client, "")
+        return {"client": client, "key": key}
+
+    @app.post("/keys/{client}/remove")
+    async def remove_key(client: str, request: Request):
+        user = whoami(request)
+        if client in builtin_clients:
+            raise HTTPException(status_code=400, detail=f"{client} is a built-in client; thoth install would recreate it")
+        if client not in dict(read_keys()):
+            raise HTTPException(status_code=404, detail=f"no key for {client}")
+        result = await run_in_threadpool(subprocess_run, [_thoth_cli(), "key", "remove", client])
+        if result.returncode != 0:
+            raise HTTPException(status_code=500, detail=(result.stderr or result.stdout).strip())
+        audit(user, request, f"removed router key {client}")
+        return {"ok": True}
+
+    # ---------- MCP servers ----------
+
+    def mcp_call(fn, *args):
+        try:
+            return fn(paths, *args)
+        except mcp.McpError as exc:
+            raise HTTPException(status_code=exc.status, detail=exc.message) from exc
+
+    @app.get("/mcp")
+    async def mcp_list(request: Request, check: bool = False):
+        whoami(request)
+        return await run_in_threadpool(mcp_call, mcp.servers, check)
+
+    @app.post("/mcp/{name}/{action}")
+    async def mcp_action(name: str, action: str, request: Request):
+        user = whoami(request)
+        if action == "config":
+            await run_in_threadpool(mcp_call, mcp.update_config, name, await request.json())
+        elif action == "disable":
+            await run_in_threadpool(mcp_call, mcp.disable, name)
+        elif action == "enable":
+            await run_in_threadpool(mcp_call, mcp.enable, name)
+        elif action == "remove":
+            if not await run_in_threadpool(mcp.remove_disabled, paths, name):
+                result = await run_in_threadpool(
+                    mcp.run_claude, mcp.dev_user(paths), ["mcp", "remove", name, "--scope", "user"], 60)
+                if result.returncode != 0:
+                    raise HTTPException(status_code=400, detail=(result.stderr or result.stdout).strip())
+        else:
+            raise HTTPException(status_code=400, detail="action must be config, enable, disable or remove")
+        audit(user, request, f"MCP {action} {name}")
+        return {"ok": True}
+
+    @app.get("/mcp/catalog")
+    async def mcp_catalog(request: Request):
+        whoami(request)
+        presets = await run_in_threadpool(mcp.load_presets, paths)
+        return {"presets": [{k: spec.get(k) for k in ("preset", "label", "description", "fields", "install")}
+                            for spec in presets.values()]}
+
+    @app.get("/mcp/{name}/config")
+    async def mcp_get_config(name: str, request: Request):
+        whoami(request)
+        config, enabled = await run_in_threadpool(mcp_call, mcp.current_config, name)
+        return {"name": name, "enabled": enabled, "config": mcp._masked(config)}
+
+    @app.get("/mcp/{name}/logs")
+    async def mcp_logs(name: str, request: Request):
+        whoami(request)
+        recent = await run_in_threadpool(mcp_call, mcp.recent_lines, name, 100)
+        sizes = await run_in_threadpool(mcp_call, mcp.log_sizes, name)
+
+        async def stream():
+            for line in recent or ["(no log yet: logs appear once a Claude Code session starts this server)"]:
+                yield f"data: {line}\n\n"
+            while not await request.is_disconnected():
+                await asyncio.sleep(1)
+                for line in await run_in_threadpool(mcp.new_lines, paths, name, sizes):
+                    yield f"data: {line}\n\n"
+
+        return StreamingResponse(stream(), media_type="text/event-stream",
+                                 headers={"cache-control": "no-store", "x-accel-buffering": "no"})
 
     # ---------- Debug button ----------
 

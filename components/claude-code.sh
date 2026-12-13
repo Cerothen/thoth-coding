@@ -70,21 +70,37 @@ claude_install_mcp_baseline() {
   local claude_bin
   claude_bin="$(user_home "$DEV_USER")/.local/bin/claude"
   is_dry_run || [[ -x "$claude_bin" ]] || return 0
+  # With browser-view installed, Playwright's browser runs headed on the
+  # virtual screen so the Hub can show it; otherwise headless.
+  local playwright="playwright -- npx -y @playwright/mcp@${PLAYWRIGHT_MCP_VERSION} --browser chromium --no-sandbox --headless"
+  if [[ -n "$(state_get browser-view version)" ]]; then
+    playwright="playwright -e DISPLAY=:99 -- npx -y @playwright/mcp@${PLAYWRIGHT_MCP_VERSION} --browser chromium --no-sandbox"
+  fi
   local -a servers=(
     "context7 -- npx -y @upstash/context7-mcp"
-    "playwright -- npx -y @playwright/mcp@latest --headless --no-sandbox"
+    "$playwright"
+    "chrome-devtools -- npx -y chrome-devtools-mcp@latest --headless --isolated"
     "serena -- uvx --from git+https://github.com/oraios/serena serena start-mcp-server --context ide-assistant"
   )
+  # Bump when the baseline changes: servers thoth added earlier are re-added.
+  local baseline_rev=2 refresh=0
+  [[ "$(state_get claude-code mcp_baseline)" == "$baseline_rev" ]] || refresh=1
   local entry name
   for entry in "${servers[@]}"; do
     name="${entry%% *}"
-    if ! is_dry_run && runuser -u "$DEV_USER" -- "$claude_bin" mcp get "$name" >/dev/null 2>&1; then
+    # Servers the user disabled in the Hub stay disabled.
+    if [[ -f "$THOTH_ETC/mcp-disabled.json" ]] && jq -e --arg n "$name" 'has($n)' "$THOTH_ETC/mcp-disabled.json" >/dev/null 2>&1; then
       continue
+    fi
+    if ! is_dry_run && runuser -u "$DEV_USER" -- "$claude_bin" mcp get "$name" >/dev/null 2>&1; then
+      [[ "$refresh" == "1" ]] || continue
+      run_as "$DEV_USER" "$claude_bin" mcp remove "$name" --scope user >/dev/null 2>&1 || true
     fi
     # shellcheck disable=SC2086
     run_as "$DEV_USER" "$claude_bin" mcp add --scope user $entry >/dev/null 2>&1 \
       || log_warn "[claude-code] MCP server $name not added"
   done
+  state_set claude-code mcp_baseline "$baseline_rev"
 }
 
 comp_claude_code_verify() {
