@@ -8,6 +8,14 @@ All user-facing changes are recorded here. Releases use `YY.MM.DDHHmm` (UTC) ver
 
 ### IMPROVED
 
+### FIXED
+
+## [26.12.132353]
+
+### NEW
+
+### IMPROVED
+
 - "Sign in with browser" errors say whether the browser view's install failed, was never run, or its virtual screen is down, with the fix.
 
 ### FIXED
