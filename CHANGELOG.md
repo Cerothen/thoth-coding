@@ -10,6 +10,14 @@ All user-facing changes are recorded here. Releases use `YY.MM.DDHHmm` (UTC) ver
 
 ### FIXED
 
+## [26.12.131931]
+
+### NEW
+
+### IMPROVED
+
+### FIXED
+
 - `thoth update` only re-ran the setup of components whose version changed, so settings that a release changes for an unchanged component never arrived (code-server stayed on HTTP while the Hub already expected HTTPS and showed it red; also Claude Code's auto-mode settings, the code-server extension settings and the thoth MCP registration). Every installed component now gets the new release's settings on update; a problem there is reported without a rollback.
 
 ## [26.12.131922]
