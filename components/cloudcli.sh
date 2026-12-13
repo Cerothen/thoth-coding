@@ -9,8 +9,11 @@ comp_cloudcli_data() { printf '%s\n' "$(user_home "$DEV_USER")/.claude-code-ui";
 comp_cloudcli_install() {
   local version="$1" dir
   dir="$(version_dir cloudcli "$version")"
-  run_step mkdir -p "$dir"
-  run_step npm install --prefix "$dir" --omit=dev --no-fund --no-audit "@siteboon/claude-code-ui@${version}"
+  if ! version_complete cloudcli "$version"; then
+    run_step mkdir -p "$dir"
+    run_step npm install --prefix "$dir" --omit=dev --no-fund --no-audit "@siteboon/claude-code-ui@${version}"
+    mark_complete cloudcli "$version"
+  fi
   flip_current cloudcli "$version"
 }
 

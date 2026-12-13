@@ -5,6 +5,20 @@ All user-facing changes are recorded here. Releases use `YY.MM.DDHHmm` (UTC) ver
 ## [Unreleased]
 
 ### NEW
+- `--no-system-upgrade` install option (system packages are upgraded by default).
+
+### IMPROVED
+- The installer can be re-run at any point to resume: interrupted dpkg runs are repaired, downloads and unpacks are atomic, and finished components and the Ollama fit check are skipped.
+- Python is chosen per component and provided by uv, the distro (Debian backports, Ubuntu deadsnakes), or a source build as a last resort.
+- Missing apt packages enable Ubuntu universe or Debian backports, and dev tools fall back to official binaries or vendor repos; PHP uses the distro package when it has 8.4.
+- CI installs on Debian 13, Debian 12 and Ubuntu 24.04, interrupting and resuming each run.
+
+### FIXED
+- Install failure on Debian 13: Gemini-FastAPI now requires Python 3.13 but was built with 3.12.
+
+## [26.12.122203]
+
+### NEW
 - Project rules (`CLAUDE.md`) and MIT license.
 - Claude Code settings that disable AI attribution and deny reading `.env*` and `secrets/**`.
 - Test CI workflow for `dev` and `main` (skips docs-only changes).

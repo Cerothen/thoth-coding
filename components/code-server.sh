@@ -6,12 +6,10 @@ comp_code_server_unit() { printf 'thoth-code-server'; }
 comp_code_server_data() { printf '%s\n' "$(user_home "$DEV_USER")/.local/share/code-server/User"; }
 
 comp_code_server_install() {
-  local version="$1" dir tarball
-  dir="$(version_dir code-server "$version")"
-  tarball="/tmp/code-server-$version.tar.gz"
-  run_step mkdir -p "$dir"
-  download "https://github.com/coder/code-server/releases/download/v${version}/code-server-${version}-linux-amd64.tar.gz" "$tarball"
-  run_step tar -xzf "$tarball" -C "$dir" --strip-components=1
+  local version="$1"
+  install_archive code-server "$version" \
+    "https://github.com/coder/code-server/releases/download/v${version}/code-server-${version}-linux-amd64.tar.gz" \
+    --strip-components=1
   flip_current code-server "$version"
   run_step ln -sfn "$(current_link code-server)/bin/code-server" /usr/local/bin/code-server
 }

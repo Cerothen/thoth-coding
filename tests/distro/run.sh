@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# Boots a systemd container for one distro, runs the real installer inside it,
+# interrupts it part way, resumes it, and checks the services.
+# Usage: tests/distro/run.sh debian:13 [components]
+set -euo pipefail
+
+base="$1"
+components="${2:-base,uv,node,ollama,router,cliproxyapi,gemini-fastapi,code-server,claude-code,open-webui,cloudcli,toolchains}"
+repo="$(cd "$(dirname "$0")/../.." && pwd)"
+name="thoth-${base//[:.]/-}"
+image="thoth-test:${base//[:.]/-}"
+
+docker build -q --build-arg BASE="$base" -t "$image" "$repo/tests/distro" >/dev/null
+docker rm -f "$name" >/dev/null 2>&1 || true
+docker run -d --name "$name" --privileged --cgroupns=host \
+  -v /sys/fs/cgroup:/sys/fs/cgroup:rw --tmpfs /run --tmpfs /run/lock --tmpfs /tmp:exec "$image" >/dev/null
+docker cp "$repo" "$name:/src"
+in_box() { docker exec -e THOTH_VERSIONS_OVERRIDE="${THOTH_VERSIONS_OVERRIDE:-}" "$name" "$@"; }
+
+# Wait for systemd to finish booting.
+for _ in $(seq 1 30); do
+  state="$(in_box systemctl is-system-running 2>/dev/null || true)"
+  [[ "$state" == "running" || "$state" == "degraded" ]] && break
+  sleep 1
+done
+
+install_args=(--profile full --components "$components" --no-gpu --skip-preflight --unattended --bind 127.0.0.1)
+
+echo "::group::first run, interrupted after 150 s"
+in_box timeout -s KILL 150 bash /src/install.sh --from-source /src "${install_args[@]}" || echo "interrupted as planned (exit $?)"
+echo "::endgroup::"
+
+echo "::group::resume"
+in_box bash /src/install.sh --from-source /src "${install_args[@]}"
+echo "::endgroup::"
+
+echo "::group::checks"
+in_box thoth doctor
+key="$(in_box awk '$1=="admin" {print $2}' /etc/thoth/router-keys)"
+in_box curl -fsS http://127.0.0.1:4000/ | grep -q "Thoth Hub"
+in_box curl -fsS -H "authorization: Bearer $key" http://127.0.0.1:4000/v1/chat/completions \
+  -d '{"model":"thoth-coordinator","max_tokens":8,"messages":[{"role":"user","content":"hi"}]}' | grep -q choices
+if [[ ",$components," == *",gemini-fastapi,"* ]]; then
+  in_box /opt/thoth/gemini-fastapi/current/.venv/bin/python -c 'import sys; assert sys.version_info >= (3, 13), sys.version; print(sys.version)'
+fi
+if [[ ",$components," == *",open-webui,"* ]]; then
+  in_box curl -fsS http://127.0.0.1:3000/health
+fi
+echo "::endgroup::"
+
+echo "::group::second run is a no-op that still passes"
+in_box thoth install "${install_args[@]}"
+echo "::endgroup::"

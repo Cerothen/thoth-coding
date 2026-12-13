@@ -15,4 +15,14 @@ OPEN_WEBUI_VERSION=0.14.0
 CLOUDCLI_VERSION=2.0.0
 NODE_VERSION=26.15.0
 UV_VERSION=0.13.15
+# Python per component: Open WebUI needs <3.13, Gemini-FastAPI >=3.13.
+# A project that declares a newer minimum than its pin still gets what it asks for.
 PYTHON_VERSION=3.12
+OPEN_WEBUI_PYTHON=3.12
+GEMINI_FASTAPI_PYTHON=3.13
+
+# Fallback binaries, used only when the distro has no package for a tool.
+RIPGREP_VERSION=14.1.1
+FD_VERSION=10.2.0
+SHFMT_VERSION=3.10.0
+YQ_VERSION=4.45.1

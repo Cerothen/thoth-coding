@@ -20,12 +20,25 @@ comp_gemini_fastapi_install() {
   local version="$1" dir
   dir="$(version_dir gemini-fastapi "$version")"
   ensure_service_user thoth-gemini "$THOTH_VAR/gemini-fastapi"
-  if [[ ! -d "$dir/.git" ]]; then
-    run_step git clone --quiet "$GEMINI_FASTAPI_REPO" "$dir"
+  if ! version_complete gemini-fastapi "$version"; then
+    # A clone interrupted half way is not a usable repo: start over.
+    if [[ -d "$dir" && ! -d "$dir/.git" ]]; then
+      run_step rm -rf "$dir"
+    fi
+    if [[ -d "$dir/.git" ]]; then
+      run_step git -C "$dir" fetch --quiet origin
+    else
+      run_step git clone --quiet "$GEMINI_FASTAPI_REPO" "$dir"
+    fi
+    run_step git -C "$dir" checkout --quiet --force "$version"
+    # The project declares its own minimum Python (3.13 at the time of
+    # writing); never pick an older one than it asks for.
+    local python_version
+    python_version="$(python_for_project "$dir" "$GEMINI_FASTAPI_PYTHON")"
+    log_info "[gemini-fastapi] using Python $python_version"
+    run_step uv sync --project "$dir" --python "$(ensure_python "$python_version")"
+    mark_complete gemini-fastapi "$version"
   fi
-  run_step git -C "$dir" checkout --quiet "$version"
-  # Project-local venv (.venv) built from its own lockfile.
-  run_step env UV_PYTHON_INSTALL_DIR="$UV_PYTHON_INSTALL_DIR" uv sync --project "$dir" --python "$PYTHON_VERSION"
   run_step chown -R thoth-gemini:thoth-gemini "$dir"
   flip_current gemini-fastapi "$version"
 }

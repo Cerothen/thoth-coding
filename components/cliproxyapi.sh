@@ -10,13 +10,11 @@ comp_cliproxyapi_unit() { printf 'thoth-cliproxyapi'; }
 comp_cliproxyapi_data() { printf '%s\n' "$CLIPROXY_AUTH_DIR" "$THOTH_ETC/cliproxyapi"; }
 
 comp_cliproxyapi_install() {
-  local version="$1" dir tarball
-  dir="$(version_dir cliproxyapi "$version")"
-  tarball="/tmp/cliproxyapi-$version.tar.gz"
+  local version="$1"
   ensure_service_user thoth-cliproxyapi "$THOTH_VAR/cliproxyapi"
-  run_step mkdir -p "$dir" "$CLIPROXY_AUTH_DIR"
-  download "https://github.com/router-for-me/CLIProxyAPI/releases/download/v${version}/CLIProxyAPI_${version}_linux_amd64.tar.gz" "$tarball"
-  run_step tar -xzf "$tarball" -C "$dir"
+  run_step mkdir -p "$CLIPROXY_AUTH_DIR"
+  install_archive cliproxyapi "$version" \
+    "https://github.com/router-for-me/CLIProxyAPI/releases/download/v${version}/CLIProxyAPI_${version}_linux_amd64.tar.gz"
   flip_current cliproxyapi "$version"
 }
 

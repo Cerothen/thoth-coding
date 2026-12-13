@@ -4,6 +4,13 @@
 comp_base_target() { printf '%s' "$THOTH_VERSION"; }
 
 comp_base_install() {
+  apt_recover
+  apt_update
+  if [[ "${THOTH_UPGRADE_SYSTEM:-1}" == "1" ]]; then
+    log_info "upgrading system packages (skip with --no-system-upgrade)"
+    run_step env DEBIAN_FRONTEND=noninteractive apt-get -y -o Dpkg::Options::=--force-confdef \
+      -o Dpkg::Options::=--force-confold upgrade
+  fi
   ensure_apt_pkgs ca-certificates curl jq git tar xz-utils zstd unzip sqlite3 \
     tmux iproute2 build-essential python3 gnupg lsof procps
   run_step mkdir -p "$THOTH_PREFIX" "$THOTH_ETC/env" "$THOTH_ETC/credentials" "$THOTH_VAR" "$THOTH_LOG_DIR"
