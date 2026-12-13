@@ -94,6 +94,19 @@ jobs:
           sudo thoth provider remove ci-anthropic --force
           sudo thoth provider undo
           sudo thoth provider list | grep -q ci-anthropic
+      - name: Provider added against a real upstream, through the real gateway
+        run: |
+          # Model detection, the generated CLIProxyAPI config and the live test,
+          # end to end: the test only passes if the gateway accepts our config.
+          python3 -I tests/fake_openai_upstream.py 9999 &
+          sleep 1
+          echo "sk-fake-upstream" > /tmp/fake-key
+          sudo thoth provider add openai-compatible --name fake --base-url http://127.0.0.1:9999/v1 \
+            --api-key-file /tmp/fake-key --yes | tee /tmp/add.log
+          grep -q "fake-model-a" /tmp/add.log
+          grep -q "Test: ok" /tmp/add.log
+          sudo thoth provider list | grep fake
+          sudo thoth provider remove fake --force
       - name: Idempotent re-run
         run: |
           sudo --preserve-env=THOTH_VERSIONS_OVERRIDE thoth install --profile minimal \

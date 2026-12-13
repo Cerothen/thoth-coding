@@ -19,4 +19,5 @@ offers:
   thoth-single-file: claude-sonnet-5-5
   thoth-review: claude-opus-5-5
   thoth-specialist: claude-fable-5-2
+model_filter: "^claude-"
 test_model: claude-haiku-5-5

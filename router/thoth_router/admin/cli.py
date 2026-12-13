@@ -17,11 +17,11 @@ from typing import Any
 import httpx
 import yaml
 
-from . import credcheck, notify
+from . import credcheck, discover, notify
 from .paths import Paths, read_env_file, write_private
 from .render import build_routes, render_all, upstream_model
 from .store import (AdminError, Provider, backup, find, latest_backup, load_catalog, load_providers,
-                    plan_models, save_providers)
+                    plan_models, provider_offers, save_providers)
 
 CLIPROXY_BIN = "/opt/thoth/cliproxyapi/current/cli-proxy-api"
 
@@ -77,8 +77,13 @@ def _store_cookies(paths: Paths, name: str, cookie_file: str | None) -> None:
         psidts = raw.get("__Secure-1PSIDTS") or raw.get("secure_1psidts", "")
     elif sys.stdin.isatty():
         print("Copy these from gemini.google.com (DevTools > Application > Cookies) while signed in.")
-        psid = getpass.getpass("__Secure-1PSID: ").strip()
-        psidts = getpass.getpass("__Secure-1PSIDTS: ").strip()
+        print("Typing and pasting are hidden; the length is shown after each one.")
+        psid = ""
+        while not psid:
+            psid = getpass.getpass("__Secure-1PSID: ").strip()
+            print(f"  received {len(psid)} characters" if psid else "  required; paste it again")
+        psidts = getpass.getpass("__Secure-1PSIDTS (Enter to skip): ").strip()
+        print(f"  received {len(psidts)} characters" if psidts else "  skipped")
     else:
         raise AdminError("no cookies given", "pass --cookie-file <path>")
     if not psid:
@@ -150,8 +155,8 @@ def cmd_add(paths: Paths, args) -> None:
     if plan not in (spec.get("plans") or {}):
         raise AdminError(f"unknown plan '{plan}' for {args.type}", f"choose one of: {', '.join(spec.get('plans', {}))}")
     models = [m for m in (args.models or "").split(",") if m]
-    if args.type == "openai-compatible" and (not args.base_url or not models):
-        raise AdminError("openai-compatible needs --base-url and --models")
+    if args.type == "openai-compatible" and not args.base_url:
+        raise AdminError("openai-compatible needs --base-url")
 
     provider = Provider(
         name=name, type=args.type, plan=plan, tier=args.tier or spec["default_tier"], weight=args.weight or 0,
@@ -159,11 +164,41 @@ def cmd_add(paths: Paths, args) -> None:
         models=models, base_url=args.base_url or "", added_at=time.strftime("%Y-%m-%d"))
     backup(paths, f"add-{name}")
     _login(paths, provider, spec, args)
-    save_providers(paths, [*providers, provider])
+    providers.append(provider)
+    save_providers(paths, providers)
+    # Render first: Gemini-FastAPI and new OAuth logins only answer for models once wired in.
+    render_all(paths)
+    if not models and not args.no_discover:
+        _pick_models(paths, provider, spec, interactive=_interactive(args))
+        save_providers(paths, providers)
     _apply(paths, f"added {name}")
     if not args.no_test:
         row = credcheck.run_check(paths, only=[name])[-1]
         print(f"Test: {row['state']}" + (f" ({row['last_error']})" if row["last_error"] else ""))
+
+
+def _interactive(args) -> bool:
+    return sys.stdin.isatty() and not getattr(args, "yes", False)
+
+
+def _pick_models(paths: Paths, provider: Provider, spec: dict[str, Any], interactive: bool) -> None:
+    """Asks the provider what it serves and sets provider.models and offers.
+    On failure the template's plan models stay, with a hint to retry."""
+    secrets = read_env_file(paths.secrets_file)
+    try:
+        available = discover.discover(paths, provider, spec, secrets)
+    except discover.DiscoveryError as exc:
+        print(f"Could not detect models ({exc}); keeping the plan's defaults.")
+        print(f"Retry later with: thoth provider models {provider.name} --choose")
+        return
+    preferred = list((spec.get("plans") or {}).get(provider.plan, []))
+    chosen = discover.choose(available, discover.preselect(available, preferred), interactive)
+    provider.models = chosen
+    provider.offers = discover.remap_offers(dict(spec.get("offers") or {}), chosen)
+    print(f"Using {len(chosen)} model(s): {', '.join(chosen)}")
+    if provider.offers:
+        print("Router aliases: " + ", ".join(f"{a} -> {m}" for a, m in sorted(provider.offers.items())))
+        print(f"Change one with: thoth provider set {provider.name} --offer <alias>=<model>")
 
 
 def cmd_remove(paths: Paths, args) -> None:
@@ -210,6 +245,18 @@ def cmd_set(paths: Paths, args) -> None:
         provider.plan = args.plan
     if args.privacy_ok is not None:
         provider.privacy_ok = args.privacy_ok
+    if args.offer:
+        spec = load_catalog(paths)[provider.type]
+        offers = provider_offers(spec, provider)
+        for pair in args.offer:
+            alias, _, model = pair.partition("=")
+            if not alias or not model:
+                raise AdminError(f"--offer needs alias=model, got '{pair}'")
+            if model not in plan_models(spec, provider):
+                raise AdminError(f"{model} is not one of {args.name}'s models",
+                                 f"add it first: thoth provider models {args.name} --choose")
+            offers[alias] = model
+        provider.offers = offers
     backup(paths, f"set-{args.name}")
     save_providers(paths, providers)
     _apply(paths, f"updated {args.name}")
@@ -241,7 +288,19 @@ def cmd_test(paths: Paths, args) -> None:
 
 
 def cmd_models(paths: Paths, args) -> None:
-    """What the gateway actually serves, to fix model names after a release."""
+    """What the gateway actually serves; --choose re-detects and re-picks."""
+    if args.choose:
+        if not args.name:
+            raise AdminError("--choose needs a provider name")
+        providers = load_providers(paths)
+        provider = find(providers, args.name)
+        spec = load_catalog(paths)[provider.type]
+        backup(paths, f"models-{args.name}")
+        provider.models, provider.offers = [], {}
+        _pick_models(paths, provider, spec, interactive=sys.stdin.isatty())
+        save_providers(paths, providers)
+        _apply(paths, f"updated models for {args.name}")
+        return
     secrets = read_env_file(paths.secrets_file)
     response = httpx.get("http://127.0.0.1:8317/v1/models",
                          headers={"authorization": f"Bearer {secrets.get('CLIPROXY_CLIENT_KEY', '')}"}, timeout=15)
@@ -342,6 +401,7 @@ def build_parser() -> argparse.ArgumentParser:
     add.add_argument("--privacy-ok", dest="privacy_ok", action="store_true", default=None)
     add.add_argument("--no-privacy-ok", dest="privacy_ok", action="store_false")
     add.add_argument("--no-test", action="store_true")
+    add.add_argument("--no-discover", action="store_true", help="skip model detection; use the plan's list")
     add.add_argument("--yes", action="store_true")
     rm = psub.add_parser("remove")
     rm.add_argument("name")
@@ -357,6 +417,7 @@ def build_parser() -> argparse.ArgumentParser:
     st.add_argument("--weight", type=int)
     st.add_argument("--models")
     st.add_argument("--plan")
+    st.add_argument("--offer", action="append", metavar="ALIAS=MODEL", help="point a router alias at a model")
     st.add_argument("--privacy-ok", dest="privacy_ok", action="store_true", default=None)
     st.add_argument("--no-privacy-ok", dest="privacy_ok", action="store_false")
     re_ = psub.add_parser("reauth")
@@ -370,6 +431,7 @@ def build_parser() -> argparse.ArgumentParser:
     te.add_argument("--quick", action="store_true", help="only providers the router saw failing")
     mo = psub.add_parser("models")
     mo.add_argument("name", nargs="?")
+    mo.add_argument("--choose", action="store_true", help="detect this provider's models and pick again")
     psub.add_parser("undo")
 
     no = sub.add_parser("notify", help="webhook alerts")

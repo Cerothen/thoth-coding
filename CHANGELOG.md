@@ -5,10 +5,15 @@ All user-facing changes are recorded here. Releases use `YY.MM.DDHHmm` (UTC) ver
 ## [Unreleased]
 
 ### NEW
+- `thoth provider add` detects which models the provider serves and lets you pick (plan models preselected; unattended runs take the preselection). Router aliases move to the closest chosen model.
+- `thoth provider models <name> --choose` to re-detect and re-pick, and `thoth provider set <name> --offer alias=model` to point one alias.
 
 ### IMPROVED
+- Cookie prompts for Gemini Web show how many characters were received (input stays hidden) and insist on `__Secure-1PSID`.
+- `openai-compatible` providers need only `--base-url`; their models are detected.
 
 ### FIXED
+- `thoth provider add` no longer fails its test when the plan's default model names don't exist upstream, and the test waits for the gateway to reload its config.
 
 ## [26.12.130526]
 

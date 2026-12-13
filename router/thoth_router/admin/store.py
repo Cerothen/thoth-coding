@@ -33,6 +33,8 @@ class Provider:
     models: list[str] = field(default_factory=list)
     base_url: str = ""
     auth_files: list[str] = field(default_factory=list)
+    # Router alias -> model, when the chosen models differ from the template's.
+    offers: dict[str, str] = field(default_factory=dict)
     added_at: str = ""
 
     @classmethod
@@ -47,6 +49,19 @@ def load_catalog(paths: Paths) -> dict[str, dict[str, Any]]:
         spec = yaml.safe_load(file.read_text())
         catalog[spec["type"]] = spec
     return catalog
+
+
+def provider_offers(spec: dict[str, Any], provider: Provider) -> dict[str, str]:
+    return provider.offers or dict(spec.get("offers") or {})
+
+
+def test_model(spec: dict[str, Any], provider: Provider) -> str:
+    """The template's cheap test model if this provider has it, else its first model."""
+    models = plan_models(spec, provider)
+    preferred = spec.get("test_model") or ""
+    if preferred in models or not models:
+        return preferred
+    return models[0]
 
 
 def plan_models(spec: dict[str, Any], provider: Provider) -> list[str]:

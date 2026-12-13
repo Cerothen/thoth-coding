@@ -14,7 +14,7 @@ from typing import Any
 import yaml
 
 from .paths import Paths, read_env_file, write_private
-from .store import Provider, load_catalog, load_providers, plan_models
+from .store import Provider, load_catalog, load_providers, plan_models, provider_offers
 
 LOCAL_TARGET = {"backend": "ollama", "model": "thoth-coordinator", "provider": "ollama", "tier": 0, "privacy_ok": True}
 
@@ -105,7 +105,7 @@ def build_routes(providers: list[Provider], catalog: dict[str, Any], aliases_spe
         else:
             for provider in ordered:
                 spec = catalog[provider.type]
-                model = (spec.get("offers") or {}).get(alias_name)
+                model = provider_offers(spec, provider).get(alias_name)
                 # Custom endpoints offer every alias their first model can serve only if listed.
                 if not model or model not in plan_models(spec, provider):
                     continue

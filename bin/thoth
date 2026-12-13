@@ -53,8 +53,10 @@ Providers (plans, subscriptions, keys)
                       [--base-url u] [--api-key-file f] [--cookie-file f] [--yes]
   provider remove <name> [--keep-credentials] [--force]
   provider enable|disable <name>
-  provider set <name> [--tier] [--weight] [--models] [--plan] [--privacy-ok|--no-privacy-ok]
-  provider reauth|test|models <name>     (test --all checks everything)
+  provider set <name> [--tier] [--weight] [--models] [--plan] [--offer alias=model]
+                     [--privacy-ok|--no-privacy-ok]
+  provider models <name> [--choose]      list served models, or detect and pick again
+  provider reauth|test <name>            (test --all checks everything)
   provider undo
   auth <name>                shortcut for provider reauth
 
