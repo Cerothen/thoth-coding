@@ -10,6 +10,10 @@ All user-facing changes are recorded here. Releases use `YY.MM.DDHHmm` (UTC) ver
 
 ### FIXED
 
+## [26.12.131628]
+
+### FIXED
+
 - Streamed replies from cloud providers arrived as unreadable bytes: CLIProxyAPI gzips its event streams, and the router and the Hub chat passed the compressed bytes on without saying so. They now decode them. This affected every streamed request the router sent to CLIProxyAPI (Claude Code sub-agents, Open WebUI) and showed in Hub Chat as "the model sent an empty reply".
 - Hub Chat also accepts a reply that arrives as one JSON message or only as reasoning text.
 
