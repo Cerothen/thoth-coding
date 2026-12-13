@@ -10,6 +10,8 @@ All user-facing changes are recorded here. Releases use `YY.MM.DDHHmm` (UTC) ver
 
 ### FIXED
 
+- `thoth update` from an older release no longer fails with `service_bind: command not found` and rolls back: new component scripts now load the new release's helper libraries.
+
 ## [26.12.130714]
 
 ### NEW

@@ -144,3 +144,13 @@ teardown() { teardown_thoth_env; }
   [ ! -e "$TEST_ROOT/out" ]
   [ ! -e "$TEST_ROOT/out.part" ]
 }
+
+@test "load_components brings in this release's helpers even after an older common.sh" {
+  # An older release's CLI has already sourced its own common.sh (guard set)
+  # without newer helpers; the update then sources the new components.sh.
+  unset -f service_bind
+  _THOTH_COMMON_LOADED=1
+  load_components
+  declare -F service_bind
+  [ "$(service_bind ollama 127.0.0.1)" = "127.0.0.1" ]
+}

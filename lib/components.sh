@@ -30,8 +30,22 @@ THOTH_PORTS=(
   "5900:thoth-x11vnc"
 )
 
+# Load this release's helper libraries. `thoth update` runs the old release's
+# CLI, which sources only the new components.sh before calling the new
+# component scripts; without this they would call helpers the old release
+# lacks (e.g. service_bind). Re-sourcing is safe: defaults use ${VAR:-...}.
+load_helper_libs() {
+  local lib
+  unset _THOTH_COMMON_LOADED
+  for lib in common python preflight; do
+    # shellcheck disable=SC1090
+    source "$THOTH_HOME/lib/$lib.sh"
+  done
+}
+
 load_components() {
   local file
+  load_helper_libs
   for file in "$THOTH_HOME"/components/*.sh; do
     # shellcheck disable=SC1090
     source "$file"
