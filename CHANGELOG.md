@@ -8,6 +8,14 @@ All user-facing changes are recorded here. Releases use `YY.MM.DDHHmm` (UTC) ver
 
 ### IMPROVED
 
+### FIXED
+
+## [26.12.131956]
+
+### NEW
+
+### IMPROVED
+
 - Hub chats with providers and sub-agents render Markdown in replies (headings, lists, code blocks, tables, quotes, links), live while the reply streams. Replies are escaped first, so they can't inject HTML; only http(s) links become links.
 
 ### FIXED
