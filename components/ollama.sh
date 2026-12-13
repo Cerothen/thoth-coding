@@ -10,16 +10,13 @@ comp_ollama_unit() { printf 'thoth-ollama'; }
 comp_ollama_data() { printf '%s\n' "$THOTH_ETC/ollama"; }
 
 comp_ollama_install() {
-  local version="$1" dir tarball
-  dir="$(version_dir ollama "$version")"
-  tarball="/tmp/ollama-$version.tar.zst"
+  local version="$1"
   ensure_service_user thoth-ollama "$THOTH_VAR/ollama"
   # Access to /dev/nvidia* inside the LXC usually comes through these groups.
   run_step usermod -aG video thoth-ollama
   getent group render >/dev/null && run_step usermod -aG render thoth-ollama
-  run_step mkdir -p "$dir" "$OLLAMA_MODELS_DIR"
-  download "https://github.com/ollama/ollama/releases/download/v${version}/ollama-linux-amd64.tar.zst" "$tarball"
-  run_step tar --zstd -xf "$tarball" -C "$dir"
+  run_step mkdir -p "$OLLAMA_MODELS_DIR"
+  install_archive ollama "$version" "https://github.com/ollama/ollama/releases/download/v${version}/ollama-linux-amd64.tar.zst"
   run_step chown -R thoth-ollama:thoth-ollama "$THOTH_VAR/ollama"
   flip_current ollama "$version"
   run_step ln -sfn "$(current_link ollama)/bin/ollama" /usr/local/bin/ollama
@@ -50,6 +47,9 @@ ollama_warm_and_measure() {
 
 comp_ollama_configure() {
   run_step mkdir -p "$THOTH_ETC/ollama"
+  if ollama_resume_fit; then
+    return 0
+  fi
   run_step ollama_write_unit 65536 q8_0
   enable_and_restart thoth-ollama
   is_dry_run && return 0
@@ -82,6 +82,24 @@ comp_ollama_configure() {
   done
   die "the coordinator does not fit on the GPU even at 32K context" \
     "free VRAM, or set OLLAMA_COORDINATOR_BASE to a smaller model in versions.lock"
+}
+
+# Re-runs keep the context size an earlier run proved to fit, instead of
+# repeating the slow fit check. --repair or `thoth update --models` redo it.
+ollama_resume_fit() {
+  local saved ctx kv
+  saved="$(state_get ollama context)"
+  [[ -n "$saved" && "${THOTH_REPAIR:-0}" != "1" ]] || return 1
+  is_dry_run && return 0
+  ctx="${saved%%/*}"
+  kv="${saved#*/}"
+  kv="${kv%% *}"
+  ollama_write_unit "$ctx" "$kv"
+  systemctl enable thoth-ollama >/dev/null 2>&1 || true
+  systemctl is-active --quiet thoth-ollama || systemctl restart thoth-ollama
+  wait_for_http "$OLLAMA_URL/api/version" 60 || return 1
+  ollama list 2>/dev/null | awk '{print $1}' | grep -q "^${COORDINATOR_MODEL}:" || return 1
+  log_info "[ollama] keeping the proven fit: ${ctx} tokens, ${kv} KV cache"
 }
 
 comp_ollama_verify() {

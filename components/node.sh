@@ -4,12 +4,9 @@
 comp_node_target() { printf '%s' "$NODE_VERSION"; }
 
 comp_node_install() {
-  local version="$1" dir tarball
-  dir="$(version_dir node "$version")"
-  tarball="/tmp/node-$version.tar.xz"
-  run_step mkdir -p "$dir"
-  download "https://nodejs.org/dist/v${version}/node-v${version}-linux-x64.tar.xz" "$tarball"
-  run_step tar -xJf "$tarball" -C "$dir" --strip-components=1
+  local version="$1"
+  install_archive node "$version" "https://nodejs.org/dist/v${version}/node-v${version}-linux-x64.tar.xz" \
+    --strip-components=1
   flip_current node "$version"
   local bin
   for bin in node npm npx; do

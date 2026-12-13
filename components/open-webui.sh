@@ -9,9 +9,13 @@ comp_open_webui_install() {
   local version="$1" dir
   dir="$(version_dir open-webui "$version")"
   ensure_service_user thoth-openwebui "$THOTH_VAR/open-webui"
-  run_step mkdir -p "$dir"
-  make_venv "$dir"
-  run_step uv pip install --python "$dir/venv/bin/python" "open-webui==${version}"
+  if ! version_complete open-webui "$version"; then
+    run_step mkdir -p "$dir"
+    # Open WebUI supports Python >=3.11,<3.13 (see versions.lock).
+    make_venv "$dir" "$OPEN_WEBUI_PYTHON"
+    run_step uv pip install --python "$dir/venv/bin/python" "open-webui==${version}"
+    mark_complete open-webui "$version"
+  fi
   flip_current open-webui "$version"
 }
 

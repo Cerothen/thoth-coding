@@ -101,3 +101,27 @@ jobs:
       - name: Service logs on failure
         if: failure()
         run: sudo journalctl -u 'thoth-*' --no-pager -n 200
+
+  distro:
+    name: install on ${{ matrix.base }} (interrupted, then resumed)
+    needs: [shell, router]
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        base: ["debian:13", "debian:12", "ubuntu:24.04"]
+    env:
+      THOTH_VERSIONS_OVERRIDE: OLLAMA_COORDINATOR_BASE=smollm2:135m
+    steps:
+      - uses: actions/checkout@v4
+      - name: Free disk space for the full profile
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+      - name: Install, interrupt, resume, verify
+        run: tests/distro/run.sh "${{ matrix.base }}"
+      - name: Service logs on failure
+        if: failure()
+        run: |
+          name="thoth-$(echo '${{ matrix.base }}' | tr ':.' '--')"
+          docker exec "$name" journalctl -u 'thoth-*' --no-pager -n 300 || true
+          docker exec "$name" bash -c 'tail -n 80 /var/log/thoth/install-*.log' || true

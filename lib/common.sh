@@ -55,19 +55,102 @@ require_root() {
 # ---------- packages and users ----------
 
 _apt_updated=0
-ensure_apt_pkgs() {
-  local missing=() pkg
+_apt_recovered=0
+_extra_repos_enabled=0
+
+# A previous run interrupted mid-install can leave dpkg half-configured;
+# repair that first so every re-run can resume.
+apt_recover() {
+  [[ "$_apt_recovered" -eq 1 ]] && return 0
+  _apt_recovered=1
+  run_step env DEBIAN_FRONTEND=noninteractive dpkg --configure -a
+  run_step env DEBIAN_FRONTEND=noninteractive apt-get -f install -y
+}
+
+apt_update() {
+  local attempt
+  for attempt in 1 2 3; do
+    if run_step apt-get update -y; then
+      _apt_updated=1
+      return 0
+    fi
+    log_warn "apt-get update failed (attempt $attempt/3); retrying"
+    sleep $((attempt * 5))
+  done
+  die "apt-get update keeps failing" "check /etc/apt/sources.list* and DNS inside the LXC"
+}
+
+apt_has_candidate() {
+  local candidate
+  candidate="$(apt-cache policy "$1" 2>/dev/null | awk '/Candidate:/ {print $2}')"
+  [[ -n "$candidate" && "$candidate" != "(none)" ]]
+}
+
+# Ubuntu LXC templates often ship without "universe"; Debian packages that
+# are too old or missing often live in backports.
+enable_extra_repos() {
+  [[ "$_extra_repos_enabled" -eq 1 ]] && return 0
+  _extra_repos_enabled=1
+  # shellcheck disable=SC1091
+  . /etc/os-release
+  if [[ "$ID" == "ubuntu" ]]; then
+    log_info "enabling the Ubuntu universe component"
+    if ! dpkg -s software-properties-common >/dev/null 2>&1; then
+      run_step env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends software-properties-common
+    fi
+    run_step add-apt-repository -y universe
+  elif [[ "$ID" == "debian" && -n "${VERSION_CODENAME:-}" ]]; then
+    log_info "enabling ${VERSION_CODENAME}-backports"
+    write_if_changed "/etc/apt/sources.list.d/thoth-backports.list" \
+      "deb http://deb.debian.org/debian ${VERSION_CODENAME}-backports main" 644 || true
+  fi
+  apt_update
+}
+
+# Installs packages; one that apt can't provide goes to fallback_pkg_<name>
+# (dashes become underscores) if defined. Required packages die without one.
+_install_pkgs() {
+  local required="$1"
+  shift
+  local missing=() pkg failed=()
   for pkg in "$@"; do
     dpkg -s "$pkg" >/dev/null 2>&1 || missing+=("$pkg")
   done
   [[ ${#missing[@]} -eq 0 ]] && return 0
-  if [[ "$_apt_updated" -eq 0 ]]; then
-    run_step apt-get update -y
-    _apt_updated=1
+
+  apt_recover
+  [[ "$_apt_updated" -eq 0 ]] && apt_update
+  local unavailable=()
+  for pkg in "${missing[@]}"; do
+    apt_has_candidate "$pkg" || unavailable+=("$pkg")
+  done
+  if [[ ${#unavailable[@]} -gt 0 ]] && ! is_dry_run; then
+    enable_extra_repos
   fi
+
   log_info "installing apt packages: ${missing[*]}"
-  run_step env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${missing[@]}"
+  if run_step env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${missing[@]}"; then
+    return 0
+  fi
+  # The batch failed: install one by one so one bad package can't block the rest.
+  for pkg in "${missing[@]}"; do
+    dpkg -s "$pkg" >/dev/null 2>&1 && continue
+    run_step env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "$pkg" || failed+=("$pkg")
+  done
+  for pkg in "${failed[@]}"; do
+    local fallback="fallback_pkg_${pkg//-/_}"
+    if declare -F "$fallback" >/dev/null && "$fallback"; then
+      log_ok "installed $pkg another way"
+    elif [[ "$required" == "1" ]]; then
+      die "could not install required package $pkg" "run: apt-get install $pkg, read its error, then re-run thoth install"
+    else
+      log_warn "optional package $pkg is unavailable on this OS; skipped"
+    fi
+  done
 }
+
+ensure_apt_pkgs() { _install_pkgs 1 "$@"; }
+ensure_optional_pkgs() { _install_pkgs 0 "$@"; }
 
 # One locked-down system user per service.
 ensure_service_user() {
@@ -167,13 +250,59 @@ flip_current() {
   state_set "$svc" version "$version"
 }
 
-# Downloads a file and, when a SHA-256 is given, verifies it.
+# Downloads to a .part file and renames it when complete, so an interrupted
+# run never leaves a truncated file that looks finished.
 download() {
+  download_soft "$@" || die "download failed: $1" "check outbound HTTPS from the LXC, then re-run to resume"
+}
+
+# Like download, but returns 1 on failure so the caller can try another source.
+download_soft() {
   local url="$1" dest="$2" sha256="${3:-}"
-  run_step curl -fsSL --retry 3 --retry-delay 2 -o "$dest" "$url"
-  if [[ -n "$sha256" ]] && ! is_dry_run; then
-    echo "$sha256  $dest" | sha256sum -c --quiet - || die "checksum mismatch for $url"
+  if is_dry_run; then
+    printf '[dry-run] download %s -> %s\n' "$url" "$dest" >&2
+    return 0
   fi
+  curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors -o "$dest.part" "$url" || { rm -f "$dest.part"; return 1; }
+  if [[ -n "$sha256" ]]; then
+    echo "$sha256  $dest.part" | sha256sum -c --quiet - || { rm -f "$dest.part"; die "checksum mismatch for $url"; }
+  fi
+  mv -f "$dest.part" "$dest"
+}
+
+# A version dir counts as installed only once this marker exists, so a run
+# that stopped half way through an install redoes it cleanly.
+version_complete() { [[ -f "$(version_dir "$1" "$2")/.thoth-complete" ]]; }
+mark_complete() { run_step touch "$(version_dir "$1" "$2")/.thoth-complete"; }
+
+# Downloads and unpacks a release archive into its version dir, atomically.
+# Extra arguments go to tar (e.g. --strip-components=1).
+install_archive() {
+  install_archive_soft "$@" || die "download failed: $3" "check outbound HTTPS from the LXC, then re-run to resume"
+}
+
+# Returns 1 instead of dying when the download fails.
+install_archive_soft() {
+  local svc="$1" version="$2" url="$3"
+  shift 3
+  local dir archive staging
+  dir="$(version_dir "$svc" "$version")"
+  if version_complete "$svc" "$version"; then
+    log_info "[$svc] $version already unpacked; reusing it"
+    return 0
+  fi
+  archive="$THOTH_VAR/downloads/$(basename "$url")"
+  staging="$dir.partial"
+  run_step mkdir -p "$THOTH_VAR/downloads"
+  if [[ ! -f "$archive" ]]; then
+    download_soft "$url" "$archive" || return 1
+  fi
+  run_step rm -rf "$staging" "$dir"
+  run_step mkdir -p "$staging"
+  run_step tar -xf "$archive" -C "$staging" "$@"
+  run_step mv -T "$staging" "$dir"
+  mark_complete "$svc" "$version"
+  run_step rm -f "$archive"
 }
 
 # ---------- templates and services ----------

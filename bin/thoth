@@ -10,6 +10,8 @@ export THOTH_VERSION
 
 # shellcheck source=../lib/common.sh
 source "$THOTH_HOME/lib/common.sh"
+# shellcheck source=../lib/python.sh
+source "$THOTH_HOME/lib/python.sh"
 # shellcheck source=../lib/preflight.sh
 source "$THOTH_HOME/lib/preflight.sh"
 # shellcheck source=../lib/components.sh
@@ -36,7 +38,8 @@ Usage: thoth <command> [options]
 Install and health
   install [--profile minimal|full] [--components a,b] [--skip c] [--repair]
           [--dry-run] [--unattended] [--bind <LAN IP>] [--dev-user <name>]
-          [--no-gpu] [--install-nvidia-userspace] [--skip-preflight]
+          [--no-gpu] [--install-nvidia-userspace] [--skip-preflight] [--no-system-upgrade]
+          Safe to re-run at any point: it resumes where it stopped.
   doctor                     health table for every component
   status                     versions and service states
   logs <service>             follow a service's journal
@@ -75,7 +78,7 @@ admin() {
 }
 
 cmd_install() {
-  local profile="full" only="" skip="" force=0 skip_preflight=0 nvidia_userspace=0
+  local profile="full" only="" skip="" force=0 skip_preflight=0 nvidia_userspace=0 upgrade_system=1
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --profile) profile="$2"; shift 2 ;;
@@ -89,11 +92,13 @@ cmd_install() {
       --no-gpu) THOTH_NO_GPU=1; shift ;;
       --install-nvidia-userspace) nvidia_userspace=1; shift ;;
       --skip-preflight) skip_preflight=1; shift ;;
+      --no-system-upgrade) upgrade_system=0; shift ;;
       *) die "unknown install option: $1" "see: thoth --help" ;;
     esac
   done
   [[ "$profile" == "minimal" || "$profile" == "full" ]] || die "--profile must be minimal or full"
   export THOTH_DRY_RUN THOTH_UNATTENDED THOTH_NO_GPU="${THOTH_NO_GPU:-0}" BIND_ADDR DEV_USER
+  export THOTH_REPAIR="$force" THOTH_UPGRADE_SYSTEM="$upgrade_system"
   THOTH_PROFILE="$profile"
   require_root
 
@@ -119,6 +124,9 @@ cmd_install() {
   local -a components
   mapfile -t components < <(resolve_components "$profile" "$only" "$skip")
   log_info "components: ${components[*]}"
+  # If anything fails, say how to resume: every step is safe to repeat and
+  # finished components are skipped.
+  trap 'if [[ $? -ne 0 ]]; then log_err "install stopped. Fix the error above, then re-run the same command to resume; finished steps are skipped."; fi' EXIT
   install_components "$force" "${components[@]}"
 
   is_dry_run && { log_ok "dry run finished; nothing changed"; return 0; }

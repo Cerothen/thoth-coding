@@ -100,3 +100,37 @@ teardown() { teardown_thoth_env; }
   run wait_for_http "http://127.0.0.1:1/" 2
   [ "$status" -eq 1 ]
 }
+
+@test "python_for_project honours a newer declared minimum" {
+  source "$THOTH_HOME/lib/python.sh"
+  mkdir -p "$TEST_ROOT/proj"
+  printf '[project]\nrequires-python = ">=3.13"\n' > "$TEST_ROOT/proj/pyproject.toml"
+  [ "$(python_for_project "$TEST_ROOT/proj" 3.12)" = "3.13" ]
+  [ "$(python_for_project "$TEST_ROOT/proj" 3.14)" = "3.14" ]
+  printf '[project]\nname = "x"\n' > "$TEST_ROOT/proj/pyproject.toml"
+  [ "$(python_for_project "$TEST_ROOT/proj" 3.12)" = "3.12" ]
+}
+
+@test "install_archive is atomic and resumes after an interrupted run" {
+  mkdir -p "$TEST_ROOT/src/pkg-1.0/bin"
+  echo hi > "$TEST_ROOT/src/pkg-1.0/bin/tool"
+  tar -czf "$TEST_ROOT/pkg.tar.gz" -C "$TEST_ROOT/src" pkg-1.0
+  # Leftovers from a run that died mid-extract.
+  mkdir -p "$THOTH_PREFIX/pkg/1.0.partial" "$THOTH_PREFIX/pkg/1.0"
+  install_archive pkg 1.0 "file://$TEST_ROOT/pkg.tar.gz" --strip-components=1
+  [ -f "$THOTH_PREFIX/pkg/1.0/bin/tool" ]
+  [ -f "$THOTH_PREFIX/pkg/1.0/.thoth-complete" ]
+  [ ! -e "$THOTH_PREFIX/pkg/1.0.partial" ]
+  # A second run reuses it without downloading.
+  rm "$TEST_ROOT/pkg.tar.gz"
+  run install_archive pkg 1.0 "file://$TEST_ROOT/pkg.tar.gz"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"reusing"* ]]
+}
+
+@test "a failed download leaves no partial file behind" {
+  run download_soft "file://$TEST_ROOT/missing" "$TEST_ROOT/out"
+  [ "$status" -ne 0 ]
+  [ ! -e "$TEST_ROOT/out" ]
+  [ ! -e "$TEST_ROOT/out.part" ]
+}

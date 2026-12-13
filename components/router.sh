@@ -15,8 +15,10 @@ comp_router_install() {
   ensure_service_user thoth-router "$THOTH_VAR/router"
   run_step usermod -aG thoth thoth-router
   run_step mkdir -p "$dir"
-  make_venv "$dir"
-  run_step uv pip install --python "$dir/venv/bin/python" "$THOTH_HOME/router"
+  make_venv "$dir" "$PYTHON_VERSION"
+  # Always reinstall the package: cheap, and picks up a changed checkout.
+  run_step uv pip install --reinstall-package thoth-router --python "$dir/venv/bin/python" "$THOTH_HOME/router"
+  mark_complete router "$version"
   flip_current router "$version"
   run_step mkdir -p "$(dirname "$THOTH_ADMIN_BIN")"
   run_step ln -sfn "$(current_link router)/venv/bin/thoth-admin" "$THOTH_ADMIN_BIN"

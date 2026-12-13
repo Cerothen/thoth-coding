@@ -30,8 +30,11 @@ curl -fsSL https://raw.githubusercontent.com/Cerothen/thoth-coding/main/install.
 Useful options: `--profile minimal|full`, `--components a,b`, `--skip c`,
 `--bind <LAN IP>`, `--dev-user <name>` (default `coder`), `--dry-run`,
 `--repair`, `--version <tag>`, `--install-nvidia-userspace`.
-Re-running is safe: each component is checked, installed only if its version
-changed, and reconfigured without losing keys or logins.
+Re-running is safe at any point, including after a failure or a reboot mid-install:
+it repairs interrupted apt runs, skips finished components, and reconfigures
+without losing keys or logins. Missing dependencies are resolved automatically
+(Ubuntu universe, Debian backports, vendor repos, uv-managed Python, and a
+Python source build as a last resort).
 
 Pre-flight stops early, with a fix hint, if `nvidia-smi` can't see the GPU,
 the OS isn't Debian 12/13 or Ubuntu 24.04/26.04, there's less than 16 GB RAM
