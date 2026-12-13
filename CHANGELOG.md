@@ -6,11 +6,17 @@ All user-facing changes are recorded here. Releases use `YY.MM.DDHHmm` (UTC) ver
 
 ### NEW
 
+- Debug popup: "Download full logs" saves every service's log (since the last reset, or the last 15 minutes) as a redacted text file, and rewrites the report to point to that file instead of carrying log excerpts.
+
+### IMPROVED
+
+### FIXED
+
+## [26.12.131539]
+
 ### IMPROVED
 
 - Debug reports now pull the problems out of each service's log as whole blocks with two lines of context on each side: tracebacks, ERROR/FATAL/FAILURE/panic lines, OS errors (OSError, Errno, permission denied, read-only file system, connection refused and similar) and processes that exited or crashed. Identical blocks are shown once with a count and their latest occurrence, so a crash loop is one entry. Warnings follow in their own, smaller section.
-
-### FIXED
 
 ## [26.12.131534]
 

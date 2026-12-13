@@ -511,3 +511,14 @@ def test_redact_masks_yaml_secret_lists():
     for leaked in ("SECRET1", "SECRET2", "S3", "S4"):
         assert leaked not in out
     assert "- visible" in out
+
+
+def test_log_download_and_report_that_points_to_it(hub):
+    sign_in(hub)
+    file = hub.get("/hub/api/debug/logfile?window=15m").json()
+    assert file["filename"].startswith("thoth-logs-") and file["filename"].endswith(".txt")
+    assert "# thoth service logs, the last 15 minutes" in file["content"]
+    assert hub.get("/hub/api/debug/logfile?window=1y").status_code == 400
+    report = hub.get("/hub/api/debug?attach=" + file["filename"]).json()["report"]
+    assert f"attached file {file['filename']}" in report
+    assert hub.get("/hub/api/debug?attach=../etc/shadow").status_code == 400

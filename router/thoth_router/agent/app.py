@@ -403,9 +403,22 @@ def create_app(paths: Paths | None = None, password_check=check_password) -> Fas
         since = debug.errors_since(paths)
         failed = [job.snapshot() for job in jobs.values()
                   if not job.running and job.exit_code not in (0, None) and (job.finished or 0) >= since]
+        attached = request.query_params.get("attach", "")
+        if attached and not re.fullmatch(r"thoth-logs-[0-9-]+\.txt", attached):
+            raise HTTPException(status_code=400, detail="attach must be a thoth-logs-*.txt file name")
         audit(user, request, "built a debug report")
-        return {"report": await run_in_threadpool(debug.build_report, paths, failed),
+        return {"report": await run_in_threadpool(debug.build_report, paths, failed, attached),
                 "since": since}
+
+    @app.get("/debug/logfile")
+    async def debug_log_file(request: Request):
+        user = whoami(request)
+        window = request.query_params.get("window", "reset")
+        if window not in ("reset", "15m"):
+            raise HTTPException(status_code=400, detail="window must be reset or 15m")
+        audit(user, request, f"downloaded service logs ({window})")
+        name, text = await run_in_threadpool(debug.build_log_file, paths, window)
+        return {"filename": name, "content": text}
 
     @app.post("/debug/reset")
     async def debug_reset(request: Request):

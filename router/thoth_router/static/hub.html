@@ -434,19 +434,49 @@ function toast(message) {
 async function showDebugReport() {
   const modal = openModal("Debug report", `<p class="muted" id="r-state">Collecting logs and status from every service…</p>
     <textarea class="report" id="r-text" readonly></textarea>
-    <div class="actions"><button class="btn primary" id="r-copy" disabled>Copy</button></div>
-    <p class="muted">Paste this to Claude. Keys, passwords, tokens and emails are redacted; skim it before sharing.</p>`, {wide: true});
+    <div class="actions"><button class="btn primary" id="r-copy" disabled>Copy</button>
+      <select id="r-window" title="Which logs to download">
+        <option value="reset">Logs since the last reset</option>
+        <option value="15m">Logs from the last 15 minutes</option>
+      </select>
+      <button class="btn" id="r-logs">Download full logs</button></div>
+    <p class="muted" id="r-hint">Paste this to Claude. Keys, passwords, tokens and emails are redacted; skim it before sharing.</p>`, {wide: true});
   const $ = id => modal.element.querySelector("#" + id);
-  try {
-    const data = await api("debug");
-    $("r-text").value = data.report;
+  let report = "";
+  async function load(attach) {
+    const data = await api("debug" + (attach ? "?attach=" + encodeURIComponent(attach) : ""));
+    report = data.report;
+    $("r-text").value = report;
     $("r-state").textContent = `Errors recorded since ${data.since ? new Date(data.since * 1000).toLocaleString() : "the start of the logs (last 7 days)"}.`;
     $("r-copy").disabled = false;
-    $("r-copy").onclick = async () => {
-      try { await navigator.clipboard.writeText(data.report); }
-      catch (e) { $("r-text").select(); document.execCommand("copy"); }  // plain-HTTP pages may lack the clipboard API
-      toast("Debug report copied");
-    };
+  }
+  $("r-copy").onclick = async () => {
+    try { await navigator.clipboard.writeText(report); }
+    catch (e) { $("r-text").select(); document.execCommand("copy"); }  // plain-HTTP pages may lack the clipboard API
+    toast("Debug report copied");
+  };
+  // Full logs go in a file; the prompt then points to it instead of carrying log excerpts.
+  $("r-logs").onclick = async () => {
+    $("r-logs").disabled = true;
+    $("r-logs").textContent = "Collecting logs…";
+    try {
+      const file = await api("debug/logfile?window=" + $("r-window").value);
+      const url = URL.createObjectURL(new Blob([file.content], {type: "text/plain"}));
+      const link = Object.assign(document.createElement("a"), {href: url, download: file.filename});
+      document.body.appendChild(link); link.click(); link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+      await load(file.filename);
+      $("r-hint").innerHTML = `Prompt updated for the downloaded <b>${esc(file.filename)}</b>: attach that file when you paste this to Claude.`;
+      toast("Logs downloaded; report updated");
+    } catch (e) {
+      toast("Could not get the logs: " + e.message);
+    } finally {
+      $("r-logs").disabled = false;
+      $("r-logs").textContent = "Download full logs";
+    }
+  };
+  try {
+    await load("");
   } catch (e) {
     $("r-state").innerHTML = `<span class="err">${esc(e.message)}</span>`;
   }

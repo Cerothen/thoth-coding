@@ -129,7 +129,35 @@ def _file(path: Path, limit: int = 6000) -> str:
         return "(missing)"
 
 
-def build_report(paths: Paths, failed_jobs: list[dict[str, Any]]) -> str:
+LOG_FILE_UNIT_LINES = 5000  # per service, newest kept
+
+
+def log_window(paths: Paths, window: str) -> tuple[str, str]:
+    """(journalctl --since value, human description) for a log download."""
+    if window == "15m":
+        return "-15min", "the last 15 minutes"
+    since = errors_since(paths)
+    if since:
+        return f"@{int(since)}", f"since {_when(since)} (the last reset)"
+    return "-7d", "the last 7 days (no reset recorded)"
+
+
+def build_log_file(paths: Paths, window: str) -> tuple[str, str]:
+    """Every thoth service's full log for the window, redacted. Returns (filename, text)."""
+    since_arg, described = log_window(paths, window)
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    lines = [f"# thoth service logs, {described}, written {_when(time.time())}",
+             "# Keys, passwords, tokens and emails are redacted.", ""]
+    for unit in _thoth_units():
+        log = _run(["journalctl", "-u", unit["unit"], "--since", since_arg, "-n", str(LOG_FILE_UNIT_LINES),
+                    "--no-pager", "-o", "short-iso"], timeout=60)
+        lines += [f"===== {unit['unit']}: {unit['active']} ({unit['sub']}) =====", log or "(no entries)", ""]
+    return f"thoth-logs-{stamp}.txt", redact("\n".join(lines), _known_secrets(paths))
+
+
+def build_report(paths: Paths, failed_jobs: list[dict[str, Any]], attached_logs: str = "") -> str:
+    """The paste-ready report. With attached_logs (a file name from
+    build_log_file), service logs are left out and the prompt points to it."""
     since = errors_since(paths)
     since_arg = f"@{int(since)}" if since else "-7d"
     lines: list[str] = []
@@ -137,6 +165,8 @@ def build_report(paths: Paths, failed_jobs: list[dict[str, Any]]) -> str:
 
     add("I run thoth-coding (github.com/Cerothen/thoth-coding) in a Proxmox LXC. Please help me debug it.")
     add("Below is its debug report from the Thoth Hub. Keys, passwords, tokens and emails are redacted.")
+    if attached_logs:
+        add(f"The full service logs are in the attached file {attached_logs}; read them for the errors.")
     add("")
     add(f"# Thoth debug report, {_when(time.time())}")
     add(f"Errors recorded since: {_when(since)}")
@@ -166,6 +196,8 @@ def build_report(paths: Paths, failed_jobs: list[dict[str, Any]]) -> str:
     for unit in _thoth_units():
         status = services.unit_status(unit["unit"])
         add(f"### {unit['unit']}: {unit['active']} ({unit['sub']}), restarts {status.get('NRestarts', '?')}")
+        if attached_logs:
+            continue
         journal = _run(["journalctl", "-u", unit["unit"], "--since", since_arg, "-n", str(JOURNAL_LINES),
                         "--no-pager", "-o", "json"], timeout=30)
         summary = logscan.summarize(logscan.parse_journal_json(journal))
