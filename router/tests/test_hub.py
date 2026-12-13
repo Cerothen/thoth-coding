@@ -522,3 +522,28 @@ def test_log_download_and_report_that_points_to_it(hub):
     report = hub.get("/hub/api/debug?attach=" + file["filename"]).json()["report"]
     assert f"attached file {file['filename']}" in report
     assert hub.get("/hub/api/debug?attach=../etc/shadow").status_code == 400
+
+
+def test_chat_lists_models_and_streams_through_the_agent(hub, monkeypatch):
+    from thoth_router.agent import chat
+    sign_in(hub)
+    hub.paths.providers_file.write_text(yaml.safe_dump({"providers": [
+        {"name": "op", "type": "openai-compatible", "plan": "custom", "tier": 2, "models": ["m1"],
+         "base_url": "http://x/v1"},
+        {"name": "off", "type": "openai-compatible", "plan": "custom", "tier": 2, "models": ["m1"], "enabled": False}]}))
+    assert hub.get("/hub/api/chat/models?provider=op").json()["models"] == ["m1"]
+    assert hub.get("/hub/api/chat/models?provider=off").status_code == 400
+
+    seen = {}
+
+    async def fake_stream(paths, upstream, messages):
+        seen.update(upstream=upstream, messages=messages)
+        yield b'data: {"choices":[{"delta":{"content":"hi"}}]}\n\ndata: [DONE]\n\n'
+    monkeypatch.setattr(chat, "stream", fake_stream)
+    body = {"provider": "op", "model": "m1", "messages": [{"role": "user", "content": "hello"}]}
+    assert hub.post("/hub/api/chat/stream", json=body).status_code == 403  # CSRF header required
+    response = hub.post("/hub/api/chat/stream", json=body, headers=CSRF)
+    assert response.status_code == 200 and '"hi"' in response.text
+    assert seen["upstream"].endswith("m1") and seen["messages"][0]["content"] == "hello"
+    bad = dict(body, model="not-offered")
+    assert hub.post("/hub/api/chat/stream", json=bad, headers=CSRF).status_code == 400

@@ -1,0 +1,73 @@
+"""Hub chat: talk to one provider's models through the gateway, as a quick check
+that a provider really answers. Nothing is stored; the page keeps the history."""
+
+from __future__ import annotations
+
+from typing import Any, AsyncIterator
+
+import httpx
+
+from ..admin.paths import Paths, read_env_file
+from ..admin.render import upstream_model
+from ..admin.store import load_catalog, load_providers, plan_models
+
+CLIPROXY_CHAT_URL = "http://127.0.0.1:8317/v1/chat/completions"
+MAX_MESSAGES = 100
+
+
+class ChatError(Exception):
+    pass
+
+
+def models_for(paths: Paths, name: str) -> list[str]:
+    for provider in load_providers(paths):
+        if provider.name == name:
+            if not provider.enabled:
+                raise ChatError(f"{name} is disabled; enable it to chat")
+            return plan_models(load_catalog(paths)[provider.type], provider)
+    raise ChatError(f"no provider named {name}")
+
+
+def upstream_for(paths: Paths, name: str, model: str) -> str:
+    """The gateway's name for this provider's model; refuses models it does not offer."""
+    if model not in models_for(paths, name):
+        raise ChatError(f"{model} is not one of {name}'s models")
+    provider = next(p for p in load_providers(paths) if p.name == name)
+    kind = load_catalog(paths)[provider.type]["cliproxy"]["kind"]
+    return upstream_model(provider, kind, model)
+
+
+def clean_messages(raw: Any) -> list[dict[str, str]]:
+    if not isinstance(raw, list) or not raw:
+        raise ChatError("messages must be a non-empty list")
+    messages = []
+    for item in raw[-MAX_MESSAGES:]:
+        role, content = item.get("role"), item.get("content")
+        if role not in ("system", "user", "assistant") or not isinstance(content, str):
+            raise ChatError("each message needs a role (system, user, assistant) and text content")
+        messages.append({"role": role, "content": content})
+    return messages
+
+
+async def stream(paths: Paths, upstream: str, messages: list[dict[str, str]]) -> AsyncIterator[bytes]:
+    """Relays the gateway's OpenAI-style SSE stream; errors become one SSE event."""
+    key = read_env_file(paths.secrets_file).get("CLIPROXY_CLIENT_KEY", "")
+    body = {"model": upstream, "messages": messages, "stream": True}
+    timeout = httpx.Timeout(connect=5, read=300, write=30, pool=5)
+    try:
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            async with client.stream("POST", CLIPROXY_CHAT_URL, json=body,
+                                     headers={"authorization": f"Bearer {key}"}) as response:
+                if response.status_code >= 300:
+                    detail = (await response.aread()).decode("utf-8", "replace")[:500]
+                    yield _error_event(f"HTTP {response.status_code}: {detail}")
+                    return
+                async for chunk in response.aiter_raw():
+                    yield chunk
+    except httpx.HTTPError as exc:
+        yield _error_event(f"gateway unreachable: {type(exc).__name__}")
+
+
+def _error_event(message: str) -> bytes:
+    import json
+    return f"data: {json.dumps({'error': {'message': message}})}\n\n".encode()

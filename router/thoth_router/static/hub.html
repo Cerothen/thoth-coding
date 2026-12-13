@@ -65,6 +65,14 @@
   #debug { -webkit-touch-callout:none; user-select:none; }
   #toast { position:fixed; top:14px; left:50%; transform:translateX(-50%); z-index:20; padding:8px 14px; border-radius:8px;
            background:var(--panel); border:1px solid var(--ok); box-shadow:0 4px 18px rgba(0,0,0,.35); }
+  .chat-log { height:50vh; overflow:auto; display:flex; flex-direction:column; gap:8px; padding:4px 2px; }
+  .chat-msg { padding:8px 11px; border-radius:10px; white-space:pre-wrap; word-break:break-word; max-width:92%; line-height:1.45; }
+  .chat-msg.user { align-self:flex-end; background:var(--accent, #3b6fd8); color:#fff; }
+  .chat-msg.assistant { align-self:flex-start; background:var(--term); color:#d7dae0; }
+  .chat-msg.error { align-self:flex-start; border:1px solid #c0392b; color:#e57373; }
+  .chat-input { display:flex; gap:8px; margin-top:8px; }
+  .chat-input textarea { flex:1; min-height:3em; resize:vertical; padding:8px; border-radius:8px; border:1px solid var(--line);
+    background:var(--bg); color:var(--text); font:inherit; }
   textarea.report { width:100%; height:55vh; resize:vertical; padding:10px; border-radius:8px; border:1px solid var(--line);
                     background:var(--term); color:#d7dae0; font:12px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; }
   #vnc { height:68vh; background:#000; border-radius:8px; overflow:hidden; }
@@ -318,7 +326,7 @@ async function addProvider() {
   };
 }
 
-const PROVIDER_LABELS = {test: "Test", reauth: "Re-auth", models: "Pick models", enable: "Enable", disable: "Disable", remove: "Remove"};
+const PROVIDER_LABELS = {chat: "Chat", test: "Test", reauth: "Re-auth", models: "Pick models", enable: "Enable", disable: "Disable", remove: "Remove"};
 
 async function providerJob(action, name) {
   if (action === "remove" && !confirm(`Remove provider ${name}? (thoth provider undo brings it back)`)) return;
@@ -479,6 +487,84 @@ async function showDebugReport() {
     await load("");
   } catch (e) {
     $("r-state").innerHTML = `<span class="err">${esc(e.message)}</span>`;
+  }
+}
+
+// ---------- chat with one provider's models (history lives only in this popup) ----------
+
+async function openChat(provider) {
+  const modal = openModal(`Chat with ${provider}`, `
+    <div class="actions" style="margin-top:0">
+      <label>Model <select id="ch-model"><option>loading…</option></select></label>
+      <button class="btn" id="ch-clear">New chat</button></div>
+    <div class="chat-log" id="ch-log"><p class="muted">Messages go through CLIProxyAPI to ${esc(provider)} only (no router fallback). Nothing is saved.</p></div>
+    <div class="chat-input"><textarea id="ch-text" placeholder="Message (Enter sends, Shift+Enter for a new line)"></textarea>
+      <button class="btn primary" id="ch-send">Send</button></div>`, {wide: true, onClose: () => controller && controller.abort()});
+  const $ = id => modal.element.querySelector("#" + id);
+  let history = [], controller = null;
+  try {
+    const {models} = await api("chat/models?provider=" + encodeURIComponent(provider));
+    $("ch-model").innerHTML = models.map(m => `<option>${esc(m)}</option>`).join("") || "<option value=''>no models</option>";
+  } catch (e) { $("ch-model").innerHTML = "<option value=''>error</option>"; bubble("error", e.message); }
+
+  function bubble(role, text) {
+    const el = document.createElement("div");
+    el.className = "chat-msg " + role;
+    el.textContent = text;
+    $("ch-log").appendChild(el);
+    $("ch-log").scrollTop = $("ch-log").scrollHeight;
+    return el;
+  }
+  $("ch-clear").onclick = () => { if (controller) controller.abort(); history = []; $("ch-log").innerHTML = ""; };
+  $("ch-text").addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } });
+  $("ch-send").onclick = send;
+
+  async function send() {
+    const text = $("ch-text").value.trim();
+    if (!text || controller || !$("ch-model").value) return;
+    $("ch-text").value = "";
+    history.push({role: "user", content: text});
+    bubble("user", text);
+    const reply = bubble("assistant", "…");
+    let answer = "";
+    controller = new AbortController();
+    $("ch-send").disabled = true;
+    try {
+      const response = await fetch("hub/api/chat/stream", {method: "POST", signal: controller.signal,
+        headers: {"x-thoth-hub": "1", "content-type": "application/json"},
+        body: JSON.stringify({provider, model: $("ch-model").value, messages: history})});
+      if (!response.ok) throw new Error((await response.json().catch(() => ({}))).detail || `HTTP ${response.status}`);
+      // OpenAI-style server-sent events: "data: {...}" lines, ending with "data: [DONE]".
+      const reader = response.body.getReader(), decoder = new TextDecoder();
+      let buffer = "";
+      for (;;) {
+        const {value, done} = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, {stream: true});
+        const lines = buffer.split("\n");
+        buffer = lines.pop();
+        for (const line of lines) {
+          if (!line.startsWith("data:")) continue;
+          const payload = line.slice(5).trim();
+          if (!payload || payload === "[DONE]") continue;
+          let event;
+          try { event = JSON.parse(payload); } catch (e) { continue; }
+          if (event.error) throw new Error(event.error.message || JSON.stringify(event.error));
+          answer += ((event.choices || [])[0] || {}).delta?.content || "";
+          reply.textContent = answer || "…";
+          $("ch-log").scrollTop = $("ch-log").scrollHeight;
+        }
+      }
+      if (!answer) throw new Error("the model sent an empty reply");
+      history.push({role: "assistant", content: answer});
+    } catch (e) {
+      if (e.name !== "AbortError") { reply.className = "chat-msg error"; reply.textContent = e.message; }
+      history.pop();  // the history keeps only turns that got an answer
+    } finally {
+      controller = null;
+      $("ch-send").disabled = false;
+      $("ch-text").focus();
+    }
   }
 }
 
@@ -742,7 +828,7 @@ function render(d) {
       <td>${esc(p.expires_at || p.cookie_age || "n/a")}</td>
       <td>${esc(p.last_ok || "never")}</td>
       <td class="err">${esc(p.last_error || "")}</td>
-      <td><div class="actions" style="margin:0">${["test", "reauth", "models", p.enabled === false ? "enable" : "disable", "remove"].map(a =>
+      <td><div class="actions" style="margin:0">${[...(p.enabled === false ? [] : ["chat"]), "test", "reauth", "models", p.enabled === false ? "enable" : "disable", "remove"].map(a =>
         `<button class="btn ${a === "remove" || a === "disable" ? "danger" : ""}" data-provider="${esc(p.name)}" data-job="${a}">${PROVIDER_LABELS[a]}</button>`).join("")}</div></td></tr>`).join("") ||
     `<tr><td colspan="7" class="muted">No providers yet. The base install runs on Ollama alone; use Add provider above.</td></tr>`;
 
@@ -814,6 +900,7 @@ document.addEventListener("click", event => {
   if (b.dataset.info) cheatsheet(b.dataset.info);
   else if (b.dataset.details) openDetails(b.dataset.details);
   else if (b.dataset.service) serviceAction(b.dataset.service, b.dataset.action, b);
+  else if (b.dataset.job === "chat") openChat(b.dataset.provider);
   else if (b.dataset.job) providerJob(b.dataset.job, b.dataset.provider);
   else if (b.dataset.mcpLogs) mcpLogs(b.dataset.mcpLogs);
   else if (b.dataset.mcpConfig) configureMcp(b.dataset.mcpConfig);

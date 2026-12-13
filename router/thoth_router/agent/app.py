@@ -24,7 +24,7 @@ from fastapi.responses import StreamingResponse
 from .. import hubconfig
 from ..admin.paths import Paths
 from ..admin.store import load_catalog, load_providers
-from . import debug, mcp, pty, services
+from . import chat, debug, mcp, pty, services
 from .auth import LoginLimiter, Sessions, check_password
 
 log = logging.getLogger("thoth.hub")
@@ -393,6 +393,30 @@ def create_app(paths: Paths | None = None, password_check=check_password) -> Fas
                     yield f"data: {line}\n\n"
 
         return StreamingResponse(stream(), media_type="text/event-stream",
+                                 headers={"cache-control": "no-store", "x-accel-buffering": "no"})
+
+    # ---------- chat with a provider ----------
+
+    @app.get("/chat/models")
+    async def chat_models(request: Request):
+        whoami(request)
+        try:
+            return {"models": chat.models_for(paths, request.query_params.get("provider", ""))}
+        except chat.ChatError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/chat/stream")
+    async def chat_stream(request: Request):
+        user = whoami(request)
+        body = await request.json()
+        provider = str(body.get("provider", ""))
+        try:
+            upstream = chat.upstream_for(paths, provider, str(body.get("model", "")))
+            messages = chat.clean_messages(body.get("messages"))
+        except chat.ChatError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        audit(user, request, f"chatted with {provider} ({upstream})")
+        return StreamingResponse(chat.stream(paths, upstream, messages), media_type="text/event-stream",
                                  headers={"cache-control": "no-store", "x-accel-buffering": "no"})
 
     # ---------- Debug button ----------

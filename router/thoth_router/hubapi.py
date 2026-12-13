@@ -199,7 +199,7 @@ def install(app: FastAPI, settings: Settings) -> None:
         # router never grants: this stops other pages from driving the Hub.
         if request.method == "POST" and request.headers.get(CSRF_HEADER) != "1":
             raise HTTPException(status_code=403, detail=f"missing {CSRF_HEADER} header")
-        if path.endswith("/logs"):
+        if path.endswith("/logs") or path.endswith("/stream"):
             return await _stream(path, request)
         try:
             response = await agent.request(request.method, "/" + path, request, await request.body())
@@ -210,7 +210,8 @@ def install(app: FastAPI, settings: Settings) -> None:
 
     async def _stream(path: str, request: Request):
         headers = agent.forward_headers(request.headers, request.cookies, _peer(request))
-        upstream_request = agent.http.build_request("GET", "/" + path, headers=headers,
+        upstream_request = agent.http.build_request(request.method, "/" + path, headers=headers,
+                                                    content=await request.body(),
                                                     timeout=httpx.Timeout(connect=3, read=None, write=10, pool=5))
         try:
             upstream = await agent.http.send(upstream_request, stream=True)
