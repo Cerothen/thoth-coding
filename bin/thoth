@@ -46,7 +46,8 @@ Install and health
   status                     versions and service states
   ollama keep-alive [5m|15m|30m|60m|forever]   how long the model stays in VRAM
   ollama model [tag]                            show suggestions / change the coordinator model
-  code-server tls [on|off|renew]                HTTPS with a self-signed certificate (default on)
+  code-server tls [on|off|renew]                code-server's own HTTPS on :8080 (default off; Caddy serves /code/)
+  https [renew]                                 Caddy HTTPS front door: URLs, certificate, new certificate
   logs <service>             follow a service's journal
   restart <service>          restart one service
 
@@ -149,6 +150,10 @@ cmd_install() {
     state_set ollama context ""
   fi
   [[ "$nvidia_userspace" == "1" ]] && install_nvidia_userspace
+  local -a components
+  mapfile -t components < <(resolve_components "$profile" "$only" "$skip")
+  # Pre-flight checks only the ports of the components being installed.
+  export THOTH_SELECTED="${components[*]}"
   if [[ "$skip_preflight" == "0" ]]; then
     if is_dry_run; then
       log_info "[dry-run] pre-flight would check: GPU, OS, RAM/disk, ports, network"
@@ -157,8 +162,6 @@ cmd_install() {
     fi
   fi
 
-  local -a components
-  mapfile -t components < <(resolve_components "$profile" "$only" "$skip")
   log_info "components: ${components[*]}"
   # If anything fails, say how to resume: every step is safe to repeat and
   # finished components are skipped.
@@ -241,7 +244,7 @@ cmd_doctor() {
 }
 
 # Services whose listen address can be switched, and their port.
-EXPOSABLE=(router:4000 ollama:11434 cliproxyapi:8317 gemini-fastapi:8000 code-server:8080 open-webui:3000 cloudcli:3001)
+EXPOSABLE=(router:4000 ollama:11434 cliproxyapi:8317 gemini-fastapi:8000 code-server:8080 open-webui:3000 cloudcli:3001 caddy:443)
 
 cmd_expose() {
   local service="${1:-}" mode="${2:-}" entry port="" bind listen
@@ -362,6 +365,12 @@ main() {
       load_versions
       load_components
       cmd_code_server_tls "$@"
+      ;;
+    https)
+      [[ $# -gt 0 ]] && require_root
+      load_versions
+      load_components
+      cmd_caddy "$@"
       ;;
     update) require_root; cmd_update "$@" ;;
     rollback) require_root; cmd_rollback "$@" ;;

@@ -318,15 +318,18 @@ def create_app(paths: Paths | None = None, password_check=check_password) -> Fas
         audit(user, request, "changed Thoth MCP access")
         return {"access": saved}
 
-    @app.get("/code-server/cert")
-    async def code_server_cert(request: Request):
-        """code-server's self-signed certificate (public), to import as trusted on a device."""
+    @app.get("/{service}/cert")
+    async def service_cert(service: str, request: Request):
+        """A self-signed certificate (public), to import as trusted on a device:
+        caddy (the HTTPS front door) or code-server (its own HTTPS, if on)."""
         whoami(request)
-        cert = paths.etc / "code-server" / "tls.crt"
+        if service not in ("caddy", "code-server"):
+            raise HTTPException(status_code=404, detail="no such certificate")
+        cert = paths.etc / service / "tls.crt"
         if not cert.exists():
-            raise HTTPException(status_code=404, detail="code-server has no certificate (HTTPS off or not installed)")
+            raise HTTPException(status_code=404, detail=f"{service} has no certificate (HTTPS off or not installed)")
         return Response(cert.read_bytes(), media_type="application/x-x509-ca-cert",
-                        headers={"content-disposition": 'attachment; filename="thoth-code-server.crt"'})
+                        headers={"content-disposition": f'attachment; filename="thoth-{service}.crt"'})
 
     @app.get("/ollama/model")
     async def ollama_model(request: Request):

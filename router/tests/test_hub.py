@@ -863,14 +863,38 @@ def test_code_server_certificate_download(hub):
     response = hub.get("/hub/api/code-server/cert")
     assert response.status_code == 200 and "BEGIN CERTIFICATE" in response.text
     assert "thoth-code-server.crt" in response.headers["content-disposition"]
+    # Caddy's certificate comes from the same endpoint; nothing else does.
+    (hub.paths.etc / "caddy").mkdir()
+    (hub.paths.etc / "caddy" / "tls.crt").write_text("-----BEGIN CERTIFICATE-----\nBBB\n-----END CERTIFICATE-----\n")
+    assert "thoth-caddy.crt" in hub.get("/hub/api/caddy/cert").headers["content-disposition"]
+    assert hub.get("/hub/api/router/cert").status_code == 404
 
 
-def test_code_server_card_is_https_unless_turned_off():
+def test_code_server_card_is_https_only_when_turned_on():
     from thoth_router.admin import render
-    on = render.build_services({"code-server": {"version": "4"}}, "0.0.0.0", "coder", False)[0]
+    on = render.build_services({"code-server": {"version": "4", "tls": "on"}}, "0.0.0.0", "coder", False)[0]
     assert on["scheme"] == "https" and on["probe"].startswith("https://") and on["links"][0]["hub"] == "code-server/cert"
-    off = render.build_services({"code-server": {"version": "4", "tls": "off"}}, "0.0.0.0", "coder", False)[0]
+    off = render.build_services({"code-server": {"version": "4"}}, "0.0.0.0", "coder", False)[0]
     assert "scheme" not in off and off["probe"].startswith("http://")
+
+
+def test_caddy_card_and_https_links_next_to_the_port_links():
+    from thoth_router.admin import render
+    components = {"caddy": {"version": "2"}, "router": {"version": "1"}, "cloudcli": {"version": "1"},
+                  "cliproxyapi": {"version": "8"}}
+    cards = {c["name"]: c for c in render.build_services(components, "0.0.0.0", "coder", False)}
+    assert cards["caddy"]["scheme"] == "https" and cards["caddy"]["links"][0]["hub"] == "caddy/cert"
+    assert [l["https"] for l in cards["router"]["links"]] == ["/hub/", "/v1"]
+    assert cards["cloudcli"]["links"] == [{"label": "Over HTTPS", "https": ":3443/"}]
+    # The management panel's direct port link stays; the Caddy ones are added after it.
+    assert cards["cliproxyapi"]["links"][0]["path"] == "/management.html"
+    assert cards["cliproxyapi"]["links"][-1]["https"] == "/proxyadmin"
+    # Caddy kept to loopback (thoth expose caddy local): no HTTPS links.
+    local = render.build_services({**components, "caddy": {"version": "2", "listen": "local"}}, "0.0.0.0", "coder", False)
+    assert not any(l.get("https") for c in local for l in c.get("links") or [])
+    # No Caddy, no HTTPS links.
+    plain = render.build_services({"router": {"version": "1"}}, "0.0.0.0", "coder", False)
+    assert "links" not in plain[0]
 
 
 def test_thoth_mcp_registration_status_and_register(hub, monkeypatch, tmp_path):

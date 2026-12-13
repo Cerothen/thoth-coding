@@ -13,8 +13,13 @@
 
 # Install order matters: the router venv provides thoth-admin, which renders
 # the CLIProxyAPI and Gemini-FastAPI configs.
-COMPONENT_ORDER=(base uv node ollama router cliproxyapi gemini-fastapi code-server browser-view claude-code open-webui cloudcli toolchains)
-PROFILE_MINIMAL=(base uv node ollama router cliproxyapi code-server claude-code)
+# caddy comes last: its routes follow the components installed before it.
+COMPONENT_ORDER=(base uv node ollama router cliproxyapi gemini-fastapi code-server browser-view claude-code open-webui cloudcli toolchains caddy)
+PROFILE_MINIMAL=(base uv node ollama router cliproxyapi code-server claude-code caddy)
+# Components a release added: `thoth update` installs them on hosts that
+# predate them instead of waiting for `thoth install --components <name>`.
+# shellcheck disable=SC2034  # read by lib/update.sh
+ADDED_BY_UPDATE=(caddy)
 PROFILE_FULL=("${COMPONENT_ORDER[@]}")
 
 # Listening ports and the unit allowed to hold each (checked in pre-flight).
@@ -28,6 +33,9 @@ THOTH_PORTS=(
   "3000:thoth-open-webui"
   "3001:thoth-cloudcli"
   "5900:thoth-x11vnc"
+  "80:thoth-caddy"
+  "443:thoth-caddy"
+  "3443:thoth-caddy"
 )
 
 # Load this release's helper libraries. `thoth update` runs the old release's
@@ -113,4 +121,8 @@ install_components() {
     has_fn "$name" target || die "unknown component: $name"
     component_apply "$name" "$force"
   done
+  # Caddy routes only to installed components; refresh it when others changed.
+  if [[ " $* " != *" caddy "* ]] && declare -F caddy_refresh >/dev/null; then
+    caddy_refresh
+  fi
 }

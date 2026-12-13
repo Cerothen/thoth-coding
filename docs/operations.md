@@ -74,19 +74,43 @@ Hub's "Watch the browser" button relays it (view-only by default).
 Root terminal (xterm.js) in the Hub: off by default, `thoth hub terminal on`.
 Settings live in `/etc/thoth/hub.yaml`; `thoth hub show` prints them.
 
-## code-server over HTTPS
+## HTTPS front door (Caddy)
 
-code-server serves `https://<this machine>:8080` with a self-signed
-certificate (`/etc/thoth/code-server/tls.crt`) listing the LXC's hostname and
-IPv4 addresses. VS Code's webviews, including the Claude Code panel, need a
-secure context, and browsers only allow service workers on a trusted
-certificate: download it from the Hub's code-server card and import it as a
-trusted root on each device (or accept the warning, which may leave some
-panels blank). `thoth code-server tls renew` makes a new one,
-`thoth code-server tls off` goes back to plain HTTP. Behind a reverse proxy,
-either point it at `https://<lxc>:8080` and skip upstream verification (for
-example Caddy `tls_insecure_skip_verify`, nginx `proxy_ssl_verify off`, which
-is the default), or turn TLS off and proxy to `http://`.
+Caddy listens on 443 with a self-signed certificate (`/etc/thoth/caddy/tls.crt`,
+SANs: the LXC's hostname and IPv4 addresses); port 80 only redirects to it.
+Every service keeps its own port too; close one with `thoth expose <service> local`.
+
+| URL | Goes to |
+| --- | --- |
+| `https://<host>/` | Open WebUI (127.0.0.1:3000) |
+| `https://<host>/hub/` | Thoth Hub (127.0.0.1:4000, `/hub` stripped) |
+| `https://<host>/v1/...`, `/mcp` | thoth-router API and the thoth MCP server |
+| `https://<host>/code/` | code-server (127.0.0.1:8080, `/code` stripped) |
+| `https://<host>/proxy/` | CLIProxyAPI (127.0.0.1:8317, `/proxy` stripped); `/v0/management` also goes there for its panel |
+| `https://<host>/proxyadmin` | redirect to `/proxy/management.html` |
+| `https://<host>:3443/` | CloudCLI (127.0.0.1:3001); `/cloudcli` redirects there |
+
+- CloudCLI has its own port because it has no base-path setting: its pages load
+  `/assets`, `/api` and `/ws` from the site root, and `/api` belongs to Open WebUI.
+- Routes follow the installed components; installing one more refreshes Caddy.
+- Trust the certificate once per device (Hub, Caddy card, Certificate), so the
+  Claude Code panel in code-server and service workers work.
+- `thoth https` lists the URLs; `thoth https renew` makes a new certificate
+  (also made automatically when the hostname or IPs change).
+- With Caddy installed, CLIProxyAPI management `allow-remote` is on;
+  the management key still guards it.
+- forward_auth: requests through Caddy reach the router from 127.0.0.1. Don't add
+  127.0.0.1 to `trusted_proxies` unless only your own proxy can reach port 443.
+- Hosts that predate Caddy: `thoth install --components caddy` (later updates
+  install new components by themselves).
+
+## code-server's own HTTPS (optional)
+
+Off by default: Caddy serves code-server at `https://<host>/code/`.
+`thoth code-server tls on` makes code-server serve `https://<host>:8080` itself
+with its own self-signed certificate (`/etc/thoth/code-server/tls.crt`,
+download it from the code-server card); Caddy then proxies to it over HTTPS.
+`thoth code-server tls renew` makes a new one, `off` goes back to plain HTTP.
 
 ## Thoth MCP server
 

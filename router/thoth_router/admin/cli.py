@@ -688,6 +688,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     sub.add_parser("render", help="regenerate gateway config, routes and hub data")
+    sub.add_parser("openwebui-mcp", help=argparse.SUPPRESS)  # installer: thoth MCP server in Open WebUI
 
     prov = sub.add_parser("provider", help="add, remove and test plans and subscriptions")
     psub = prov.add_subparsers(dest="provider_cmd", required=True)
@@ -828,6 +829,9 @@ def main(argv: list[str] | None = None) -> None:
                         "enable": lambda p, a: cmd_toggle(p, a, True),
                         "disable": lambda p, a: cmd_toggle(p, a, False)}
             handlers[args.provider_cmd](paths, args)
+        elif args.cmd == "openwebui-mcp":
+            from .openwebui import register_from_paths
+            print(f"Open WebUI thoth MCP server: {register_from_paths(paths)}")
         elif args.cmd == "notify":
             cmd_notify(paths, args)
         elif args.cmd == "event":

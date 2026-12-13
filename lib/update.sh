@@ -47,7 +47,11 @@ update_plan() {
     load_components
     for name in "${COMPONENT_ORDER[@]}"; do
       installed="$(state_get "$name" version)"
-      [[ -z "$installed" ]] && continue
+      if [[ -z "$installed" ]]; then
+        # New in this release: install it, unless the host chose a smaller set.
+        [[ " ${ADDED_BY_UPDATE[*]:-} " == *" $name "* ]] || continue
+        installed="none"
+      fi
       [[ -n "$only" && ",$only," != *",$name,"* ]] && continue
       [[ ",$skip," == *",$name,"* ]] && continue
       if [[ ",$latest_for," == *",$name,"* ]]; then
@@ -69,6 +73,7 @@ component_upstream_latest() {
     code-server) curl -fsSL https://registry.npmjs.org/code-server/latest | jq -r .version ;;
     ollama) curl -fsSL https://api.github.com/repos/ollama/ollama/releases/latest | jq -r '.tag_name | ltrimstr("v")' ;;
     cliproxyapi) curl -fsSL https://api.github.com/repos/router-for-me/CLIProxyAPI/releases/latest | jq -r '.tag_name | ltrimstr("v")' ;;
+    caddy) curl -fsSL https://api.github.com/repos/caddyserver/caddy/releases/latest | jq -r '.tag_name | ltrimstr("v")' ;;
     *) die "--component-latest is not supported for $1" ;;
   esac
 }
@@ -273,8 +278,13 @@ apply_update() {
     backup_component_data "$name" "$backup_dir"
     if call_fn "$name" install "$target" && call_fn "$name" configure && healthy_within "$name"; then
       state_set "$name" version "$target"
-      state_set "$name" previous_version "$from"
+      [[ "$from" == "none" ]] || state_set "$name" previous_version "$from"
       log_ok "[$name] now at $target"
+      continue
+    fi
+    if [[ "$from" == "none" ]]; then
+      # Nothing to roll back to; leave it for `thoth install --components $name`.
+      log_warn "[$name] new in $tag but did not come up; see: journalctl -u thoth-$name -n 100"
       continue
     fi
     log_err "[$name] failed its health check after the update"

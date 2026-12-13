@@ -441,3 +441,50 @@ load_versions() {
     done
   fi
 }
+
+# ---------- self-signed certificates (Caddy, optionally code-server) ----------
+
+# The names and addresses browsers may use for this LXC; a certificate must
+# list the one in the address bar or the browser rejects it even once trusted.
+host_cert_names() {
+  local names=("DNS:localhost" "IP:127.0.0.1") host fqdn ip
+  host="$(hostname 2>/dev/null)"
+  [[ -n "$host" ]] && names+=("DNS:$host")
+  fqdn="$(hostname -f 2>/dev/null)"
+  [[ -n "$fqdn" && "$fqdn" != "$host" ]] && names+=("DNS:$fqdn")
+  for ip in $(hostname -I 2>/dev/null); do
+    [[ "$ip" == *:* ]] && continue  # IPv4 only; IPv6 needs brackets in URLs anyway
+    names+=("IP:$ip")
+  done
+  local IFS=,
+  printf '%s' "${names[*]}"
+}
+
+# ensure_self_signed_cert <dir> <group> <common name>: <dir>/tls.crt and
+# tls.key for this machine (10 years), readable by <group>. Made again only
+# when the names or addresses change, so a device that trusts it keeps doing so.
+ensure_self_signed_cert() {
+  local dir="$1" group="$2" cn="$3" names
+  names="$(host_cert_names)"
+  is_dry_run && { log_info "[dry-run] self-signed certificate in $dir for $names"; return 0; }
+  command -v openssl >/dev/null || ensure_apt_pkgs openssl
+  mkdir -p "$dir"
+  if [[ -f "$dir/tls.crt" && -f "$dir/tls.key" && "$(cat "$dir/names" 2>/dev/null)" == "$names" ]]; then
+    return 0
+  fi
+  log_info "creating a self-signed certificate for $names"
+  # CA:TRUE lets the same file be imported as a trusted root on phones and
+  # desktops; serverAuth keeps browsers happy with it as a server certificate.
+  openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -sha256 \
+    -subj "/CN=$cn" \
+    -addext "subjectAltName=$names" \
+    -addext "basicConstraints=critical,CA:TRUE,pathlen:0" \
+    -addext "keyUsage=critical,digitalSignature,keyEncipherment,keyCertSign" \
+    -addext "extendedKeyUsage=serverAuth" \
+    -keyout "$dir/tls.key" -out "$dir/tls.crt" >/dev/null 2>&1 \
+    || die "could not create a certificate in $dir" "is openssl installed? apt-get install openssl"
+  printf '%s' "$names" > "$dir/names"
+  chown root:"$group" "$dir/tls.key" "$dir/tls.crt"
+  chmod 640 "$dir/tls.key"
+  chmod 644 "$dir/tls.crt"
+}

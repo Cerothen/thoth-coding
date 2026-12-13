@@ -6,7 +6,15 @@ All user-facing changes are recorded here. Releases use `YY.MM.DDHHmm` (UTC) ver
 
 ### NEW
 
+- Caddy HTTPS front door on port 443 with a self-signed certificate (port 80 redirects): Open WebUI at `/`, Thoth Hub at `/hub/`, router API at `/v1` and `/mcp`, code-server at `/code/`, CLIProxyAPI at `/proxy/` with its management panel at `/proxyadmin`, CloudCLI at `:3443` (`/cloudcli` redirects; it has no sub-path support). Direct ports stay. `thoth https [renew]`, certificate download on the Hub's Caddy card. Existing hosts: `thoth install --components caddy`.
+- The thoth MCP server is registered in Open WebUI as a tool server (admins), next to Claude Code, the code-server extension and CloudCLI, which already share Claude Code's MCP list.
+- `thoth update` installs components that a release adds.
+
 ### IMPROVED
+
+- Hub cards show the HTTPS (Caddy) addresses next to the direct port links; Quick links open the HTTPS ones.
+- code-server serves plain HTTP again by default; `thoth code-server tls on` still turns its own HTTPS on.
+- Pre-flight checks only the ports of the components being installed.
 
 ### FIXED
 

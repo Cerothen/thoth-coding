@@ -16,7 +16,7 @@ lifting as sub-agents through one gateway.
 
 Everything installs natively (no Docker) as systemd services, one system user
 per service, versions side by side under `/opt/thoth/<service>/<version>`.
-Plain HTTP on a trusted LAN; put your own reverse proxy in front for TLS.
+Caddy serves every web UI over HTTPS on port 443 (self-signed; port 80 redirects): `/` Open WebUI, `/hub/`, `/code/`, `/proxyadmin`, CloudCLI on `:3443`. Each service also keeps its own port. See docs/operations.md.
 Nothing ever runs on the Proxmox host.
 
 ## Install

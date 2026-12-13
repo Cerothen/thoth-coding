@@ -189,3 +189,21 @@ teardown() { teardown_thoth_env; }
   [ ! -f "$dir/triage.md" ]
   cmp -s "$dir/reviewer.md" "$THOTH_HOME/templates/claude/agents/reviewer.md"
 }
+
+@test "caddy routes follow the installed components" {
+  source "$THOTH_HOME/components/caddy.sh"
+  installed="router code-server cliproxyapi"
+  state_get() { [[ "$2" == version && " $installed " == *" $1 "* ]] && echo 1; return 0; }
+  run caddy_render_config
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"handle_path /hub/*"* ]]
+  [[ "$output" == *"handle_path /code/*"* ]]
+  [[ "$output" == *"redir * /proxy/management.html"* ]]
+  [[ "$output" == *"redir * /hub/ 302"* ]]        # no Open WebUI: the root goes to the Hub
+  [[ "$output" != *":3443"* ]]                     # no CloudCLI, no CloudCLI port
+  installed="router open-webui cloudcli"
+  run caddy_render_config
+  [[ "$output" == *"reverse_proxy 127.0.0.1:3000"* ]]
+  [[ "$output" == *"https://:3443"* ]]
+  [[ "$output" != *"/code/"* ]]
+}

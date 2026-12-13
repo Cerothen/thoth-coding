@@ -123,11 +123,23 @@ pid_is_thoth() {
 }
 
 # Ports are fine when free or held by thoth itself (re-runs restart it).
+# True when the unit holding a port belongs to a component being installed
+# (or already installed), so `--skip caddy` leaves ports 80/443 alone.
+port_component_selected() {
+  local component="${1#thoth-}"
+  [[ "$component" == "x11vnc" ]] && component="browser-view"
+  [[ " $THOTH_SELECTED " == *" $component "* ]] && return 0
+  [[ -n "$(state_get "$component" version)" ]]
+}
+
 preflight_ports() {
   local entry port unit pid
   for entry in "$@"; do
     port="${entry%%:*}"
     unit="${entry#*:}"
+    if [[ -n "${THOTH_SELECTED:-}" ]] && ! port_component_selected "$unit"; then
+      continue
+    fi
     port_in_use "$port" || continue
     systemctl is-active --quiet "$unit" 2>/dev/null && continue
     local foreign=0

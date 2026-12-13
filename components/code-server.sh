@@ -29,9 +29,8 @@ comp_code_server_configure() {
   settings="$home/.local/share/code-server/User/settings.json"
   password="$(secret_get_or_create CODE_SERVER_PASSWORD)"
 
-  # HTTPS by default: the Claude Code panel and VS Code's webviews need a
-  # secure context. `thoth code-server tls off` goes back to plain HTTP for a
-  # reverse proxy that talks http to its upstream.
+  # Plain HTTP by default; Caddy adds HTTPS in front (https://<host>/code/).
+  # `thoth code-server tls on` makes code-server serve HTTPS on :8080 itself.
   local tls_lines="cert: false"
   if code_server_tls_on; then
     code_server_ensure_cert
@@ -114,58 +113,16 @@ code_server_patch_claude_webview() {
   done
 }
 
-# ---------- HTTPS ----------
+# ---------- HTTPS (optional) ----------
+# Caddy (components/caddy.sh) gives code-server HTTPS at https://<host>/code/,
+# so code-server itself serves plain HTTP unless `thoth code-server tls on`.
 CODE_SERVER_TLS_DIR="$THOTH_ETC/code-server"
 CODE_SERVER_CERT="$CODE_SERVER_TLS_DIR/tls.crt"
 CODE_SERVER_KEY="$CODE_SERVER_TLS_DIR/tls.key"
 
-code_server_tls_on() { [[ "$(state_get code-server tls)" != "off" ]]; }
+code_server_tls_on() { [[ "$(state_get code-server tls)" == "on" ]]; }
 code_server_scheme() { code_server_tls_on && printf https || printf http; }
-
-# The names and addresses browsers may use for this LXC; a certificate must
-# list the one in the address bar or the browser rejects it even once trusted.
-code_server_cert_names() {
-  local names=("DNS:localhost" "IP:127.0.0.1") host ip
-  host="$(hostname 2>/dev/null)"
-  [[ -n "$host" ]] && names+=("DNS:$host")
-  host="$(hostname -f 2>/dev/null)"
-  [[ -n "$host" && "$host" != "$(hostname)" ]] && names+=("DNS:$host")
-  for ip in $(hostname -I 2>/dev/null); do
-    [[ "$ip" == *:* ]] && continue  # IPv4 only; IPv6 needs brackets in URLs anyway
-    names+=("IP:$ip")
-  done
-  local IFS=,
-  printf '%s' "${names[*]}"
-}
-
-# A self-signed certificate (10 years) for those names. Made again when the
-# LXC's names or addresses change; kept otherwise so a browser that trusts it
-# keeps trusting it.
-code_server_ensure_cert() {
-  local names
-  names="$(code_server_cert_names)"
-  is_dry_run && { log_info "[dry-run] self-signed certificate for $names"; return 0; }
-  command -v openssl >/dev/null || ensure_apt_pkgs openssl
-  mkdir -p "$CODE_SERVER_TLS_DIR"
-  if [[ -f "$CODE_SERVER_CERT" && -f "$CODE_SERVER_KEY" && "$(cat "$CODE_SERVER_TLS_DIR/names" 2>/dev/null)" == "$names" ]]; then
-    return 0
-  fi
-  log_info "[code-server] creating a self-signed certificate for $names"
-  # CA:TRUE lets the same file be imported as a trusted root on phones and
-  # desktops; serverAuth keeps browsers happy with it as a server certificate.
-  openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -sha256 \
-    -subj "/CN=thoth code-server" \
-    -addext "subjectAltName=$names" \
-    -addext "basicConstraints=critical,CA:TRUE,pathlen:0" \
-    -addext "keyUsage=critical,digitalSignature,keyEncipherment,keyCertSign" \
-    -addext "extendedKeyUsage=serverAuth" \
-    -keyout "$CODE_SERVER_KEY" -out "$CODE_SERVER_CERT" >/dev/null 2>&1 \
-    || die "could not create the code-server certificate" "is openssl installed? apt-get install openssl"
-  printf '%s' "$names" > "$CODE_SERVER_TLS_DIR/names"
-  chown root:"$DEV_USER" "$CODE_SERVER_KEY" "$CODE_SERVER_CERT"
-  chmod 640 "$CODE_SERVER_KEY"
-  chmod 644 "$CODE_SERVER_CERT"
-}
+code_server_ensure_cert() { ensure_self_signed_cert "$CODE_SERVER_TLS_DIR" "$DEV_USER" "thoth code-server"; }
 
 # `thoth code-server tls [on|off|renew]`
 cmd_code_server_tls() {
@@ -180,15 +137,16 @@ cmd_code_server_tls() {
       fi
       echo "Change with: thoth code-server tls on|off|renew"
       return 0 ;;
-    on) state_set code-server tls "" ;;
-    off) state_set code-server tls off ;;
-    renew) rm -f "$CODE_SERVER_CERT" "$CODE_SERVER_KEY" "$CODE_SERVER_TLS_DIR/names"; state_set code-server tls "" ;;
+    on) state_set code-server tls on ;;
+    off) state_set code-server tls "" ;;
+    renew) rm -f "$CODE_SERVER_CERT" "$CODE_SERVER_KEY" "$CODE_SERVER_TLS_DIR/names"; state_set code-server tls on ;;
     *) die "usage: thoth code-server tls [on|off|renew]" ;;
   esac
   comp_code_server_configure
+  caddy_refresh  # its /code/ upstream follows the scheme
   "$THOTH_ADMIN" render >/dev/null 2>&1 || true  # Hub card: link scheme and health probe
   log_ok "code-server now serves $(code_server_scheme)://<this machine>:8080"
-  [[ "$choice" == "off" ]] || echo "Trust the certificate in your browser or OS: download it from the Hub (code-server card) or copy $CODE_SERVER_CERT"
+  [[ "$choice" == "off" || "$choice" == "" ]] || echo "Trust the certificate in your browser or OS: download it from the Hub (code-server card) or copy $CODE_SERVER_CERT"
 }
 
 comp_code_server_verify() {

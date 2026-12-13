@@ -49,7 +49,8 @@ def listen_address(components: dict[str, Any], name: str, default: str) -> str:
 
 
 def build_cliproxy_config(paths: Paths, providers: list[Provider], catalog: dict[str, Any],
-                          secrets: dict[str, str], host: str = "127.0.0.1") -> dict[str, Any]:
+                          secrets: dict[str, str], host: str = "127.0.0.1",
+                          behind_caddy: bool = False) -> dict[str, Any]:
     config: dict[str, Any] = {
         "config-version": 8,
         "server": {"host": host, "port": 8317},
@@ -57,8 +58,9 @@ def build_cliproxy_config(paths: Paths, providers: list[Provider], catalog: dict
         "oauth": {"auth-dir": str(paths.cliproxy_auth_dir)},
         # The management web panel (/management.html) refuses other machines unless
         # allow-remote is on, so it follows the service's own loopback/all-interfaces
-        # choice (thoth expose cliproxyapi all). The secret key still guards it.
-        "management": {"allow-remote": host not in ("127.0.0.1", "localhost"),
+        # choice (thoth expose cliproxyapi all), and is on behind Caddy
+        # (https://<host>/proxyadmin). The secret key still guards it.
+        "management": {"allow-remote": behind_caddy or host not in ("127.0.0.1", "localhost"),
                        "secret-key": secrets.get("CLIPROXY_MANAGEMENT_KEY", "")},
         # Subscriptions drain before prepaid and metered keys.
         "routing": {"strategy": "fill-first"},
@@ -234,11 +236,30 @@ SERVICES = [
      "purpose": "Resume Claude Code sessions from a phone.", "unit": "thoth-cloudcli",
      "login": "Account created on first visit", "config": "/etc/thoth/env/cloudcli.env",
      "probe": "http://127.0.0.1:3001/", "docs": "https://github.com/siteboon/claudecodeui"},
+    {"name": "caddy", "component": "caddy", "title": "HTTPS front door (Caddy)", "port": 443, "public": True,
+     "scheme": "https", "purpose": "One HTTPS address for every web UI; port 80 redirects here.",
+     "unit": "thoth-caddy", "login": "none (each app keeps its own sign-in)",
+     "credential_path": "/etc/thoth/caddy/tls.key", "config": "/etc/thoth/caddy/Caddyfile",
+     "probe": "https://127.0.0.1/.thoth/health", "docs": "https://caddyserver.com/docs/",
+     "links": [{"label": "Certificate", "hub": "caddy/cert", "file": "thoth-caddy.crt",
+                "note": "Self-signed. Import it as a trusted certificate on each device "
+                        "(or accept the browser warning once per site)."}]},
 ]
+
+# Paths each card gets on the Caddy front door (https://<host><path>); a value
+# that starts with ":" is a port of its own (CloudCLI has no base-path option).
+CADDY_LINKS: dict[str, list[tuple[str, str]]] = {
+    "router": [("Hub over HTTPS", "/hub/"), ("API over HTTPS", "/v1")],
+    "code-server": [("Over HTTPS", "/code/")],
+    "cliproxyapi": [("API over HTTPS", "/proxy/"), ("Management panel over HTTPS", "/proxyadmin")],
+    "open-webui": [("Over HTTPS", "/")],
+    "cloudcli": [("Over HTTPS", ":3443/")],
+}
 
 
 def build_services(components: dict[str, Any], bind: str, dev_user: str, gemini_active: bool) -> list[dict[str, Any]]:
     cards = []
+    caddy_public = "caddy" in components and listen_address(components, "caddy", bind) != "127.0.0.1"
     for svc in SERVICES:
         if svc["component"] not in components:
             continue
@@ -252,13 +273,17 @@ def build_services(components: dict[str, Any], bind: str, dev_user: str, gemini_
             card["public"] = card["bind"] != "127.0.0.1"
         else:
             card.setdefault("bind", bind)
-        if svc["name"] == "code-server" and (components.get("code-server") or {}).get("tls") != "off":
-            # Self-signed HTTPS by default (thoth code-server tls on|off).
+        if svc["name"] == "code-server" and (components.get("code-server") or {}).get("tls") == "on":
+            # code-server's own self-signed HTTPS (thoth code-server tls on); Caddy is the usual way.
             card["scheme"] = "https"
             card["probe"] = card["probe"].replace("http://", "https://")
-            card["links"] = [{"label": "Certificate", "hub": "code-server/cert",
+            card["links"] = [{"label": "Certificate", "hub": "code-server/cert", "file": "thoth-code-server.crt",
                               "note": "Self-signed. Import it as a trusted certificate on each device "
                                       "(or accept the browser warning) so the Claude Code panel can load."}]
+        if caddy_public and svc["name"] in CADDY_LINKS:
+            # Added next to the direct port links, which stay as they are.
+            card["links"] = list(card.get("links") or []) + [
+                {"label": label, "https": path} for label, path in CADDY_LINKS[svc["name"]]]
         if svc["name"] == "gemini-fastapi" and not gemini_active:
             card["probe"] = ""
             card["purpose"] += " Idle until a gemini-web provider is added."
@@ -294,7 +319,8 @@ def render_all(paths: Paths, reload: bool = True) -> dict[str, bool]:
     components = (json.loads(state_file.read_text()).get("components") or {}) if state_file.exists() else {}
 
     cliproxy = build_cliproxy_config(paths, providers, catalog, secrets,
-                                     host=listen_address(components, "cliproxyapi", "127.0.0.1"))
+                                     host=listen_address(components, "cliproxyapi", "127.0.0.1"),
+                                     behind_caddy="caddy" in components)
     routes = build_routes(providers, catalog, aliases_spec)
     gemini_env, gemini_active = build_gemini_env(paths, providers, secrets,
                                                  host=listen_address(components, "gemini-fastapi", "127.0.0.1"))
