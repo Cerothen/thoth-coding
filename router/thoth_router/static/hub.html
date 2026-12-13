@@ -117,6 +117,7 @@
     <button data-tab="routing">Routing and usage</button>
     <button data-tab="agents">Sub-agents</button>
     <button data-tab="mcp">MCP</button>
+    <button data-tab="thoth-mcp">Thoth MCP</button>
     <button data-tab="clients">Clients</button>
     <button data-tab="updates">Updates and alerts</button>
   </nav>
@@ -164,6 +165,17 @@
   <p class="muted">The coordinator hands work to these. Each one's model is a router alias, so it follows your providers.</p>
   <table><thead><tr><th>Agent</th><th>Model</th><th>Tools</th><th>State</th><th>Actions</th></tr></thead>
   <tbody id="agents"><tr><td colspan="5" class="muted">loading…</td></tr></tbody></table>
+  </section>
+
+  <section class="tab" data-tab="thoth-mcp">
+  <h2>Thoth MCP server</h2>
+  <p class="muted">Gives Claude Code (and any router client) facts about this install: services, providers and usage,
+    routing, sub-agents and MCP servers. Registered for Claude Code as <code>thoth</code> at
+    <code>http://127.0.0.1:4000/mcp</code>; another client adds it with its own router key as
+    <code>Authorization: Bearer &lt;key&gt;</code>. Each client is known by its router key (MCP calls don't say which
+    model is asking, so give a tool its own key under Clients to set it apart). <b>off</b> hides the area,
+    <b>read</b> lists it, <b>write</b> also allows the changes listed under it.</p>
+  <div id="tmcp"><p class="muted">loading…</p></div>
   </section>
 
   <section class="tab" data-tab="mcp">
@@ -1307,7 +1319,46 @@ async function loadOllamaModel() {
   };
 }
 
-const TAB_LOADERS = {routing: () => ollamaModelState || loadOllamaModel(), agents: () => agentState || loadAgents(), mcp: () => mcpState || loadMcp(),
+// ---------- Thoth MCP access ----------
+let tmcpState = null;
+async function loadThothMcp() {
+  const box = document.getElementById("tmcp");
+  try { tmcpState = await api("thoth-mcp/access"); }
+  catch (e) { box.innerHTML = `<p class="err">${esc(e.message)}</p>`; return; }
+  const d = tmcpState, access = d.access;
+  const select = (attrs, value, withDefault) => `<select ${attrs}>${(withDefault ? ["default", ...d.modes] : d.modes)
+    .map(m => `<option value="${m}" ${m === value ? "selected" : ""}>${m === "default" ? "as default" : m}</option>`).join("")}</select>`;
+  const writes = area => d.tools.filter(t => t.area === area && t.mode === "write").map(t => code(t.name)).join(", ");
+  box.innerHTML = `<table><thead><tr><th>Information</th><th>Everyone (default)</th>
+      ${d.clients.map(c => `<th>${esc(c)}</th>`).join("")}</tr></thead><tbody>
+    ${d.areas.map(a => `<tr><td><b>${esc(a.area)}</b><div class="muted" style="font-size:12px">${esc(a.description)}
+        ${writes(a.area) ? `<br>write allows: ${writes(a.area)}` : ""}</div></td>
+      <td>${select(`data-default="${esc(a.area)}"`, access.defaults[a.area], false)}</td>
+      ${d.clients.map(c => `<td>${select(`data-client="${esc(c)}" data-area="${esc(a.area)}"`,
+        (access.clients[c] || {})[a.area] || "default", true)}</td>`).join("")}</tr>`).join("")}
+    </tbody></table>
+    <div class="actions"><button class="btn" id="tmcp-readonly">Everything read-only</button>
+      <button class="btn primary" id="tmcp-save">Save</button></div>
+    <p class="muted" id="tmcp-state"></p>`;
+  box.querySelector("#tmcp-readonly").onclick = () => {
+    box.querySelectorAll("[data-default]").forEach(s => { s.value = "read"; });
+    box.querySelectorAll("[data-client]").forEach(s => { s.value = "default"; });
+  };
+  box.querySelector("#tmcp-save").onclick = async () => {
+    const body = {defaults: {}, clients: {}};
+    box.querySelectorAll("[data-default]").forEach(s => { body.defaults[s.dataset.default] = s.value; });
+    box.querySelectorAll("[data-client]").forEach(s => {
+      if (s.value === "default") return;
+      (body.clients[s.dataset.client] ||= {})[s.dataset.area] = s.value;
+    });
+    try {
+      await api("thoth-mcp/access", {method: "POST", body});
+      box.querySelector("#tmcp-state").textContent = "Saved. Applies to the next tool call; a running Claude Code session sees new tools after /mcp reconnect or a restart.";
+    } catch (e) { box.querySelector("#tmcp-state").innerHTML = `<span class="err">${esc(e.message)}</span>`; }
+  };
+}
+
+const TAB_LOADERS = {"thoth-mcp": () => tmcpState || loadThothMcp(), routing: () => ollamaModelState || loadOllamaModel(), agents: () => agentState || loadAgents(), mcp: () => mcpState || loadMcp(),
                      providers: () => usageCheckedAt && Date.now() - new Date(usageCheckedAt).getTime() < 300000 ? renderUsage(document.getElementById("usage")) : loadUsage()};
 function showTab(name) {
   const tabs = [...document.querySelectorAll("section.tab")].map(t => t.dataset.tab);

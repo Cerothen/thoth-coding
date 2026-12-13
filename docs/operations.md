@@ -74,6 +74,19 @@ Hub's "Watch the browser" button relays it (view-only by default).
 Root terminal (xterm.js) in the Hub: off by default, `thoth hub terminal on`.
 Settings live in `/etc/thoth/hub.yaml`; `thoth hub show` prints them.
 
+## Thoth MCP server
+
+Claude Code gets an MCP server named `thoth` (`http://127.0.0.1:4000/mcp`,
+added with the claude-code router key). It answers questions about this
+install: services and versions, providers, usage limits and costs, routing,
+sub-agents and MCP servers. What each client may see or change is set in the
+Hub's Thoth MCP tab (stored in `/etc/thoth/mcp-access.yaml`): per area,
+`off`, `read` or `write`, read-only for everyone by default. Clients are told
+apart by their router key, so give another tool its own key
+(`thoth key add <name>`) and add the server there with
+`Authorization: Bearer <key>`. Changes made through it are logged by
+`thoth-hub-agent`.
+
 ## Model names
 
 Provider model names change often. `thoth provider models <name>` shows what

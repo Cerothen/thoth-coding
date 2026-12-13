@@ -19,18 +19,19 @@ from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 from .. import hubconfig
 from ..admin.paths import Paths, read_env_file
 from ..admin.store import load_catalog, load_providers
-from . import chat, debug, mcp, pty, services, subagents
+from . import chat, debug, mcp, pty, services, subagents, thoth_mcp
 from .auth import LoginLimiter, Sessions, check_password
 
 log = logging.getLogger("thoth.hub")
 
 SESSION_HEADER = "x-thoth-session"
 PEER_HEADER = "x-thoth-peer"
+MCP_CLIENT_HEADER = "x-thoth-mcp-client"
 MAX_RUNNING_JOBS = 3
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
 
@@ -269,6 +270,42 @@ def create_app(paths: Paths | None = None, password_check=check_password) -> Fas
         if any(not re.match(r"^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$", m) for m in picked):
             raise HTTPException(status_code=400, detail="bad model name")
         return ["--pick", ",".join(picked)]
+
+    # ---------- the thoth MCP server ----------
+
+    @app.post("/thoth-mcp")
+    async def thoth_mcp_endpoint(request: Request):
+        # Only the router's /mcp route sets this header (after checking the
+        # router key); the Hub proxy drops it from browser requests.
+        client = request.headers.get(MCP_CLIENT_HEADER, "")
+        if not client:
+            raise HTTPException(status_code=401, detail="call the thoth MCP server through the router's /mcp")
+        try:
+            message = await request.json()
+        except ValueError:
+            return JSONResponse({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "parse error"}})
+        log_write = lambda text: log.warning("%s", text)  # noqa: E731
+        if isinstance(message, list):
+            replies = [r for m in message
+                       if (r := await run_in_threadpool(thoth_mcp.handle, paths, client, m, log_write))]
+            return JSONResponse(replies) if replies else Response(status_code=202)
+        reply = await run_in_threadpool(thoth_mcp.handle, paths, client, message, log_write)
+        return JSONResponse(reply) if reply else Response(status_code=202)
+
+    @app.get("/thoth-mcp/access")
+    async def thoth_mcp_access(request: Request):
+        whoami(request)
+        return {**thoth_mcp.describe(paths), "clients": thoth_mcp.client_names(paths)}
+
+    @app.post("/thoth-mcp/access")
+    async def thoth_mcp_save_access(request: Request):
+        user = whoami(request)
+        try:
+            saved = thoth_mcp.save_access(paths, await request.json())
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        audit(user, request, "changed Thoth MCP access")
+        return {"access": saved}
 
     @app.get("/ollama/model")
     async def ollama_model(request: Request):

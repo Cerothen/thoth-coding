@@ -127,7 +127,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return await collect_health(state_of(request))
 
     # The Hub page, its sign-in and its privileged API (forwarded to thoth-hub-agent).
-    hubapi.install(app, settings)
+    hubapi.install(app, settings, authenticate)
     return app
 
 

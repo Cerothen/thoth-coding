@@ -26,7 +26,8 @@ COOKIE = "thoth_hub"
 CSRF_HEADER = "x-thoth-hub"
 STATIC_FILES = {"xterm.js": "text/javascript", "xterm.css": "text/css", "addon-fit.js": "text/javascript"}
 # Never pass these through to the agent: it must not trust a caller-supplied value.
-_DROP_HEADERS = {"host", "content-length", "cookie", "connection", "upgrade", "x-thoth-session", "x-thoth-peer"}
+_DROP_HEADERS = {"host", "content-length", "cookie", "connection", "upgrade", "x-thoth-session", "x-thoth-peer",
+                 "x-thoth-mcp-client"}
 
 
 class AgentUnavailable(Exception):
@@ -67,8 +68,28 @@ def _same_origin(headers) -> bool:
     return urlsplit(origin).netloc == headers.get("host", "")
 
 
-def install(app: FastAPI, settings: Settings) -> None:
+def install(app: FastAPI, settings: Settings, authenticate=None) -> None:
     agent = HubAgent(settings.hub_agent_socket)
+
+    if authenticate is not None:
+        # The thoth MCP server (Streamable HTTP, JSON responses only). The router
+        # key names the client; the agent applies that client's access.
+        @app.post("/mcp")
+        async def thoth_mcp(request: Request):
+            client = authenticate(request)
+            headers = {"content-type": "application/json", "x-thoth-mcp-client": client,
+                       "x-thoth-peer": _peer(request)}
+            try:
+                response = await agent.http.post("/thoth-mcp", content=await request.body(), headers=headers)
+            except httpx.TransportError as exc:
+                raise HTTPException(status_code=503, detail="thoth-hub-agent is not running") from exc
+            return Response(response.content, status_code=response.status_code,
+                            media_type=response.headers.get("content-type", "application/json"))
+
+        @app.api_route("/mcp", methods=["GET", "DELETE"])
+        async def thoth_mcp_no_stream():
+            # No server-initiated messages and no sessions: nothing to stream or close.
+            return Response(status_code=405, headers={"allow": "POST"})
 
     async def identity(request: Request) -> dict[str, Any] | None:
         try:

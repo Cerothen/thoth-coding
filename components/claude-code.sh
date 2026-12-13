@@ -130,7 +130,29 @@ claude_install_mcp_baseline() {
     run_as "$DEV_USER" "$claude_bin" mcp add --scope user $entry >/dev/null 2>&1 \
       || log_warn "[claude-code] MCP server $name not added"
   done
+  claude_install_thoth_mcp "$claude_bin" "$refresh"
   state_set claude-code mcp_baseline "$baseline_rev"
+}
+
+# The thoth MCP server (router /mcp): facts about this install for Claude Code.
+# The claude-code router key names the client, so the Hub's Thoth MCP tab
+# decides what it may read or change. Re-added when the key changes.
+claude_install_thoth_mcp() {
+  local claude_bin="$1" refresh="$2" key current
+  if [[ -f "$THOTH_ETC/mcp-disabled.json" ]] && jq -e 'has("thoth")' "$THOTH_ETC/mcp-disabled.json" >/dev/null 2>&1; then
+    return 0
+  fi
+  if is_dry_run; then
+    log_info "[dry-run] claude mcp add --transport http thoth http://127.0.0.1:4000/mcp (router key header)"
+    return 0
+  fi
+  key="$(router_key claude-code)"
+  current="$(jq -r '.mcpServers.thoth.headers.Authorization // empty' "$(user_home "$DEV_USER")/.claude.json" 2>/dev/null)"
+  [[ "$refresh" == "1" || "$current" != "Bearer $key" ]] || return 0
+  runuser -u "$DEV_USER" -- "$claude_bin" mcp remove thoth --scope user >/dev/null 2>&1 || true
+  runuser -u "$DEV_USER" -- "$claude_bin" mcp add --scope user --transport http thoth \
+    http://127.0.0.1:4000/mcp --header "Authorization: Bearer $key" >/dev/null 2>&1 \
+    || log_warn "[claude-code] thoth MCP server not added"
 }
 
 comp_claude_code_verify() {

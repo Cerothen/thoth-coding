@@ -808,3 +808,48 @@ def test_ollama_model_info_and_job(hub):
         time.sleep(0.05)
     assert "args: ollama model qwen3:4b" in snap["output"]
     hub.post(f"/hub/api/jobs/{job['id']}/cancel", headers=CSRF)
+
+
+def test_thoth_mcp_server_follows_hub_access(hub, monkeypatch):
+    from thoth_router.agent import thoth_mcp
+    ran = []
+    monkeypatch.setattr(thoth_mcp, "_thoth", lambda argv: ran.append(argv) or "ok")
+    key = {"authorization": "Bearer thk-secret"}
+    hub.paths.providers_file.write_text(yaml.safe_dump({"providers": [
+        {"name": "op", "type": "oneprovider", "plan": "standard", "tier": 2}]}))
+
+    def rpc(method, params=None, headers=key):
+        return hub.post("/mcp", headers=headers, json={"jsonrpc": "2.0", "id": 1, "method": method, "params": params or {}})
+
+    assert rpc("tools/list", headers={}).status_code == 401  # router key required
+    init = rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t"}}).json()
+    assert init["result"]["serverInfo"]["name"] == "thoth"
+    assert hub.post("/mcp", headers=key, json={"jsonrpc": "2.0", "method": "notifications/initialized"}).status_code == 202
+    names = {t["name"] for t in rpc("tools/list").json()["result"]["tools"]}
+    assert "thoth_providers" in names and "thoth_provider_update" not in names  # read-only by default
+    result = rpc("tools/call", {"name": "thoth_providers", "arguments": {}}).json()["result"]
+    assert result["structuredContent"]["providers"][0]["name"] == "op"
+    for tool in ("thoth_status", "thoth_usage", "thoth_routing"):
+        assert not rpc("tools/call", {"name": tool, "arguments": {}}).json()["result"].get("isError"), tool
+    # No dev user in tests: the tool reports it instead of failing the request.
+    missing = rpc("tools/call", {"name": "thoth_subagents", "arguments": {}}).json()["result"]
+    assert missing["isError"] and "dev user" in missing["content"][0]["text"]
+    denied = rpc("tools/call", {"name": "thoth_provider_update", "arguments": {"name": "op", "tier": 1}}).json()["result"]
+    assert denied["isError"] and "Thoth MCP" in denied["content"][0]["text"]
+
+    # A browser can't reach the server through the Hub proxy, even signed in.
+    sign_in(hub)
+    assert hub.post("/hub/api/thoth-mcp", headers={**CSRF, "x-thoth-mcp-client": "claude-code"},
+                    json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"}).status_code == 401
+
+    # The Hub tab grants write for this client and turns usage off.
+    access = hub.get("/hub/api/thoth-mcp/access").json()
+    assert access["clients"] == ["claude-code"] and access["access"]["defaults"]["usage"] == "read"
+    saved = hub.post("/hub/api/thoth-mcp/access", headers=CSRF, json={
+        "defaults": {"usage": "off"}, "clients": {"claude-code": {"providers": "write", "routing": "default"}}})
+    assert saved.status_code == 200
+    assert hub.post("/hub/api/thoth-mcp/access", headers=CSRF, json={"defaults": {"usage": "all"}}).status_code == 400
+    names = {t["name"] for t in rpc("tools/list").json()["result"]["tools"]}
+    assert "thoth_provider_update" in names and "thoth_usage" not in names
+    done = rpc("tools/call", {"name": "thoth_provider_update", "arguments": {"name": "op", "tier": 1}}).json()["result"]
+    assert not done.get("isError") and ran == [["provider", "set", "op", "--tier", "1"]]
