@@ -22,11 +22,80 @@ comp_ollama_install() {
   run_step ln -sfn "$(current_link ollama)/bin/ollama" /usr/local/bin/ollama
 }
 
+# How long a model stays in VRAM after its last request. The first request
+# after an unload waits a few seconds while the model loads again.
+OLLAMA_KEEP_ALIVE_CHOICES=(5m 15m 30m 60m forever)
+OLLAMA_KEEP_ALIVE_DEFAULT="30m"
+
+# Prints the canonical choice for user input, or fails for anything else.
+normalize_keep_alive() {
+  case "${1,,}" in
+    5|5m) echo 5m ;;
+    15|15m) echo 15m ;;
+    30|30m) echo 30m ;;
+    60|60m|1h) echo 60m ;;
+    forever|always|-1|pinned) echo forever ;;
+    *) return 1 ;;
+  esac
+}
+
+keep_alive_setting() {
+  local saved
+  saved="$(state_get ollama keep_alive)"
+  printf '%s' "${saved:-$OLLAMA_KEEP_ALIVE_DEFAULT}"
+}
+
+# Ollama's own syntax: a duration, or -1 for never unload.
+keep_alive_for_ollama() {
+  local setting
+  setting="$(keep_alive_setting)"
+  [[ "$setting" == "forever" ]] && setting="-1"
+  printf '%s' "$setting"
+}
+
 # Writes the unit with a given context size and KV cache type.
 ollama_write_unit() {
   OLLAMA_CTX="$1" OLLAMA_KV="$2" OLLAMA_BIN="$(current_link ollama)/bin/ollama" \
-    OLLAMA_MODELS_DIR="$OLLAMA_MODELS_DIR" \
-    install_unit thoth-ollama.service OLLAMA_CTX OLLAMA_KV OLLAMA_BIN OLLAMA_MODELS_DIR
+    OLLAMA_MODELS_DIR="$OLLAMA_MODELS_DIR" OLLAMA_KEEP_ALIVE="$(keep_alive_for_ollama)" \
+    install_unit thoth-ollama.service OLLAMA_CTX OLLAMA_KV OLLAMA_BIN OLLAMA_MODELS_DIR OLLAMA_KEEP_ALIVE
+}
+
+# `thoth ollama keep-alive [5m|15m|30m|60m|forever]`
+cmd_ollama_keep_alive() {
+  local choice="${1:-}" saved ctx kv
+  if [[ -z "$choice" ]]; then
+    echo "Ollama keeps the model loaded for: $(keep_alive_setting) after the last request"
+    echo "Change it with: thoth ollama keep-alive ${OLLAMA_KEEP_ALIVE_CHOICES[*]// /|}"
+    return 0
+  fi
+  choice="$(normalize_keep_alive "$choice")" \
+    || die "unknown keep-alive '$1'" "choose one of: ${OLLAMA_KEEP_ALIVE_CHOICES[*]}"
+  state_set ollama keep_alive "$choice"
+  saved="$(state_get ollama context)"
+  if [[ -z "$saved" ]]; then
+    log_ok "keep-alive set to $choice; it applies when Ollama is installed"
+    return 0
+  fi
+  ctx="${saved%%/*}"
+  kv="${saved#*/}"
+  kv="${kv%% *}"
+  ollama_write_unit "$ctx" "$kv"
+  run_step systemctl restart thoth-ollama
+  log_ok "keep-alive set to $choice (the model reloads on the next request)"
+}
+
+# Interactive installs ask once; unattended installs use --keep-alive or the default.
+ask_keep_alive() {
+  [[ -n "$(state_get ollama keep_alive)" ]] && return 0
+  [[ "${THOTH_UNATTENDED:-0}" == "1" || ! -t 0 ]] && return 0
+  local answer choice
+  echo "How long should the coordinator model stay loaded in GPU memory after its last request?"
+  echo "  1) 5m   2) 15m   3) 30m (default)   4) 60m   5) forever"
+  read -r -p "Choice [3]: " answer
+  case "$answer" in
+    1) choice=5m ;; 2) choice=15m ;; 4) choice=60m ;; 5) choice=forever ;; *) choice=30m ;;
+  esac
+  state_set ollama keep_alive "$choice"
 }
 
 ollama_build_coordinator() {
@@ -47,6 +116,9 @@ ollama_warm_and_measure() {
 
 comp_ollama_configure() {
   run_step mkdir -p "$THOTH_ETC/ollama"
+  ask_keep_alive
+  # Also covers --skip-preflight: a foreign Ollama would hold port 11434.
+  preflight_release_ollama
   if ollama_resume_fit; then
     return 0
   fi

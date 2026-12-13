@@ -5,6 +5,17 @@ All user-facing changes are recorded here. Releases use `YY.MM.DDHHmm` (UTC) ver
 ## [Unreleased]
 
 ### NEW
+- Ollama keep-alive choice: `--keep-alive 5m|15m|30m|60m|forever` at install (asked interactively), and `thoth ollama keep-alive <choice>` to change it later. Default is 30m.
+
+### IMPROVED
+- The coordinator model now unloads from VRAM 30 minutes after its last request instead of staying loaded forever.
+
+### FIXED
+- Re-running the installer no longer fails pre-flight when Ollama is already running: an existing `ollama.service`, a hand-started `ollama serve` or leftover llama-server runner is stopped (and the upstream service disabled) so thoth-ollama can take the GPU and port 11434.
+
+## [26.12.130400]
+
+### NEW
 - `--no-system-upgrade` install option (system packages are upgraded by default).
 
 ### IMPROVED

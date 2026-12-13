@@ -99,8 +99,66 @@ preflight_network() {
   done
 }
 
+# An Ollama that is already running (the upstream ollama.service, a manual
+# `ollama serve`, or thoth's own from an earlier run) holds port 11434 and
+# VRAM. thoth must own the GPU, so stop it; thoth-ollama starts again later
+# in the install. Models already pulled into ~/.ollama are not touched.
+ollama_pids() {
+  {
+    pgrep -x ollama 2>/dev/null
+    pgrep -f -- '/lib/ollama/llama-server|ollama runner' 2>/dev/null
+  } | sort -u
+}
+
+preflight_release_ollama() {
+  local stopped=0 unit pid
+  for unit in ollama.service thoth-ollama.service; do
+    if systemctl is-active --quiet "$unit" 2>/dev/null || systemctl is-enabled --quiet "$unit" 2>/dev/null; then
+      if [[ "$unit" == "ollama.service" ]]; then
+        log_warn "stopping and disabling the existing ollama.service so thoth-ollama can use the GPU and port 11434"
+        run_step systemctl disable --now ollama.service
+      else
+        log_info "stopping thoth-ollama during pre-flight (it restarts later in the install)"
+        run_step systemctl stop thoth-ollama.service
+      fi
+      stopped=1
+    fi
+  done
+
+  # Stray processes: `ollama serve` started by hand, and model runners
+  # (llama-server / `ollama runner`), which keep the VRAM even when orphaned.
+  local -a pids=()
+  mapfile -t pids < <(ollama_pids)
+  if [[ ${#pids[@]} -gt 0 ]]; then
+    log_warn "stopping running ollama processes: ${pids[*]}"
+    run_step kill -TERM "${pids[@]}" 2>/dev/null || true
+    stopped=1
+    is_dry_run || for _ in $(seq 1 10); do
+      [[ -z "$(ollama_pids)" ]] && break
+      sleep 1
+    done
+    mapfile -t pids < <(ollama_pids)
+    for pid in "${pids[@]}"; do
+      run_step kill -KILL "$pid" 2>/dev/null || true
+    done
+  fi
+
+  if [[ "$stopped" == "1" ]] && ! is_dry_run; then
+    # Give the driver a moment to hand the VRAM back.
+    for _ in $(seq 1 10); do
+      port_in_use 11434 || break
+      sleep 1
+    done
+    port_in_use 11434 && die "port 11434 is still in use after stopping Ollama" \
+      "check what holds it: ss -ltnp 'sport = :11434' (an Ollama in Docker must be stopped by hand)"
+    sleep 2
+  fi
+  return 0
+}
+
 run_preflight() {
   log_info "running pre-flight checks"
+  preflight_release_ollama
   preflight_gpu
   preflight_os
   preflight_resources
