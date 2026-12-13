@@ -6,11 +6,15 @@ All user-facing changes are recorded here. Releases use `YY.MM.DDHHmm` (UTC) ver
 
 ### NEW
 
-- Hub: a Chat button on each enabled provider opens a chat with that provider's models, picked from a list, with replies streamed through CLIProxyAPI. Nothing is saved; "New chat" starts over.
-
 ### IMPROVED
 
 ### FIXED
+
+## [26.12.131615]
+
+### NEW
+
+- Hub: a Chat button on each enabled provider opens a chat with that provider's models, picked from a list, with replies streamed through CLIProxyAPI. Nothing is saved; "New chat" starts over.
 
 ## [26.12.131541]
 
