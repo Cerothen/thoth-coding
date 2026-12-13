@@ -6,9 +6,14 @@ All user-facing changes are recorded here. Releases use `YY.MM.DDHHmm` (UTC) ver
 
 ### NEW
 
+- Thoth MCP tab shows whether Claude Code has the `thoth` server (with the current key) and has a Register now button; `thoth doctor` reports it too.
+
 ### IMPROVED
 
 ### FIXED
+
+- The `thoth` MCP server (and the baseline servers: Context7, Playwright, Chrome DevTools, Serena) never reached the dev user's Claude Code: the installer ran `claude` as the dev user but with root's HOME, so the entries went to `/root/.claude.json`. It now runs with the dev user's own HOME, and the baseline is re-added once.
+- Serena, Fetch, Git and other `uvx` MCP servers failed with `Executable not found in $PATH: "uvx"`: only `uv` was linked into `/usr/local/bin`. `uvx` is linked too (also on update).
 
 ## [26.12.131931]
 

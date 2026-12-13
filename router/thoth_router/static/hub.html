@@ -1332,7 +1332,13 @@ async function loadThothMcp() {
   const select = (attrs, value, withDefault) => `<select ${attrs}>${(withDefault ? ["default", ...d.modes] : d.modes)
     .map(m => `<option value="${m}" ${m === value ? "selected" : ""}>${m === "default" ? "as default" : m}</option>`).join("")}</select>`;
   const writes = area => d.tools.filter(t => t.area === area && t.mode === "write").map(t => code(t.name)).join(", ");
-  box.innerHTML = `<table><thead><tr><th>Information</th><th>Everyone (default)</th>
+  const reg = d.registration || {};
+  box.innerHTML = `<p>${reg.registered && reg.key_ok
+      ? `<span class="dot ok"></span> Registered in Claude Code for ${esc(reg.user)} (${code(reg.url)}).`
+      : `<span class="dot down"></span> Not usable from Claude Code: ${esc(reg.problem || "not registered")}.`}
+      <button class="btn" id="tmcp-register">${reg.registered ? "Register again" : "Register now"}</button>
+      <span class="muted">Then start a new Claude Code session, or run /mcp there.</span></p>
+    <table><thead><tr><th>Information</th><th>Everyone (default)</th>
       ${d.clients.map(c => `<th>${esc(c)}</th>`).join("")}</tr></thead><tbody>
     ${d.areas.map(a => `<tr><td><b>${esc(a.area)}</b><div class="muted" style="font-size:12px">${esc(a.description)}
         ${writes(a.area) ? `<br>write allows: ${writes(a.area)}` : ""}</div></td>
@@ -1343,6 +1349,10 @@ async function loadThothMcp() {
     <div class="actions"><button class="btn" id="tmcp-readonly">Everything read-only</button>
       <button class="btn primary" id="tmcp-save">Save</button></div>
     <p class="muted" id="tmcp-state"></p>`;
+  box.querySelector("#tmcp-register").onclick = async () => {
+    try { await api("thoth-mcp/register", {method: "POST", body: {}}); await loadThothMcp(); }
+    catch (e) { alert(e.message); }
+  };
   box.querySelector("#tmcp-readonly").onclick = () => {
     box.querySelectorAll("[data-default]").forEach(s => { s.value = "read"; });
     box.querySelectorAll("[data-client]").forEach(s => { s.value = "default"; });

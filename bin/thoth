@@ -190,6 +190,24 @@ Reverse proxy ports: 4000, 8080, 3000, 3001 (plain HTTP on the LAN).
 SUMMARY
 }
 
+# Is the thoth MCP server in the dev user's Claude Code config, with the current key?
+doctor_thoth_mcp() {
+  [[ -n "$(state_get claude-code version)" ]] || return 0
+  local config key auth
+  config="$(user_home "$DEV_USER")/.claude.json"
+  key="$(awk '$1 == "claude-code" {print $2}' "$THOTH_ETC/router-keys" 2>/dev/null)"
+  auth="$(jq -r '.mcpServers.thoth.headers.Authorization // empty' "$config" 2>/dev/null)"
+  if [[ -z "$auth" ]]; then
+    echo "thoth MCP server: NOT registered for $DEV_USER (fix: Hub > Thoth MCP > Register now, or thoth install --components claude-code)"
+    return 1
+  fi
+  if [[ "$auth" != "Bearer $key" ]]; then
+    echo "thoth MCP server: registered for $DEV_USER with an old router key (fix: Hub > Thoth MCP > Register again)"
+    return 1
+  fi
+  echo "thoth MCP server: registered for $DEV_USER"
+}
+
 cmd_doctor() {
   load_versions
   load_components
@@ -218,6 +236,7 @@ cmd_doctor() {
   local ctx
   ctx="$(state_get ollama context)"
   [[ -n "$ctx" ]] && echo "Coordinator context: $ctx, kept loaded $(keep_alive_setting) after the last request"
+  doctor_thoth_mcp || failed=1
   return "$failed"
 }
 

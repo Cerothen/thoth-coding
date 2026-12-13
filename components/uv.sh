@@ -20,13 +20,23 @@ comp_uv_install() {
     mark_complete uv "$version"
   fi
   flip_current uv "$version"
-  run_step ln -sfn "$(current_link uv)/uv" /usr/local/bin/uv
+  uv_link_binaries
+}
+
+# uv and uvx on every user's PATH: MCP servers such as Serena and Fetch are
+# started as `uvx ...` by Claude Code running as the dev user.
+uv_link_binaries() {
+  local bin
+  for bin in uv uvx; do
+    run_step ln -sfn "$(current_link uv)/$bin" "/usr/local/bin/$bin"
+  done
 }
 
 comp_uv_configure() {
+  uv_link_binaries
   run_step mkdir -p "$UV_PYTHON_INSTALL_DIR"
   # Pythons are fetched per component as needed (see lib/python.sh).
   ensure_python "$PYTHON_VERSION" >/dev/null
 }
 
-comp_uv_verify() { uv --version >/dev/null; }
+comp_uv_verify() { uv --version >/dev/null && uvx --version >/dev/null; }

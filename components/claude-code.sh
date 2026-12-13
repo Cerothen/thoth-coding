@@ -95,6 +95,17 @@ exec "$HOME/.local/bin/claude" "$@"' 755 || true
   run_step chown -R "$DEV_USER:$DEV_USER" "$claude_dir"
 }
 
+# Runs the dev user's claude with the dev user's own HOME. Plain `runuser -u`
+# keeps root's HOME, so claude read and wrote /root/.claude.json and the MCP
+# servers never reached the dev user's config.
+claude_as_dev() {
+  local home
+  home="$(user_home "$DEV_USER")"
+  run_step runuser -u "$DEV_USER" -- env -i LANG=C.UTF-8 HOME="$home" USER="$DEV_USER" \
+    PATH="$home/.local/bin:/usr/local/bin:/usr/bin:/bin" \
+    bash -c 'cd "$HOME" && exec "$HOME/.local/bin/claude" "$@"' claude "$@"
+}
+
 # MCP baseline: loaded lazily (ENABLE_TOOL_SEARCH), so idle servers cost no context.
 claude_install_mcp_baseline() {
   local claude_bin
@@ -113,7 +124,7 @@ claude_install_mcp_baseline() {
     "serena -- uvx --from git+https://github.com/oraios/serena serena start-mcp-server --context ide-assistant"
   )
   # Bump when the baseline changes: servers thoth added earlier are re-added.
-  local baseline_rev=2 refresh=0
+  local baseline_rev=3 refresh=0
   [[ "$(state_get claude-code mcp_baseline)" == "$baseline_rev" ]] || refresh=1
   local entry name
   for entry in "${servers[@]}"; do
@@ -122,12 +133,12 @@ claude_install_mcp_baseline() {
     if [[ -f "$THOTH_ETC/mcp-disabled.json" ]] && jq -e --arg n "$name" 'has($n)' "$THOTH_ETC/mcp-disabled.json" >/dev/null 2>&1; then
       continue
     fi
-    if ! is_dry_run && runuser -u "$DEV_USER" -- "$claude_bin" mcp get "$name" >/dev/null 2>&1; then
+    if ! is_dry_run && claude_as_dev mcp get "$name" >/dev/null 2>&1; then
       [[ "$refresh" == "1" ]] || continue
-      run_as "$DEV_USER" "$claude_bin" mcp remove "$name" --scope user >/dev/null 2>&1 || true
+      claude_as_dev mcp remove "$name" --scope user >/dev/null 2>&1 || true
     fi
     # shellcheck disable=SC2086
-    run_as "$DEV_USER" "$claude_bin" mcp add --scope user $entry >/dev/null 2>&1 \
+    claude_as_dev mcp add --scope user $entry >/dev/null 2>&1 \
       || log_warn "[claude-code] MCP server $name not added"
   done
   claude_install_thoth_mcp "$claude_bin" "$refresh"
@@ -149,10 +160,11 @@ claude_install_thoth_mcp() {
   key="$(router_key claude-code)"
   current="$(jq -r '.mcpServers.thoth.headers.Authorization // empty' "$(user_home "$DEV_USER")/.claude.json" 2>/dev/null)"
   [[ "$refresh" == "1" || "$current" != "Bearer $key" ]] || return 0
-  runuser -u "$DEV_USER" -- "$claude_bin" mcp remove thoth --scope user >/dev/null 2>&1 || true
-  runuser -u "$DEV_USER" -- "$claude_bin" mcp add --scope user --transport http thoth \
-    http://127.0.0.1:4000/mcp --header "Authorization: Bearer $key" >/dev/null 2>&1 \
-    || log_warn "[claude-code] thoth MCP server not added"
+  claude_as_dev mcp remove thoth --scope user >/dev/null 2>&1 || true
+  local output
+  output="$(claude_as_dev mcp add --scope user --transport http thoth \
+    http://127.0.0.1:4000/mcp --header "Authorization: Bearer $key" 2>&1)" && return 0
+  log_warn "[claude-code] thoth MCP server not added: ${output//$key/<key>}"
 }
 
 comp_claude_code_verify() {

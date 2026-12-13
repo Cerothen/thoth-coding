@@ -295,7 +295,18 @@ def create_app(paths: Paths | None = None, password_check=check_password) -> Fas
     @app.get("/thoth-mcp/access")
     async def thoth_mcp_access(request: Request):
         whoami(request)
-        return {**thoth_mcp.describe(paths), "clients": thoth_mcp.client_names(paths)}
+        return {**thoth_mcp.describe(paths), "clients": thoth_mcp.client_names(paths),
+                "registration": await run_in_threadpool(thoth_mcp.registration, paths)}
+
+    @app.post("/thoth-mcp/register")
+    async def thoth_mcp_register(request: Request):
+        user = whoami(request)
+        try:
+            result = await run_in_threadpool(thoth_mcp.register, paths)
+        except (thoth_mcp.ToolError, mcp.McpError) as exc:
+            raise HTTPException(status_code=400, detail=str(getattr(exc, "message", exc))) from exc
+        audit(user, request, "registered the thoth MCP server for Claude Code")
+        return result
 
     @app.post("/thoth-mcp/access")
     async def thoth_mcp_save_access(request: Request):

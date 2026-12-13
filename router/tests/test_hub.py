@@ -871,3 +871,26 @@ def test_code_server_card_is_https_unless_turned_off():
     assert on["scheme"] == "https" and on["probe"].startswith("https://") and on["links"][0]["hub"] == "code-server/cert"
     off = render.build_services({"code-server": {"version": "4", "tls": "off"}}, "0.0.0.0", "coder", False)[0]
     assert "scheme" not in off and off["probe"].startswith("http://")
+
+
+def test_thoth_mcp_registration_status_and_register(hub, monkeypatch, tmp_path):
+    from thoth_router.agent import mcp as agent_mcp
+    sign_in(hub)
+    home = tmp_path / "devhome"
+    home.mkdir()
+    monkeypatch.setattr(agent_mcp, "_home", lambda user: home)
+    status = hub.get("/hub/api/thoth-mcp/access").json()["registration"]
+    assert status["registered"] is False and "not in Claude Code" in status["problem"]
+    calls = []
+
+    def fake_run(user, args, timeout=180, cwd=None, stdin=None):
+        calls.append(args)
+        if args[:2] == ["mcp", "add"]:
+            (home / ".claude.json").write_text(json.dumps({"mcpServers": {"thoth": {
+                "type": "http", "url": args[7], "headers": {"Authorization": args[-1].split(": ", 1)[1]}}}}))
+        return types.SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(agent_mcp, "run_claude", fake_run)
+    done = hub.post("/hub/api/thoth-mcp/register", headers=CSRF, json={}).json()
+    assert done["registered"] and done["key_ok"] and done["url"] == "http://127.0.0.1:4000/mcp"
+    assert calls[-1][:6] == ["mcp", "add", "--scope", "user", "--transport", "http"]

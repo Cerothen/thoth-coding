@@ -371,3 +371,47 @@ def client_names(paths: Paths) -> list[str]:
     return [line.split()[0] for line in paths.router_keys_file.read_text().splitlines() if len(line.split()) == 2]
 
 
+# ---------- registration with Claude Code ----------
+
+MCP_URL = "http://127.0.0.1:4000/mcp"
+
+
+def _router_key(paths: Paths, client: str) -> str:
+    if not paths.router_keys_file.exists():
+        return ""
+    for line in paths.router_keys_file.read_text().splitlines():
+        parts = line.split()
+        if len(parts) == 2 and parts[0] == client:
+            return parts[1]
+    return ""
+
+
+def registration(paths: Paths) -> dict[str, Any]:
+    """Whether the dev user's Claude Code knows the thoth server, with the right key."""
+    try:
+        user = mcp.dev_user(paths)
+        config = (mcp._user_config(user).get("mcpServers") or {}).get("thoth")
+    except mcp.McpError as exc:
+        return {"registered": False, "problem": exc.message}
+    disabled = "thoth" in mcp._stash(paths)
+    if not config:
+        return {"registered": False, "disabled": disabled, "user": user,
+                "problem": "disabled in the Hub's MCP tab" if disabled else "not in Claude Code's user config"}
+    key_ok = (config.get("headers") or {}).get("Authorization") == f"Bearer {_router_key(paths, 'claude-code')}"
+    return {"registered": True, "user": user, "url": config.get("url"), "key_ok": key_ok,
+            "problem": "" if key_ok else "registered with an old router key: register again"}
+
+
+def register(paths: Paths) -> dict[str, Any]:
+    """claude mcp add --scope user --transport http thoth ... as the dev user."""
+    key = _router_key(paths, "claude-code")
+    if not key:
+        raise ToolError("no router key for claude-code (thoth key add claude-code)")
+    user = mcp.dev_user(paths)
+    mcp.run_claude(user, ["mcp", "remove", "thoth", "--scope", "user"], 60)
+    result = mcp.run_claude(user, ["mcp", "add", "--scope", "user", "--transport", "http", "thoth", MCP_URL,
+                                   "--header", f"Authorization: Bearer {key}"], 60)
+    if result.returncode != 0:
+        raise ToolError((result.stderr or result.stdout).replace(key, "<key>").strip()[-500:])
+    return registration(paths)
+
