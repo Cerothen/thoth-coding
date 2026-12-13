@@ -47,6 +47,8 @@ ollama_warm_and_measure() {
 
 comp_ollama_configure() {
   run_step mkdir -p "$THOTH_ETC/ollama"
+  # Also covers --skip-preflight: a foreign Ollama would hold port 11434.
+  preflight_release_ollama
   if ollama_resume_fit; then
     return 0
   fi
