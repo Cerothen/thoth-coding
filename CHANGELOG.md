@@ -8,6 +8,14 @@ All user-facing changes are recorded here. Releases use `YY.MM.DDHHmm` (UTC) ver
 
 ### IMPROVED
 
+### FIXED
+
+## [26.12.132308]
+
+### NEW
+
+### IMPROVED
+
 - The Hub warns when Ollama runs the model on the CPU although a GPU is present, with a Restart button.
 
 ### FIXED
