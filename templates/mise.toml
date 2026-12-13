@@ -1,9 +1,14 @@
 # Dev toolchains for the dev user (managed by mise; Rust uses rustup, PHP uses apt).
+# Language servers, linters and test runners are added by components/toolchains.sh
+# with each language's own installer (npm, go install, uv, composer, luarocks).
 [tools]
 node = "lts"
 pnpm = "latest"
+bun = "latest"
 go = "latest"
 java = "temurin-25"
+maven = "latest"
+gradle = "latest"
 lua = "5.4"
 python = "3.12"
 "cargo:stylua" = "latest"

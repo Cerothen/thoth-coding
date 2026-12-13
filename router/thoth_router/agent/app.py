@@ -1,0 +1,483 @@
+"""thoth-hub-agent: the Hub's privileged half.
+
+Runs as root and listens only on a Unix socket that the router's group can
+reach (/run/thoth-hub/agent.sock). The router stays unprivileged and forwards
+Hub requests here; every request is checked against a Hub session or a trusted
+forward_auth header before anything privileged happens.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import os
+import re
+import shlex
+from typing import Any
+from urllib.parse import urlsplit
+
+from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import StreamingResponse
+
+from .. import hubconfig
+from ..admin.paths import Paths
+from ..admin.store import load_catalog, load_providers
+from . import debug, mcp, pty, services
+from .auth import LoginLimiter, Sessions, check_password
+
+log = logging.getLogger("thoth.hub")
+
+SESSION_HEADER = "x-thoth-session"
+PEER_HEADER = "x-thoth-peer"
+MAX_RUNNING_JOBS = 3
+NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
+
+
+def _thoth_cli() -> str:
+    return os.environ.get("THOTH_CLI", "/usr/local/bin/thoth")
+
+
+def _job_env() -> dict[str, str]:
+    env = {k: v for k, v in os.environ.items() if k in ("PATH", "LANG", "LC_ALL", "THOTH_ETC", "THOTH_VAR", "THOTH_HOME")}
+    env.setdefault("PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
+    env.update({"TERM": "dumb", "NO_COLOR": "1", "PYTHONUNBUFFERED": "1", "HOME": "/root", "COLUMNS": "120"})
+    return env
+
+
+def subprocess_run(argv: list[str]):
+    import subprocess
+    return subprocess.run(argv, capture_output=True, text=True, timeout=60, check=False, env=_job_env())
+
+
+def create_app(paths: Paths | None = None, password_check=check_password) -> FastAPI:
+    paths = paths or Paths.from_env()
+    hub_file = paths.etc / "hub.yaml"
+    sessions = Sessions()
+    limiter = LoginLimiter()
+    jobs: dict[str, pty.Job] = {}
+    app = FastAPI(title="thoth-hub-agent", docs_url=None, redoc_url=None, openapi_url=None)
+
+    def config() -> dict[str, Any]:
+        return hubconfig.load(hub_file)
+
+    def identify(headers, peer: str) -> tuple[str, str]:
+        session = sessions.get(headers.get(SESSION_HEADER, ""))
+        if session:
+            return session.user, session.method
+        user = hubconfig.forward_auth_user(config(), peer, headers)
+        if user:
+            return user, "forward_auth"
+        raise HTTPException(status_code=401, detail="sign in to the Hub first")
+
+    def whoami(request: Request) -> str:
+        return identify(request.headers, request.headers.get(PEER_HEADER, ""))[0]
+
+    def audit(user: str, request: Request, what: str) -> None:
+        log.warning("hub: %s from %s %s", user, request.headers.get(PEER_HEADER, "?"), what)
+
+    # ---------- sessions ----------
+
+    @app.post("/session/login")
+    async def login(request: Request):
+        body = await request.json()
+        peer = request.headers.get(PEER_HEADER, "")
+        user, password = str(body.get("username", "")).strip(), str(body.get("password", ""))
+        if limiter.locked(peer):
+            raise HTTPException(status_code=429, detail="too many failed sign-ins; wait 10 minutes")
+        allowed = user in (config().get("login_users") or [])
+        ok = allowed and await run_in_threadpool(password_check, user, password)
+        if not ok:
+            limiter.fail(peer)
+            log.warning("hub: failed sign-in for %r from %s", user, peer)
+            raise HTTPException(status_code=401, detail="wrong user name or password")
+        limiter.clear(peer)
+        log.warning("hub: %s signed in from %s", user, peer)
+        token = sessions.create(user, "password", float(config().get("session_hours", 12)))
+        return {"token": token, "user": user, "max_age": int(float(config().get("session_hours", 12)) * 3600)}
+
+    @app.post("/session/logout")
+    async def logout(request: Request):
+        sessions.drop(request.headers.get(SESSION_HEADER, ""))
+        return {"ok": True}
+
+    @app.get("/session")
+    async def session_info(request: Request):
+        user, method = identify(request.headers, request.headers.get(PEER_HEADER, ""))
+        return {"user": user, "method": method, "terminal": bool(config()["terminal"].get("enabled"))}
+
+    # ---------- services ----------
+
+    def service_call(fn, *args):
+        try:
+            return fn(paths, *args)
+        except services.ServiceError as exc:
+            raise HTTPException(status_code=exc.status, detail=exc.message) from exc
+
+    @app.get("/services/{name}")
+    async def service_details(name: str, request: Request, reveal: bool = False):
+        user = whoami(request)
+        if reveal:
+            audit(user, request, f"revealed the secrets of {name}")
+        return await run_in_threadpool(service_call, services.details, name, reveal)
+
+    @app.post("/services/{name}/{action}")
+    async def service_action(name: str, action: str, request: Request):
+        user = whoami(request)
+        unit = await run_in_threadpool(service_call, services.run_action, name, action)
+        audit(user, request, f"ran {action} on {unit}")
+        return {"ok": True, "unit": unit, "action": action}
+
+    @app.get("/services/{name}/logs")
+    async def service_logs(name: str, request: Request):
+        whoami(request)
+        unit = services.managed_unit(service_call(services.card_for, name))
+        if not unit:
+            raise HTTPException(status_code=400, detail=f"{name} has no service log")
+        process = await asyncio.create_subprocess_exec(
+            *services.log_command(unit), stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
+
+        async def stream():
+            # Server-sent events, one journal line each, until the browser goes away.
+            try:
+                while True:
+                    line = await process.stdout.readline()
+                    if not line:
+                        break
+                    yield f"data: {line.decode('utf-8', 'replace').rstrip()}\n\n"
+            finally:
+                if process.returncode is None:
+                    process.kill()
+                    await process.wait()
+
+        return StreamingResponse(stream(), media_type="text/event-stream",
+                                 headers={"cache-control": "no-store", "x-accel-buffering": "no"})
+
+    # ---------- providers, through the thoth CLI on a PTY ----------
+
+    @app.get("/catalog")
+    async def catalog(request: Request):
+        whoami(request)
+        types = []
+        for type_name, spec in load_catalog(paths).items():
+            types.append({
+                "type": type_name, "label": spec.get("label", type_name), "auth": spec.get("auth"),
+                "plans": list((spec.get("plans") or {}).keys()), "default_plan": spec.get("default_plan"),
+                "default_tier": spec.get("default_tier", 3), "privacy_ok": bool(spec.get("privacy_ok")),
+                "needs_base_url": not (spec.get("cliproxy") or {}).get("base_url") and
+                                  (spec.get("cliproxy") or {}).get("kind") == "openai-compat",
+            })
+        return {"types": types, "providers": [p.name for p in load_providers(paths)]}
+
+    def provider_argv(body: dict[str, Any]) -> tuple[str, list[str]]:
+        action = body.get("action")
+        if action == "add":
+            spec = load_catalog(paths).get(str(body.get("type", "")))
+            if not spec:
+                raise HTTPException(status_code=400, detail="unknown provider type")
+            name = str(body.get("name") or spec["type"]).strip()
+            if not NAME_RE.match(name):
+                raise HTTPException(status_code=400, detail="name: lowercase letters, digits and dashes")
+            argv = [_thoth_cli(), "provider", "add", spec["type"], "--name", name]
+            plan = str(body.get("plan") or "")
+            if plan:
+                if plan not in (spec.get("plans") or {}):
+                    raise HTTPException(status_code=400, detail="unknown plan")
+                argv += ["--plan", plan]
+            if body.get("tier"):
+                tier = int(body["tier"])
+                if tier not in (1, 2, 3):
+                    raise HTTPException(status_code=400, detail="tier must be 1, 2 or 3")
+                argv += ["--tier", str(tier)]
+            base_url = str(body.get("base_url") or "").strip()
+            if base_url:
+                if urlsplit(base_url).scheme not in ("http", "https"):
+                    raise HTTPException(status_code=400, detail="base URL must start with http:// or https://")
+                argv += ["--base-url", base_url]
+            if body.get("privacy_ok") is not None:
+                argv.append("--privacy-ok" if body["privacy_ok"] else "--no-privacy-ok")
+            return f"Add {name} ({spec['type']})", argv
+
+        if action == "mcp-preset":
+            name = str(body.get("name", "")).strip()
+            values = body.get("values") or {}
+            argv = mcp_call(mcp.preset_job, str(body.get("preset", "")), name,
+                            {str(k): str(v) for k, v in values.items()})
+            return f"Add MCP server {name}", argv
+
+        if action == "mcp-add":
+            name = str(body.get("name", "")).strip()
+            if not mcp.NAME_RE.match(name):
+                raise HTTPException(status_code=400, detail="name: letters, digits, dot, dash, underscore")
+            args = ["mcp", "add", "--scope", "user"]
+            for line in str(body.get("env", "")).splitlines():
+                if line.strip():
+                    if "=" not in line:
+                        raise HTTPException(status_code=400, detail="environment lines must be KEY=value")
+                    args += ["-e", line.strip()]
+            url = str(body.get("url", "")).strip()
+            if url:
+                if urlsplit(url).scheme not in ("http", "https"):
+                    raise HTTPException(status_code=400, detail="URL must start with http:// or https://")
+                transport = "sse" if body.get("transport") == "sse" else "http"
+                args += ["--transport", transport, name, url]
+            else:
+                command = shlex.split(str(body.get("command", "")))
+                if not command:
+                    raise HTTPException(status_code=400, detail="give a command or a URL")
+                args += [name, "--", *command]
+            return f"Add MCP server {name}", mcp.claude_command(mcp.dev_user(paths), args)
+
+        if action == "expose":
+            service, mode = str(body.get("service", "")), str(body.get("mode", ""))
+            card = services.load_cards(paths).get(service)
+            if not card or not card.get("port") or mode not in ("all", "local", "default"):
+                raise HTTPException(status_code=400, detail="expose needs a service with a port and all|local|default")
+            return f"Listen: {service} -> {mode}", [_thoth_cli(), "expose", service, mode]
+
+        name = str(body.get("name", ""))
+        if name not in {p.name for p in load_providers(paths)}:
+            raise HTTPException(status_code=404, detail=f"no provider named {name}")
+        commands = {
+            "reauth": ["provider", "reauth", name],
+            "test": ["provider", "test", name],
+            "models": ["provider", "models", name, "--choose"],
+            "remove": ["provider", "remove", name, "--force"],
+            "enable": ["provider", "enable", name],
+            "disable": ["provider", "disable", name],
+        }
+        if action not in commands:
+            raise HTTPException(status_code=400, detail="unknown provider action")
+        return f"{action.capitalize()} {name}", [_thoth_cli(), *commands[action]]
+
+    @app.post("/jobs")
+    async def start_job(request: Request):
+        user = whoami(request)
+        title, argv = provider_argv(await request.json())
+        if sum(1 for j in jobs.values() if j.running) >= MAX_RUNNING_JOBS:
+            raise HTTPException(status_code=429, detail="too many commands running; finish or cancel one first")
+        job = await run_in_threadpool(pty.Job, title, argv, user, _job_env())
+        jobs[job.id] = job
+        audit(user, request, f"started: {' '.join(argv[1:])}")
+        return job.snapshot()
+
+    def job_for(job_id: str) -> pty.Job:
+        job = jobs.get(job_id)
+        if not job:
+            raise HTTPException(status_code=404, detail="no such command")
+        return job
+
+    @app.get("/jobs/{job_id}")
+    async def job_output(job_id: str, request: Request, since: int = 0):
+        whoami(request)
+        return job_for(job_id).snapshot(since)
+
+    @app.post("/jobs/{job_id}/input")
+    async def job_input(job_id: str, request: Request):
+        whoami(request)
+        try:
+            job_for(job_id).send(str((await request.json()).get("text", "")))
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return {"ok": True}
+
+    @app.post("/jobs/{job_id}/cancel")
+    async def job_cancel(job_id: str, request: Request):
+        whoami(request)
+        await run_in_threadpool(job_for(job_id).cancel)
+        return {"ok": True}
+
+    # ---------- router keys ("Connect a client") ----------
+
+    builtin_clients = ("claude-code", "open-webui", "cloudcli", "admin")
+
+    def read_keys() -> list[tuple[str, str]]:
+        if not paths.router_keys_file.exists():
+            return []
+        return [tuple(line.split(None, 1)) for line in paths.router_keys_file.read_text().splitlines()
+                if len(line.split()) == 2]
+
+    @app.get("/keys")
+    async def list_keys(request: Request, reveal: bool = False):
+        user = whoami(request)
+        if reveal:
+            audit(user, request, "revealed the router keys")
+        return {"keys": [{"client": c, "key": k if reveal else services.MASK, "builtin": c in builtin_clients}
+                         for c, k in read_keys()]}
+
+    @app.post("/keys")
+    async def add_key(request: Request):
+        user = whoami(request)
+        client = str((await request.json()).get("client", "")).strip()
+        if not NAME_RE.match(client):
+            raise HTTPException(status_code=400, detail="client name: lowercase letters, digits and dashes")
+        result = await run_in_threadpool(subprocess_run, [_thoth_cli(), "key", "add", client])
+        if result.returncode != 0:
+            raise HTTPException(status_code=400, detail=(result.stderr or result.stdout).strip())
+        audit(user, request, f"added router key {client}")
+        key = dict(read_keys()).get(client, "")
+        return {"client": client, "key": key}
+
+    @app.post("/keys/{client}/remove")
+    async def remove_key(client: str, request: Request):
+        user = whoami(request)
+        if client in builtin_clients:
+            raise HTTPException(status_code=400, detail=f"{client} is a built-in client; thoth install would recreate it")
+        if client not in dict(read_keys()):
+            raise HTTPException(status_code=404, detail=f"no key for {client}")
+        result = await run_in_threadpool(subprocess_run, [_thoth_cli(), "key", "remove", client])
+        if result.returncode != 0:
+            raise HTTPException(status_code=500, detail=(result.stderr or result.stdout).strip())
+        audit(user, request, f"removed router key {client}")
+        return {"ok": True}
+
+    # ---------- MCP servers ----------
+
+    def mcp_call(fn, *args):
+        try:
+            return fn(paths, *args)
+        except mcp.McpError as exc:
+            raise HTTPException(status_code=exc.status, detail=exc.message) from exc
+
+    @app.get("/mcp")
+    async def mcp_list(request: Request, check: bool = False):
+        whoami(request)
+        return await run_in_threadpool(mcp_call, mcp.servers, check)
+
+    @app.post("/mcp/{name}/{action}")
+    async def mcp_action(name: str, action: str, request: Request):
+        user = whoami(request)
+        if action == "config":
+            await run_in_threadpool(mcp_call, mcp.update_config, name, await request.json())
+        elif action == "disable":
+            await run_in_threadpool(mcp_call, mcp.disable, name)
+        elif action == "enable":
+            await run_in_threadpool(mcp_call, mcp.enable, name)
+        elif action == "remove":
+            if not await run_in_threadpool(mcp.remove_disabled, paths, name):
+                result = await run_in_threadpool(
+                    mcp.run_claude, mcp.dev_user(paths), ["mcp", "remove", name, "--scope", "user"], 60)
+                if result.returncode != 0:
+                    raise HTTPException(status_code=400, detail=(result.stderr or result.stdout).strip())
+        else:
+            raise HTTPException(status_code=400, detail="action must be config, enable, disable or remove")
+        audit(user, request, f"MCP {action} {name}")
+        return {"ok": True}
+
+    @app.get("/mcp/catalog")
+    async def mcp_catalog(request: Request):
+        whoami(request)
+        presets = await run_in_threadpool(mcp.load_presets, paths)
+        return {"presets": [{k: spec.get(k) for k in ("preset", "label", "description", "fields", "install")}
+                            for spec in presets.values()]}
+
+    @app.get("/mcp/{name}/config")
+    async def mcp_get_config(name: str, request: Request):
+        whoami(request)
+        config, enabled = await run_in_threadpool(mcp_call, mcp.current_config, name)
+        return {"name": name, "enabled": enabled, "config": mcp._masked(config)}
+
+    @app.get("/mcp/{name}/logs")
+    async def mcp_logs(name: str, request: Request):
+        whoami(request)
+        recent = await run_in_threadpool(mcp_call, mcp.recent_lines, name, 100)
+        sizes = await run_in_threadpool(mcp_call, mcp.log_sizes, name)
+
+        async def stream():
+            for line in recent or ["(no log yet: logs appear once a Claude Code session starts this server)"]:
+                yield f"data: {line}\n\n"
+            while not await request.is_disconnected():
+                await asyncio.sleep(1)
+                for line in await run_in_threadpool(mcp.new_lines, paths, name, sizes):
+                    yield f"data: {line}\n\n"
+
+        return StreamingResponse(stream(), media_type="text/event-stream",
+                                 headers={"cache-control": "no-store", "x-accel-buffering": "no"})
+
+    # ---------- Debug button ----------
+
+    @app.get("/debug")
+    async def debug_report(request: Request):
+        user = whoami(request)
+        since = debug.errors_since(paths)
+        failed = [job.snapshot() for job in jobs.values()
+                  if not job.running and job.exit_code not in (0, None) and (job.finished or 0) >= since]
+        audit(user, request, "built a debug report")
+        return {"report": await run_in_threadpool(debug.build_report, paths, failed),
+                "since": since}
+
+    @app.post("/debug/reset")
+    async def debug_reset(request: Request):
+        user = whoami(request)
+        audit(user, request, "reset the debug error recording")
+        return {"since": await run_in_threadpool(debug.reset, paths)}
+
+    # ---------- optional root terminal ----------
+
+    @app.websocket("/terminal")
+    async def terminal(ws: WebSocket):
+        try:
+            user, _ = identify(ws.headers, ws.headers.get(PEER_HEADER, ""))
+        except HTTPException:
+            await ws.close(code=4401)
+            return
+        if not config()["terminal"].get("enabled"):
+            await ws.close(code=4403)
+            return
+        await ws.accept()
+        log.warning("hub: %s opened a root terminal from %s", user, ws.headers.get(PEER_HEADER, "?"))
+        env = _job_env() | {"TERM": "xterm-256color"}
+        env.pop("NO_COLOR", None)
+        home = "/root" if os.access("/root", os.X_OK) else "/"
+        process, master, slave = pty.spawn(["/bin/bash", "-l"], env, cwd=home)
+        os.close(slave)
+        loop = asyncio.get_running_loop()
+        output: asyncio.Queue[bytes] = asyncio.Queue()
+
+        def readable() -> None:
+            try:
+                output.put_nowait(os.read(master, 65536))
+            except OSError:
+                output.put_nowait(b"")
+
+        loop.add_reader(master, readable)
+
+        async def to_browser() -> None:
+            while True:
+                data = await output.get()
+                if not data:
+                    break
+                await ws.send_bytes(data)
+
+        sender = asyncio.create_task(to_browser())
+        try:
+            while not sender.done():
+                message = await ws.receive()
+                if message["type"] == "websocket.disconnect":
+                    break
+                if message.get("bytes"):
+                    os.write(master, message["bytes"])
+                elif message.get("text"):
+                    # Text frames carry control messages: {"resize": [rows, cols]}.
+                    try:
+                        rows, cols = json.loads(message["text"]).get("resize", [0, 0])
+                    except (ValueError, TypeError):
+                        continue
+                    if rows and cols:
+                        pty.set_size(master, int(rows), int(cols))
+        except WebSocketDisconnect:
+            pass
+        finally:
+            loop.remove_reader(master)
+            sender.cancel()
+            await run_in_threadpool(pty.terminate, process)
+            os.close(master)
+            log.warning("hub: %s closed the root terminal", user)
+            try:
+                await ws.close()
+            except RuntimeError:
+                pass
+
+    return app
+

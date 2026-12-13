@@ -13,7 +13,7 @@
 
 # Install order matters: the router venv provides thoth-admin, which renders
 # the CLIProxyAPI and Gemini-FastAPI configs.
-COMPONENT_ORDER=(base uv node ollama router cliproxyapi gemini-fastapi code-server claude-code open-webui cloudcli toolchains)
+COMPONENT_ORDER=(base uv node ollama router cliproxyapi gemini-fastapi code-server browser-view claude-code open-webui cloudcli toolchains)
 PROFILE_MINIMAL=(base uv node ollama router cliproxyapi code-server claude-code)
 PROFILE_FULL=("${COMPONENT_ORDER[@]}")
 
@@ -27,6 +27,7 @@ THOTH_PORTS=(
   "8080:thoth-code-server"
   "3000:thoth-open-webui"
   "3001:thoth-cloudcli"
+  "5900:thoth-x11vnc"
 )
 
 load_components() {

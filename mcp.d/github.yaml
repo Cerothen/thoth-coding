@@ -1,0 +1,11 @@
+preset: github
+label: GitHub (official remote server)
+description: Repositories, issues, pull requests and Actions on github.com.
+fields:
+  - {key: token, label: Personal access token, secret: true, required: true,
+     help: "github.com > Settings > Developer settings > Personal access tokens"}
+config:
+  type: http
+  url: https://api.githubcopilot.com/mcp
+  headers:
+    Authorization: "Bearer {{token}}"

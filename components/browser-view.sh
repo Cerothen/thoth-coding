@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# A virtual screen for the Playwright MCP's browser, watchable from the Hub.
+# Xvfb draws display :99; x11vnc serves it on 127.0.0.1:5900 only; the router
+# relays it to noVNC in the Hub for signed-in users. The browser runs headed
+# there instead of headless, so you can watch (and take over) what it does.
+
+BROWSER_VIEW_DISPLAY=":99"
+
+comp_browser_view_target() { printf '%s' "$THOTH_VERSION"; }
+comp_browser_view_unit() { printf 'thoth-xvfb'; }
+
+comp_browser_view_install() {
+  ensure_apt_pkgs xvfb x11vnc
+  # The browser build must match the Playwright inside the pinned MCP server.
+  local playwright
+  playwright="$(npm view "@playwright/mcp@${PLAYWRIGHT_MCP_VERSION}" dependencies.playwright 2>/dev/null || true)"
+  playwright="${playwright:-latest}"
+  run_step npx -y "playwright@${playwright}" install-deps chromium >/dev/null \
+    || log_warn "[browser-view] playwright install-deps failed; the browser may miss libraries"
+  run_as "$DEV_USER" bash -lc "npx -y playwright@${playwright} install chromium" >/dev/null \
+    || log_warn "[browser-view] chromium download failed; re-run thoth install to retry"
+}
+
+comp_browser_view_configure() {
+  DEV_USER="$DEV_USER" DISPLAY_NUM="$BROWSER_VIEW_DISPLAY" install_unit thoth-xvfb.service DEV_USER DISPLAY_NUM
+  DEV_USER="$DEV_USER" DISPLAY_NUM="$BROWSER_VIEW_DISPLAY" install_unit thoth-x11vnc.service DEV_USER DISPLAY_NUM
+  enable_and_restart thoth-xvfb
+  enable_and_restart thoth-x11vnc
+}
+
+comp_browser_view_verify() {
+  local tries=0
+  until port_in_use 5900; do
+    tries=$((tries + 1))
+    [[ "$tries" -ge 30 ]] && return 1
+    sleep 1
+  done
+}

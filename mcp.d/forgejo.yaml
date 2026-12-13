@@ -1,0 +1,13 @@
+preset: forgejo
+label: Forgejo / Codeberg (forgejo-mcp)
+description: Repositories, issues and pull requests on a Forgejo instance (Codeberg included).
+install: go install git.b4mad.industries/agentic-forges/forgejo-mcp/v3@latest
+fields:
+  - {key: url, label: Forgejo URL, required: true, placeholder: "https://codeberg.org"}
+  - {key: token, label: Access token, secret: true, required: true,
+     help: "Forgejo > Settings > Applications > Access tokens"}
+config:
+  command: "{{HOME}}/go/bin/forgejo-mcp"
+  args: ["--transport", "stdio", "--url", "{{url}}"]
+  env:
+    FORGEJO_ACCESS_TOKEN: "{{token}}"

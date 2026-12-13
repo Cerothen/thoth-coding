@@ -5,7 +5,7 @@ import json
 import pytest
 import yaml
 
-from thoth_router.admin import cli, credcheck, notify, render
+from thoth_router.admin import cli, credcheck, discover, notify, render
 from thoth_router.admin.store import load_providers
 
 
@@ -15,6 +15,10 @@ def admin(thoth_dirs, monkeypatch):
     monkeypatch.setattr(render, "_systemctl", lambda *a: None)
     monkeypatch.setattr(cli.subprocess, "run", lambda *a, **k: None)
     monkeypatch.setattr(credcheck, "live_test", lambda *a: (True, ""))
+
+    def no_discovery(*args):
+        raise discover.DiscoveryError("offline test")
+    monkeypatch.setattr(discover, "discover", no_discovery)
 
     def run(*argv):
         cli.main(list(argv))
@@ -170,3 +174,74 @@ def test_router_keys(admin, thoth_dirs, capsys):
     assert thoth_dirs.router_keys_file.read_text().startswith("scripts thk-")
     admin("key", "remove", "scripts")
     assert "scripts" not in thoth_dirs.router_keys_file.read_text()
+
+
+def test_parse_selection():
+    available = ["a", "b", "c", "d"]
+    assert discover.parse_selection("", available, ["b"]) == ["b"]
+    assert discover.parse_selection("all", available, ["b"]) == available
+    assert discover.parse_selection("1,3-4", available, []) == ["a", "c", "d"]
+    with pytest.raises(ValueError):
+        discover.parse_selection("9", available, [])
+
+
+def test_choose_reprompts_on_bad_input(capsys):
+    answers = iter(["7", "2"])
+    picked = discover.choose(["x", "y"], ["x"], True, ask=lambda _: next(answers))
+    assert picked == ["y"]
+    assert "not in the list" in capsys.readouterr().out
+
+
+def test_preselect_and_remap():
+    available = ["gemini-3.0-pro", "gemini-3.0-flash"]
+    assert discover.preselect(available, ["gemini-4-hydrogen"]) == available
+    assert discover.preselect(available, ["gemini-3.0-pro"]) == ["gemini-3.0-pro"]
+    mapped = discover.remap_offers({"thoth-research": "gemini-4-hydrogen", "fast": "gemini-4-hydrogen-flash"}, available)
+    assert mapped == {"thoth-research": "gemini-3.0-pro", "fast": "gemini-3.0-flash"}
+
+
+def test_add_uses_detected_models_and_remaps_aliases(admin, thoth_dirs, tmp_path, monkeypatch):
+    monkeypatch.setattr(discover, "discover", lambda *a: ["gemini-3.0-flash", "gemini-3.0-pro"])
+    cookies = tmp_path / "c.json"
+    cookies.write_text(json.dumps({"secure_1psid": "AAA"}))
+    admin("provider", "add", "gemini-web", "--name", "gweb", "--cookie-file", str(cookies), "--yes", "--no-test")
+    provider = load_providers(thoth_dirs)[0]
+    assert provider.models == ["gemini-3.0-flash", "gemini-3.0-pro"]
+    assert provider.offers["thoth-research"] == "gemini-3.0-pro"
+    routes = yaml.safe_load(thoth_dirs.routes_file.read_text())
+    assert routes["aliases"]["thoth-research"]["targets"][0]["model"] == "gemini-web/gemini-3.0-pro"
+    config = yaml.safe_load(thoth_dirs.cliproxy_config.read_text())
+    names = [m["name"] for m in config["api-keys"]["openai-compatibility"][0]["models"]]
+    assert names == ["gemini-3.0-flash", "gemini-3.0-pro"]
+
+
+def test_set_offer_validates_model(admin, thoth_dirs, tmp_path):
+    admin("provider", "add", "anthropic-api", "--name", "anth", "--api-key-file", key_file(tmp_path), "--no-test")
+    admin("provider", "set", "anth", "--offer", "opus=claude-sonnet-5-5")
+    assert load_providers(thoth_dirs)[0].offers["opus"] == "claude-sonnet-5-5"
+    with pytest.raises(SystemExit):
+        admin("provider", "set", "anth", "--offer", "opus=not-a-model")
+
+
+def test_live_test_retries_while_gateway_reloads(monkeypatch):
+    from thoth_router.admin.store import Provider
+    responses = iter([
+        notify.httpx.Response(400, text='{"error":{"code":"model_not_found"}}'),
+        notify.httpx.Response(200, json={}),
+    ])
+    monkeypatch.setattr(credcheck.httpx, "post", lambda *a, **k: next(responses))
+    provider = Provider(name="g", type="gemini-web", plan="plus", tier=1, models=["m1"])
+    spec = {"cliproxy": {"kind": "gemini-web"}, "test_model": "missing"}
+    assert credcheck.live_test(provider, spec, {}, sleep=lambda s: None) == (True, "")
+
+
+def test_render_restarts_gateway_only_when_its_config_changes(thoth_dirs, monkeypatch):
+    # CLIProxyAPI does not notice an atomically replaced config, so a change must restart it.
+    calls = []
+    monkeypatch.setattr(render, "_systemctl", lambda *a: calls.append(a) or 0)
+    render.render_all(thoth_dirs)
+    assert ("restart", "thoth-cliproxyapi") in calls
+    assert calls.index(("reset-failed", "thoth-cliproxyapi")) < calls.index(("restart", "thoth-cliproxyapi"))
+    calls.clear()
+    render.render_all(thoth_dirs)
+    assert ("restart", "thoth-cliproxyapi") not in calls

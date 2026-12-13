@@ -19,7 +19,41 @@ comp_toolchains_install() {
   run_step mkdir -p "$home/.config/mise"
   run_step cp "$THOTH_HOME/templates/mise.toml" "$home/.config/mise/config.toml"
   run_step chown -R "$DEV_USER:$DEV_USER" "$home/.config/mise"
-  run_as "$DEV_USER" bash -lc '"$HOME/.local/bin/mise" install --yes'
+  # A tool that fails to install (upstream outage) must not stop the platform install.
+  run_as "$DEV_USER" bash -lc '"$HOME/.local/bin/mise" install --yes' \
+    || log_warn "[toolchains] some mise tools did not install; re-run thoth install to retry"
+  toolchains_install_dev_tools
+}
+
+# Language servers, linters, formatters, debuggers and test runners per
+# language. Each line is independent and skips work already done.
+toolchains_install_dev_tools() {
+  ensure_optional_pkgs luarocks liblua5.4-dev "php8.4-xdebug" "php8.4-intl"
+  local -a steps=(
+    # JavaScript / TypeScript
+    '"$HOME"/.local/bin/mise exec node -- npm install -g --no-fund --no-audit typescript typescript-language-server eslint prettier vitest @biomejs/biome'
+    # Python (also used by Serena)
+    '"$HOME"/.local/bin/mise exec node -- npm install -g --no-fund --no-audit pyright'
+    'uv tool install --upgrade ruff && uv tool install --upgrade pytest'
+    # PHP
+    '"$HOME"/.local/bin/mise exec node -- npm install -g --no-fund --no-audit intelephense'
+    'command -v composer >/dev/null && composer global require --no-interaction --quiet phpunit/phpunit phpstan/phpstan friendsofphp/php-cs-fixer'
+    # Go
+    '"$HOME"/.local/bin/mise exec go -- go install golang.org/x/tools/gopls@latest'
+    '"$HOME"/.local/bin/mise exec go -- go install github.com/go-delve/delve/cmd/dlv@latest'
+    '"$HOME"/.local/bin/mise exec go -- go install honnef.co/go/tools/cmd/staticcheck@latest'
+    '"$HOME"/.local/bin/mise exec go -- go install mvdan.cc/gofumpt@latest'
+    '"$HOME"/.local/bin/mise exec go -- go install gotest.tools/gotestsum@latest'
+    # Rust: nextest from its prebuilt binary (building it takes minutes)
+    '[ -x ~/.cargo/bin/cargo-nextest ] || curl -fsSL https://get.nexte.st/latest/linux | tar -xzf - -C ~/.cargo/bin'
+    # Lua
+    'command -v luarocks >/dev/null && luarocks --local install busted && luarocks --local install luacheck'
+  )
+  local step
+  for step in "${steps[@]}"; do
+    run_as "$DEV_USER" bash -lc "$step" >/dev/null 2>&1 \
+      || log_warn "[toolchains] skipped: ${step} (re-run thoth install to retry)"
+  done
 }
 
 # ---------- fallbacks for tools a distro lacks ----------
@@ -91,10 +125,17 @@ fallback_pkg_composer() {
 }
 
 comp_toolchains_configure() {
-  local home profile_line='eval "$(~/.local/bin/mise activate bash)"'
+  local home line
   home="$(user_home "$DEV_USER")"
   is_dry_run && return 0
-  grep -qxF "$profile_line" "$home/.bashrc" 2>/dev/null || echo "$profile_line" >> "$home/.bashrc"
+  # mise, then the per-language user bin folders (go install, composer, luarocks, cargo, uv tools).
+  local -a profile_lines=(
+    'eval "$(~/.local/bin/mise activate bash)"'
+    'export PATH="$HOME/go/bin:$HOME/.config/composer/vendor/bin:$HOME/.luarocks/bin:$HOME/.cargo/bin:$HOME/.local/bin:$PATH"'
+  )
+  for line in "${profile_lines[@]}"; do
+    grep -qxF "$line" "$home/.bashrc" 2>/dev/null || echo "$line" >> "$home/.bashrc"
+  done
 }
 
 comp_toolchains_verify() {

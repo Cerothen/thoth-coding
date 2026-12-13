@@ -17,9 +17,49 @@
 
 ## OAuth on a headless LXC
 
-`thoth provider add claude|chatgpt|grok|antigravity` prints a login link. If the
-browser is redirected to a `localhost` URL that does not load, forward the port
-it names and retry: `ssh -L <port>:127.0.0.1:<port> root@<lxc-ip>`.
+`thoth provider add claude|chatgpt|grok|antigravity` (or Add provider in the
+Hub) prints a login link. After you sign in, the browser lands on a
+`http://localhost:<port>/...` address that fails to load: copy that full address
+from the address bar and paste it at the prompt (or the Hub's input box). thoth
+delivers it to the waiting login. An SSH tunnel (`ssh -L <port>:127.0.0.1:<port>
+root@<lxc-ip>`) also still works.
+
+## Thoth Hub
+
+`http://<lxc-ip>:4000/`. Signed-in users can open each service's details
+(status, config, secrets masked until revealed, live log), start/stop/restart
+it, add/test/re-auth/disable/remove providers, and build a redacted debug report
+(Debug button: click for the report, right-click or long-press to clear the
+recorded errors). The privileged work runs in `thoth-hub-agent` (root, Unix
+socket only); the router itself stays unprivileged.
+
+Sign-in:
+
+- System password through PAM, for the users in `thoth hub login-users`
+  (default `root`). Five wrong passwords lock that address out for 10 minutes.
+  If root has no password yet, set one with `passwd`.
+- Or your reverse proxy's forward_auth header:
+  `thoth hub forward-auth on --trusted-proxies <proxy-ip> --allowed-groups admins`
+  (`--user-header`/`--groups-header` default to `Remote-User`/`Remote-Groups`).
+  The header is only trusted from the listed proxy addresses.
+
+Exposure: Ollama, CLIProxyAPI and Gemini-FastAPI listen on loopback by default,
+the rest on `--bind`. `thoth expose <service> all|local|default` (or the service's
+Hub popup) changes one service and restarts it. Ollama has no authentication.
+
+MCP servers: the Hub's MCP panel manages the dev user's Claude Code MCP
+servers (`claude mcp ...` under the hood). Presets in `mcp.d/` add GitHub,
+Gitea, Forgejo/Codeberg or Context7 with just a URL and token; add one per
+account (e.g. `gitea-work`, `gitea-home`). Disabled servers are kept in
+`/etc/thoth/mcp-disabled.json`. Logs come from each session's
+`~/.cache/claude-cli-nodejs/*/mcp-logs-<server>/`.
+
+Browser view: with the `browser-view` component (full profile), Playwright's
+Chromium runs headed on Xvfb `:99`; x11vnc serves it on 127.0.0.1:5900 and the
+Hub's "Watch the browser" button relays it (view-only by default).
+
+Root terminal (xterm.js) in the Hub: off by default, `thoth hub terminal on`.
+Settings live in `/etc/thoth/hub.yaml`; `thoth hub show` prints them.
 
 ## Model names
 

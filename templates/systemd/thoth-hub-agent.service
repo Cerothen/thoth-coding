@@ -1,0 +1,21 @@
+[Unit]
+Description=thoth: Hub agent (sign-in, service control, provider setup, root terminal)
+After=network.target
+
+[Service]
+# Root on purpose: it checks system passwords, controls thoth-* services and
+# runs thoth commands. It listens only on a Unix socket that the router's
+# group can reach (no TCP port), and acts only for a signed-in Hub user.
+User=root
+Group=thoth-router
+UMask=0007
+RuntimeDirectory=thoth-hub
+RuntimeDirectoryMode=0750
+EnvironmentFile=/etc/thoth/env/hub-agent.env
+ExecStart={{AGENT_BIN}} --factory thoth_router.agent.app:create_app --uds /run/thoth-hub/agent.sock --no-access-log --ws websockets-sansio
+Restart=on-failure
+RestartSec=3
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

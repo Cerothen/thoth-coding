@@ -1,0 +1,3 @@
+# Thoth Hub sign-in: checks the system password, nothing else.
+@include common-auth
+@include common-account

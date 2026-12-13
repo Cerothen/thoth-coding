@@ -1,5 +1,5 @@
 type: openai-compatible
-label: Any OpenAI-compatible endpoint (pass --base-url and --models)
+label: Any OpenAI-compatible endpoint (pass --base-url; models are detected)
 auth: api_key
 default_tier: 3
 privacy_ok: false

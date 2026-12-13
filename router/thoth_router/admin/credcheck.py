@@ -15,7 +15,7 @@ import httpx
 from . import notify
 from .paths import Paths, read_env_file, write_private
 from .render import upstream_model
-from .store import Provider, load_catalog, load_providers
+from .store import Provider, load_catalog, load_providers, test_model
 
 EXPIRING_DAYS = 7
 # Gemini Web cookies tend to need a fresh import after about a month.
@@ -57,23 +57,36 @@ def router_auth_failures(paths: Paths) -> dict[str, int]:
     return {name: count for name, count in rows}
 
 
-def live_test(provider: Provider, spec: dict[str, Any], secrets: dict[str, str]) -> tuple[bool, str]:
-    model = spec.get("test_model") or (provider.models[0] if provider.models else "")
+# The gateway reloads its config a moment after render writes it, so a test
+# right after `provider add` can briefly see "unknown model".
+_RELOAD_RETRIES = 10  # about 20 s: the gateway restarts when its config changes
+
+
+def live_test(provider: Provider, spec: dict[str, Any], secrets: dict[str, str], sleep=time.sleep) -> tuple[bool, str]:
+    model = test_model(spec, provider)
     if not model:
         return True, "no test model configured; skipped"
     kind = spec["cliproxy"]["kind"]
-    try:
-        response = httpx.post(
-            "http://127.0.0.1:8317/v1/chat/completions",
-            headers={"authorization": f"Bearer {secrets.get('CLIPROXY_CLIENT_KEY', '')}"},
-            json={"model": upstream_model(provider, kind, model), "max_tokens": 1,
-                  "messages": [{"role": "user", "content": "ping"}]},
-            timeout=60)
-    except httpx.HTTPError as exc:
-        return False, f"gateway unreachable: {type(exc).__name__}"
-    if response.status_code < 300:
-        return True, ""
-    return False, f"HTTP {response.status_code}: {response.text[:160]}"
+    detail = ""
+    for attempt in range(_RELOAD_RETRIES):
+        try:
+            response = httpx.post(
+                "http://127.0.0.1:8317/v1/chat/completions",
+                headers={"authorization": f"Bearer {secrets.get('CLIPROXY_CLIENT_KEY', '')}"},
+                json={"model": upstream_model(provider, kind, model), "max_tokens": 1,
+                      "messages": [{"role": "user", "content": "ping"}]},
+                timeout=60)
+        except httpx.HTTPError as exc:
+            detail = f"gateway unreachable: {type(exc).__name__}"
+        else:
+            if response.status_code < 300:
+                return True, ""
+            detail = f"HTTP {response.status_code}: {response.text[:160]}"
+            if "model_not_found" not in response.text and "unknown provider" not in response.text:
+                return False, detail
+        if attempt < _RELOAD_RETRIES - 1:
+            sleep(2)
+    return False, detail
 
 
 def oauth_files_state(paths: Paths, provider: Provider) -> tuple[str | None, str]:

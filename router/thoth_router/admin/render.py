@@ -14,7 +14,7 @@ from typing import Any
 import yaml
 
 from .paths import Paths, read_env_file, write_private
-from .store import Provider, load_catalog, load_providers, plan_models
+from .store import Provider, load_catalog, load_providers, plan_models, provider_offers
 
 LOCAL_TARGET = {"backend": "ollama", "model": "thoth-coordinator", "provider": "ollama", "tier": 0, "privacy_ok": True}
 
@@ -39,11 +39,17 @@ def _read_key(paths: Paths, provider: Provider) -> str:
     return key_file.read_text().strip() if key_file.exists() else ""
 
 
+def listen_address(components: dict[str, Any], name: str, default: str) -> str:
+    """Mirrors service_bind in lib/common.sh: `thoth expose` stores all/local per service."""
+    listen = (components.get(name) or {}).get("listen")
+    return {"all": "0.0.0.0", "local": "127.0.0.1"}.get(listen, default)
+
+
 def build_cliproxy_config(paths: Paths, providers: list[Provider], catalog: dict[str, Any],
-                          secrets: dict[str, str]) -> dict[str, Any]:
+                          secrets: dict[str, str], host: str = "127.0.0.1") -> dict[str, Any]:
     config: dict[str, Any] = {
         "config-version": 8,
-        "server": {"host": "127.0.0.1", "port": 8317},
+        "server": {"host": host, "port": 8317},
         "access": {"api-keys": [secrets.get("CLIPROXY_CLIENT_KEY", "")]},
         "oauth": {"auth-dir": str(paths.cliproxy_auth_dir)},
         "management": {"allow-remote": False, "secret-key": secrets.get("CLIPROXY_MANAGEMENT_KEY", "")},
@@ -105,7 +111,7 @@ def build_routes(providers: list[Provider], catalog: dict[str, Any], aliases_spe
         else:
             for provider in ordered:
                 spec = catalog[provider.type]
-                model = (spec.get("offers") or {}).get(alias_name)
+                model = provider_offers(spec, provider).get(alias_name)
                 # Custom endpoints offer every alias their first model can serve only if listed.
                 if not model or model not in plan_models(spec, provider):
                     continue
@@ -129,10 +135,11 @@ def build_routes(providers: list[Provider], catalog: dict[str, Any], aliases_spe
     }
 
 
-def build_gemini_env(paths: Paths, providers: list[Provider], secrets: dict[str, str]) -> tuple[str, bool]:
+def build_gemini_env(paths: Paths, providers: list[Provider], secrets: dict[str, str],
+                     host: str = "127.0.0.1") -> tuple[str, bool]:
     """Gemini-FastAPI reads CONFIG_* env overrides; one client per gemini-web provider."""
     lines = [
-        "CONFIG_SERVER__HOST=127.0.0.1",
+        f"CONFIG_SERVER__HOST={host}",
         "CONFIG_SERVER__PORT=8000",
         f"CONFIG_SERVER__API_KEY={secrets.get('GEMINI_FASTAPI_KEY', '')}",
         f"GEMINI_COOKIE_PATH={paths.var / 'gemini-fastapi' / 'cache'}",
@@ -161,6 +168,10 @@ SERVICES = [
      "unit": "thoth-router", "login": "Router key per client (x-api-key or Bearer)",
      "credential_path": "/etc/thoth/router-keys", "config": "/etc/thoth/routes.yaml",
      "probe": "http://127.0.0.1:4000/v1/models", "docs": ""},
+    {"name": "hub-agent", "component": "router", "title": "Hub agent", "public": False,
+     "purpose": "Privileged half of this page: sign-in, service control, provider setup, root terminal.",
+     "unit": "thoth-hub-agent", "login": "System password (thoth hub show) or forward_auth header",
+     "config": "/etc/thoth/hub.yaml", "docs": ""},
     {"name": "ollama", "component": "ollama", "title": "Ollama", "port": 11434, "public": False, "bind": "127.0.0.1",
      "purpose": "Local coordinator model, pinned in VRAM.", "unit": "thoth-ollama", "login": "none (local only)",
      "config": "/etc/systemd/system/thoth-ollama.service", "probe": "http://127.0.0.1:11434/api/version",
@@ -196,13 +207,21 @@ SERVICES = [
 ]
 
 
-def build_services(installed: set[str], bind: str, dev_user: str, gemini_active: bool) -> list[dict[str, Any]]:
+def build_services(components: dict[str, Any], bind: str, dev_user: str, gemini_active: bool) -> list[dict[str, Any]]:
     cards = []
     for svc in SERVICES:
-        if svc["component"] not in installed:
+        if svc["component"] not in components:
             continue
         card = {k: (v.replace("~dev", f"~{dev_user}") if isinstance(v, str) else v) for k, v in svc.items()}
-        card.setdefault("bind", bind)
+        if svc.get("port"):
+            # Cards whose component has a port can be switched between loopback and all interfaces.
+            default = svc.get("bind", bind)
+            card["bind"] = listen_address(components, svc["name"], default)
+            card["listen"] = (components.get(svc["name"]) or {}).get("listen", "default")
+            card["listen_default"] = default
+            card["public"] = card["bind"] != "127.0.0.1"
+        else:
+            card.setdefault("bind", bind)
         if svc["name"] == "gemini-fastapi" and not gemini_active:
             card["probe"] = ""
             card["purpose"] += " Idle until a gemini-web provider is added."
@@ -210,16 +229,20 @@ def build_services(installed: set[str], bind: str, dev_user: str, gemini_active:
     return cards
 
 
-def _give_group(path: Path, group: str) -> None:
-    """Lets a service user read a root-written file (best effort outside the LXC)."""
+def _give_group(path: Path, group: str) -> bool:
+    """Lets a service user read a root-written file; True if the group had to be fixed."""
     try:
-        os.chown(path, -1, grp.getgrnam(group).gr_gid)
+        gid = grp.getgrnam(group).gr_gid
+        if path.stat().st_gid == gid:
+            return False
+        os.chown(path, -1, gid)
+        return True
     except (KeyError, PermissionError, FileNotFoundError):
-        pass
+        return False
 
 
-def _systemctl(*args: str) -> None:
-    subprocess.run(["systemctl", *args], check=False, capture_output=True)
+def _systemctl(*args: str) -> int:
+    return subprocess.run(["systemctl", *args], check=False, capture_output=True).returncode
 
 
 def render_all(paths: Paths, reload: bool = True) -> dict[str, bool]:
@@ -230,32 +253,44 @@ def render_all(paths: Paths, reload: bool = True) -> dict[str, bool]:
     thoth_env = read_env_file(paths.thoth_env)
     aliases_spec = yaml.safe_load(paths.aliases_file.read_text()) or {}
 
-    cliproxy = build_cliproxy_config(paths, providers, catalog, secrets)
+    state_file = paths.etc / "state.json"
+    components = (json.loads(state_file.read_text()).get("components") or {}) if state_file.exists() else {}
+
+    cliproxy = build_cliproxy_config(paths, providers, catalog, secrets,
+                                     host=listen_address(components, "cliproxyapi", "127.0.0.1"))
     routes = build_routes(providers, catalog, aliases_spec)
-    gemini_env, gemini_active = build_gemini_env(paths, providers, secrets)
+    gemini_env, gemini_active = build_gemini_env(paths, providers, secrets,
+                                                 host=listen_address(components, "gemini-fastapi", "127.0.0.1"))
 
     changed = {
         "cliproxy": write_private(paths.cliproxy_config, "# Generated by thoth-admin render. Edit providers.yaml instead.\n"
-                                  + yaml.safe_dump(cliproxy, sort_keys=False), 0o640),
+                                  + yaml.safe_dump(cliproxy, sort_keys=False), 0o640, group="thoth-cliproxyapi"),
         "routes": write_private(paths.routes_file, "# Generated by thoth-admin render.\n"
                                 + yaml.safe_dump(routes, sort_keys=False), 0o644),
         "gemini": write_private(paths.gemini_env, gemini_env, 0o600),
     }
 
-    _give_group(paths.cliproxy_config, "thoth-cliproxyapi")
+    # A config an older thoth left root-only was never loaded by the gateway: fix it and restart.
+    cliproxy_missed_config = _give_group(paths.cliproxy_config, "thoth-cliproxyapi")
 
-    state_file = paths.etc / "state.json"
-    installed = set(json.loads(state_file.read_text()).get("components", {})) if state_file.exists() else set()
     bind = thoth_env.get("THOTH_BIND", "0.0.0.0")
-    services = build_services(installed, bind, thoth_env.get("THOTH_DEV_USER", "coder"), gemini_active)
+    services = build_services(components, bind, thoth_env.get("THOTH_DEV_USER", "coder"), gemini_active)
     write_private(paths.hub_dir / "services.json", json.dumps(services, indent=2), 0o644)
     ports = [{"name": s["title"], "port": s["port"]} for s in services if s.get("public") and s.get("port")]
     write_private(paths.hub_dir / "setup.json",
                   json.dumps({"keys_file": str(paths.router_keys_file), "ports": ports}, indent=2), 0o644)
 
     if reload:
-        # CLIProxyAPI watches its config file; the router reloads on SIGHUP.
+        # The router reloads on SIGHUP.
         _systemctl("reload", "thoth-router")
+        # CLIProxyAPI's watcher misses an atomic rename (it follows the old inode),
+        # and an in-place write could be read half-done, so restart it instead.
+        if changed["cliproxy"] or cliproxy_missed_config:
+            # Several provider changes in a row would trip systemd's start limit
+            # and leave the gateway down; clear the counter, then (re)start it.
+            _systemctl("reset-failed", "thoth-cliproxyapi")
+            if _systemctl("is-enabled", "--quiet", "thoth-cliproxyapi") == 0:
+                _systemctl("restart", "thoth-cliproxyapi")
         if gemini_active:
             _systemctl("enable", "thoth-gemini-fastapi")
             if changed["gemini"]:

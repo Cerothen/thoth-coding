@@ -1,0 +1,15 @@
+[Unit]
+Description=thoth: VNC view of {{DISPLAY_NUM}} (localhost only; the Hub relays it)
+After=thoth-xvfb.service
+Requires=thoth-xvfb.service
+
+[Service]
+User={{DEV_USER}}
+# No VNC password: it listens on 127.0.0.1 only, and the router relays it
+# to signed-in Hub users.
+ExecStart=/usr/bin/x11vnc -display {{DISPLAY_NUM}} -localhost -rfbport 5900 -forever -shared -nopw -quiet
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

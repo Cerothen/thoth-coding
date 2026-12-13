@@ -5,6 +5,33 @@ All user-facing changes are recorded here. Releases use `YY.MM.DDHHmm` (UTC) ver
 ## [Unreleased]
 
 ### NEW
+- `thoth provider add` detects which models the provider serves and lets you pick (plan models preselected; unattended runs take the preselection). Router aliases move to the closest chosen model.
+- `thoth provider models <name> --choose` to re-detect and re-pick, and `thoth provider set <name> --offer alias=model` to point one alias.
+- Thoth Hub sign-in: system password through PAM (`root` by default) or a trusted reverse proxy's forward_auth user/group header. Configure with `thoth hub login-users|forward-auth|show`.
+- Hub service popups: status, config and secrets (masked until revealed), a live log, and start/stop/restart buttons. Each card keeps its commands in an ⓘ cheatsheet.
+- Add, test, re-auth, pick models for, disable/enable and remove providers from the Hub, with a live terminal window for prompts, clickable sign-in links and a box for pasting the OAuth callback address.
+- OAuth logins accept the pasted `http://localhost:<port>/...` callback address at the prompt, so no SSH tunnel is needed.
+- Hub Debug button: a redacted, paste-ready report of every service's errors (right-click or long-press clears the recorded errors).
+- Optional root terminal (xterm.js) in the Hub, off by default: `thoth hub terminal on`.
+- Hub key manager: list, reveal, copy, create and remove router keys per client ("Manage keys"). Keys you add survive re-installs.
+- Hub MCP panel: Claude Code's MCP servers with health checks, live logs per server, enable/disable/remove, a Configure dialog (env vars, headers, args; secrets stay masked) and an Add dialog with presets for GitHub, Gitea, Forgejo/Codeberg and Context7, or any custom command or URL. Tokens never appear on a command line.
+- Watch the Playwright browser live from the Hub (noVNC): the new `browser-view` component runs it headed on a virtual screen, relayed through the Hub for signed-in users only.
+- Dev tooling per language: TypeScript/ESLint/Prettier/Vitest/Biome, Bun, pyright/ruff/pytest, intelephense/PHPUnit/PHPStan/php-cs-fixer/Xdebug, gopls/delve/staticcheck/gofumpt/gotestsum, cargo-nextest, busted/luacheck, Maven and Gradle. Plus the `chrome-devtools` MCP server.
+- Switch any service between loopback and all interfaces: `thoth expose <service> all|local|default`, or the Network section of its Hub popup. `thoth expose` lists what each service listens on.
+
+### IMPROVED
+- Cookie prompts for Gemini Web show how many characters were received (input stays hidden) and insist on `__Secure-1PSID`.
+- `openai-compatible` providers need only `--base-url`; their models are detected.
+
+### FIXED
+- `thoth provider add` no longer fails its test when the plan's default model names don't exist upstream, and the test waits for the gateway to reload its config.
+- Provider changes now reach CLIProxyAPI: it is restarted when its generated config changes, because it never noticed the atomically replaced file. Repeated changes no longer trip systemd's restart limit.
+- The Hub no longer errors when `nvidia-smi` prints unexpected output.
+- CloudCLI installs again: its npm package was renamed to `@cloudcli-ai/cloudcli` and the old name now fails to start; thoth installs the new package (1.37.13).
+
+## [26.12.130526]
+
+### NEW
 
 ### IMPROVED
 

@@ -64,7 +64,7 @@ update_plan() {
 component_upstream_latest() {
   case "$1" in
     open-webui) curl -fsSL https://pypi.org/pypi/open-webui/json | jq -r .info.version ;;
-    cloudcli) curl -fsSL https://registry.npmjs.org/@siteboon/claude-code-ui/latest | jq -r .version ;;
+    cloudcli) curl -fsSL https://registry.npmjs.org/@cloudcli-ai/cloudcli/latest | jq -r .version ;;
     claude-code) curl -fsSL https://registry.npmjs.org/@anthropic-ai/claude-code/latest | jq -r .version ;;
     code-server) curl -fsSL https://registry.npmjs.org/code-server/latest | jq -r .version ;;
     ollama) curl -fsSL https://api.github.com/repos/ollama/ollama/releases/latest | jq -r '.tag_name | ltrimstr("v")' ;;

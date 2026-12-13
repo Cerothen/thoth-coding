@@ -27,6 +27,16 @@ teardown() { teardown_thoth_env; }
   [ -z "$(state_get missing version)" ]
 }
 
+@test "service_bind follows thoth expose overrides, else the default" {
+  [ "$(service_bind ollama 127.0.0.1)" = "127.0.0.1" ]
+  state_set ollama listen all
+  [ "$(service_bind ollama 127.0.0.1)" = "0.0.0.0" ]
+  state_set router listen local
+  [ "$(service_bind router 0.0.0.0)" = "127.0.0.1" ]
+  state_set router listen ""
+  [ "$(service_bind router 10.0.0.5)" = "10.0.0.5" ]
+}
+
 @test "flip_current points at the new version and remembers the old one" {
   mkdir -p "$THOTH_PREFIX/svc/1.0" "$THOTH_PREFIX/svc/2.0"
   flip_current svc 1.0

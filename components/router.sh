@@ -18,19 +18,77 @@ comp_router_install() {
   make_venv "$dir" "$PYTHON_VERSION"
   # Always reinstall the package: cheap, and picks up a changed checkout.
   run_step uv pip install --reinstall-package thoth-router --python "$dir/venv/bin/python" "$THOTH_HOME/router"
+  router_fetch_xterm "$dir/static"
+  router_fetch_novnc "$dir/static"
   mark_complete router "$version"
   flip_current router "$version"
   run_step mkdir -p "$(dirname "$THOTH_ADMIN_BIN")"
   run_step ln -sfn "$(current_link router)/venv/bin/thoth-admin" "$THOTH_ADMIN_BIN"
 }
 
-# Creates one router key per client; clients never share a key.
+# xterm.js for the Hub's optional root terminal. Served by the router, so the
+# Hub works without internet access from the browser.
+router_fetch_xterm() {
+  local static="$1" downloads="$THOTH_VAR/downloads" tmp
+  [[ -f "$static/xterm.js" && -f "$static/addon-fit.js" && -f "$static/xterm.css" ]] && return 0
+  run_step mkdir -p "$static" "$downloads"
+  download "https://registry.npmjs.org/@xterm/xterm/-/xterm-${XTERM_VERSION}.tgz" \
+    "$downloads/xterm-${XTERM_VERSION}.tgz" "$XTERM_SHA256"
+  download "https://registry.npmjs.org/@xterm/addon-fit/-/addon-fit-${XTERM_FIT_VERSION}.tgz" \
+    "$downloads/addon-fit-${XTERM_FIT_VERSION}.tgz" "$XTERM_FIT_SHA256"
+  is_dry_run && return 0
+  tmp="$(mktemp -d)"
+  tar -xzf "$downloads/xterm-${XTERM_VERSION}.tgz" -C "$tmp" package/lib/xterm.js package/css/xterm.css
+  mv "$tmp/package/lib/xterm.js" "$tmp/package/css/xterm.css" "$tmp/"
+  tar -xzf "$downloads/addon-fit-${XTERM_FIT_VERSION}.tgz" -C "$tmp" package/lib/addon-fit.js
+  install -m 644 "$tmp/xterm.js" "$tmp/xterm.css" "$tmp/package/lib/addon-fit.js" "$static/"
+  rm -rf "$tmp"
+}
+
+# noVNC's browser client, for watching the Playwright browser from the Hub.
+router_fetch_novnc() {
+  local static="$1" archive="$THOTH_VAR/downloads/novnc-${NOVNC_VERSION}.tgz" tmp
+  [[ -f "$static/novnc/core/rfb.js" ]] && return 0
+  run_step mkdir -p "$static" "$THOTH_VAR/downloads"
+  download "https://registry.npmjs.org/@novnc/novnc/-/novnc-${NOVNC_VERSION}.tgz" "$archive" "$NOVNC_SHA256"
+  is_dry_run && return 0
+  tmp="$(mktemp -d)"
+  tar -xzf "$archive" -C "$tmp" package/core package/vendor
+  rm -rf "$static/novnc"
+  mv "$tmp/package" "$static/novnc"
+  chmod -R a+rX "$static/novnc"
+  rm -rf "$tmp"
+}
+
+# The Hub's privileged half: sign-in through PAM, service control, provider
+# jobs. Root, but reachable only through a Unix socket in thoth-router's group.
+router_install_hub_agent() {
+  run_step install -m 644 "$THOTH_HOME/templates/pam-thoth-hub" /etc/pam.d/thoth-hub
+  write_if_changed "$THOTH_ETC/env/hub-agent.env" "THOTH_ETC=$THOTH_ETC
+THOTH_VAR=$THOTH_VAR
+THOTH_HOME=$THOTH_HOME
+THOTH_CLI=/usr/local/bin/thoth
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" 600 || true
+  AGENT_BIN="$(current_link router)/venv/bin/uvicorn" install_unit thoth-hub-agent.service AGENT_BIN
+  enable_and_restart thoth-hub-agent
+}
+
+# Creates one router key per client; clients never share a key. Keys added
+# later with `thoth key add` (or the Hub) are kept.
+ROUTER_BUILTIN_CLIENTS=(claude-code open-webui cloudcli admin)
 router_ensure_keys() {
-  local keys_file="$THOTH_ETC/router-keys" client key content=""
-  for client in claude-code open-webui cloudcli admin; do
+  local keys_file="$THOTH_ETC/router-keys" client key content="" line
+  for client in "${ROUTER_BUILTIN_CLIENTS[@]}"; do
     key="$(secret_get_or_create "ROUTER_KEY_${client//-/_}")"
     content+="${client} thk-${key}"$'\n'
   done
+  if [[ -f "$keys_file" ]]; then
+    while read -r client key; do
+      [[ -z "$client" || " ${ROUTER_BUILTIN_CLIENTS[*]} " == *" $client "* ]] && continue
+      line="$client $key"
+      content+="$line"$'\n'
+    done < "$keys_file"
+  fi
   write_if_changed "$keys_file" "${content%$'\n'}" 640 || true
   run_step chgrp thoth-router "$keys_file"
 }
@@ -53,14 +111,17 @@ THOTH_LEDGER=$THOTH_VAR/router/ledger.db
 THOTH_STATE_FILE=$THOTH_STATE_FILE
 OLLAMA_URL=http://127.0.0.1:11434
 CLIPROXY_URL=http://127.0.0.1:8317
-CLIPROXY_KEY=$(secret_get_or_create CLIPROXY_CLIENT_KEY)" 600 || true
+CLIPROXY_KEY=$(secret_get_or_create CLIPROXY_CLIENT_KEY)
+THOTH_HUB_AGENT_SOCKET=/run/thoth-hub/agent.sock
+THOTH_HUB_STATIC=$(current_link router)/static" 600 || true
 
   # First render: routes.yaml, CLIProxyAPI config and hub data.
   run_step "$THOTH_ADMIN_BIN" render
 
-  ROUTER_BIN="$(current_link router)/venv/bin/uvicorn" BIND_ADDR="$BIND_ADDR" \
+  ROUTER_BIN="$(current_link router)/venv/bin/uvicorn" BIND_ADDR="$(service_bind router "$BIND_ADDR")" \
     install_unit thoth-router.service ROUTER_BIN BIND_ADDR
   enable_and_restart thoth-router
+  router_install_hub_agent
 
   # Daily credential check, plus an immediate one when the router flags
   # repeated 401/403s from a provider.
@@ -75,4 +136,6 @@ CLIPROXY_KEY=$(secret_get_or_create CLIPROXY_CLIENT_KEY)" 600 || true
 
 comp_router_verify() {
   wait_for_http "$ROUTER_URL/health" 30
+  # The Hub's sign-in page only renders once the agent answers on its socket.
+  wait_for_http "$ROUTER_URL/" 30
 }

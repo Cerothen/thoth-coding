@@ -3,6 +3,7 @@ THOTH_HOME so tests run in a temp dir."""
 
 from __future__ import annotations
 
+import grp
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -30,6 +31,8 @@ class Paths:
         return override if override.exists() else self.home / "templates" / "aliases.yaml"
     @property
     def catalog_dir(self) -> Path: return self.home / "providers.d"
+    @property
+    def mcp_catalog_dir(self) -> Path: return self.home / "mcp.d"
     @property
     def credentials_dir(self) -> Path: return self.etc / "credentials"
     @property
@@ -68,8 +71,12 @@ def read_env_file(path: Path) -> dict[str, str]:
     return values
 
 
-def write_private(path: Path, content: str, mode: int = 0o600) -> bool:
-    """Writes atomically with the given mode; returns True if content changed."""
+def write_private(path: Path, content: str, mode: int = 0o600, group: str | None = None) -> bool:
+    """Writes atomically with the given mode; returns True if content changed.
+
+    The group is set before the rename: CLIProxyAPI reloads the moment the file
+    appears and never looks again, so a root-only file would be missed for good.
+    """
     if path.exists() and path.read_text() == content:
         return False
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -78,5 +85,15 @@ def write_private(path: Path, content: str, mode: int = 0o600) -> bool:
     with os.fdopen(fd, "w") as handle:
         handle.write(content)
     os.chmod(tmp, mode)
+    if group:
+        _set_group(tmp, group)
     os.replace(tmp, path)
     return True
+
+
+def _set_group(path: Path, group: str) -> None:
+    """Lets a service user read a root-written file (best effort outside the LXC)."""
+    try:
+        os.chown(path, -1, grp.getgrnam(group).gr_gid)
+    except (KeyError, PermissionError, FileNotFoundError):
+        pass
