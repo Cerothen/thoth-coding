@@ -51,6 +51,26 @@ def subprocess_run(argv: list[str]):
     return subprocess.run(argv, capture_output=True, text=True, timeout=60, check=False, env=_job_env())
 
 
+OLLAMA_TAG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/:-]{0,127}$")
+
+
+def ollama_model_info(paths: Paths) -> dict[str, Any]:
+    """Mirrors ollama_base_model in components/ollama.sh: a choice in state wins over versions.lock."""
+    state_file = paths.etc / "state.json"
+    state = json.loads(state_file.read_text()) if state_file.exists() else {}
+    ollama = (state.get("components") or {}).get("ollama") or {}
+    pinned = read_env_file(paths.home / "versions.lock").get("OLLAMA_COORDINATOR_BASE", "")
+    suggestions = []
+    tsv = paths.home / "templates" / "ollama" / "suggestions.tsv"
+    if tsv.exists():
+        for line in tsv.read_text().splitlines():
+            if line.strip() and not line.startswith("#"):
+                tag, size, note = (line.split("\t") + ["", ""])[:3]
+                suggestions.append({"tag": tag, "size": size, "note": note})
+    return {"model": ollama.get("base_model") or pinned, "default": pinned,
+            "context": ollama.get("context", ""), "suggestions": suggestions}
+
+
 def create_app(paths: Paths | None = None, password_check=check_password) -> FastAPI:
     paths = paths or Paths.from_env()
     hub_file = paths.etc / "hub.yaml"
@@ -221,6 +241,12 @@ def create_app(paths: Paths | None = None, password_check=check_password) -> Fas
                 raise HTTPException(status_code=400, detail="expose needs a service with a port and all|local|default")
             return f"Listen: {service} -> {mode}", [_thoth_cli(), "expose", service, mode]
 
+        if action == "ollama-model":
+            tag = str(body.get("model", "")).strip()
+            if not OLLAMA_TAG_RE.match(tag):
+                raise HTTPException(status_code=400, detail="not an Ollama model tag")
+            return f"Coordinator model -> {tag}", [_thoth_cli(), "ollama", "model", tag]
+
         name = str(body.get("name", ""))
         if name not in {p.name for p in load_providers(paths)}:
             raise HTTPException(status_code=404, detail=f"no provider named {name}")
@@ -243,6 +269,12 @@ def create_app(paths: Paths | None = None, password_check=check_password) -> Fas
         if any(not re.match(r"^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$", m) for m in picked):
             raise HTTPException(status_code=400, detail="bad model name")
         return ["--pick", ",".join(picked)]
+
+    @app.get("/ollama/model")
+    async def ollama_model(request: Request):
+        """The coordinator's base model, its proven context fit and the suggestions."""
+        whoami(request)
+        return ollama_model_info(paths)
 
     @app.get("/providers/{name}/models")
     async def detect_models(name: str, request: Request):

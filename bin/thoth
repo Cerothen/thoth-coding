@@ -40,10 +40,12 @@ Install and health
           [--dry-run] [--unattended] [--bind <LAN IP>] [--dev-user <name>]
           [--no-gpu] [--install-nvidia-userspace] [--skip-preflight] [--no-system-upgrade]
           [--keep-alive 5m|15m|30m|60m|forever]   (default 30m)
+          [--ollama-model <tag>]   coordinator base model (default from versions.lock)
           Safe to re-run at any point: it resumes where it stopped.
   doctor                     health table for every component
   status                     versions and service states
   ollama keep-alive [5m|15m|30m|60m|forever]   how long the model stays in VRAM
+  ollama model [tag]                            show suggestions / change the coordinator model
   logs <service>             follow a service's journal
   restart <service>          restart one service
 
@@ -98,7 +100,7 @@ admin() {
 }
 
 cmd_install() {
-  local profile="full" only="" skip="" force=0 skip_preflight=0 nvidia_userspace=0 upgrade_system=1 keep_alive=""
+  local profile="full" only="" skip="" force=0 skip_preflight=0 nvidia_userspace=0 upgrade_system=1 keep_alive="" ollama_model=""
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --profile) profile="$2"; shift 2 ;;
@@ -114,6 +116,7 @@ cmd_install() {
       --skip-preflight) skip_preflight=1; shift ;;
       --no-system-upgrade) upgrade_system=0; shift ;;
       --keep-alive) keep_alive="$2"; shift 2 ;;
+      --ollama-model) ollama_model="$2"; shift 2 ;;
       *) die "unknown install option: $1" "see: thoth --help" ;;
     esac
   done
@@ -137,6 +140,12 @@ cmd_install() {
     keep_alive="$(normalize_keep_alive "$keep_alive")" \
       || die "unknown --keep-alive value" "choose one of: ${OLLAMA_KEEP_ALIVE_CHOICES[*]}"
     state_set ollama keep_alive "$keep_alive"
+  fi
+  if [[ -n "$ollama_model" ]]; then
+    valid_ollama_tag "$ollama_model" || die "--ollama-model '$ollama_model' is not an Ollama model tag"
+    state_set ollama base_model "$ollama_model"
+    # A different model needs its own context fit check.
+    state_set ollama context ""
   fi
   [[ "$nvidia_userspace" == "1" ]] && install_nvidia_userspace
   if [[ "$skip_preflight" == "0" ]]; then
@@ -317,12 +326,14 @@ main() {
     expose) [[ $# -gt 1 ]] && require_root; cmd_expose "$@" ;;
     auth) require_root; admin provider reauth "$@" ;;
     ollama)
-      [[ "${1:-}" == "keep-alive" ]] || die "usage: thoth ollama keep-alive [5m|15m|30m|60m|forever]"
+      local sub="${1:-}"
+      [[ "$sub" == "keep-alive" || "$sub" == "model" ]] \
+        || die "usage: thoth ollama keep-alive [5m|15m|30m|60m|forever] | thoth ollama model [tag]"
       shift
       [[ $# -gt 0 ]] && require_root
       load_versions
       load_components
-      cmd_ollama_keep_alive "$@"
+      if [[ "$sub" == "model" ]]; then cmd_ollama_model "$@"; else cmd_ollama_keep_alive "$@"; fi
       ;;
     update) require_root; cmd_update "$@" ;;
     rollback) require_root; cmd_rollback "$@" ;;

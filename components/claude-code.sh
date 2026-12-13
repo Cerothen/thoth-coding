@@ -12,6 +12,12 @@ comp_claude_code_install() {
   state_set claude-code version "$version"
 }
 
+# Auto mode: behind a gateway Claude Code asks the API to review each tool call
+# (a `safeguards` request field answered with `safeguard_results`). Ollama and
+# CLIProxyAPI never answer it, so every action came back "can't check". With
+# CLAUDE_CODE_AUTO_MODE_SERVER=0 Claude Code runs its own classifier request
+# instead, through the router: claude-sonnet-* maps to the sonnet alias (cloud
+# first, Ollama as the last resort).
 claude_router_settings() {
   jq -n --arg key "$(router_key claude-code)" '{
     model: "thoth-coordinator",
@@ -23,7 +29,9 @@ claude_router_settings() {
       ANTHROPIC_DEFAULT_SONNET_MODEL: "sonnet",
       ANTHROPIC_DEFAULT_HAIKU_MODEL: "haiku",
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
-      ENABLE_TOOL_SEARCH: "true"
+      ENABLE_TOOL_SEARCH: "true",
+      CLAUDE_CODE_AUTO_MODE_SERVER: "0",
+      CLAUDE_CODE_AUTO_MODE_MODEL: "claude-sonnet-5-5"
     },
     hooks: {
       PreToolUse: [{

@@ -6,9 +6,20 @@ All user-facing changes are recorded here. Releases use `YY.MM.DDHHmm` (UTC) ver
 
 ### NEW
 
+- Choose the coordinator model: `thoth ollama model` (suggestions, smaller and larger than the default), `thoth ollama model <tag>` (pulls it, re-runs the GPU fit check, keeps the old one if it doesn't fit), `--ollama-model <tag>` at install, and a chooser on the Hub's Routing tab.
+- CLIProxyAPI card links its management web panel (`:8317/management.html`).
+
 ### IMPROVED
 
+- Usage cards show when usage was last checked and keep the last values (also across page reloads) until a refresh succeeds.
+- code-server: the Claude Code extension runs the installed `claude` (same router, sub-agents and MCP servers as the terminal), skips the claude.ai sign-in, and is enabled in every workspace (workspace trust off). VS Code's built-in Copilot and AI chat features are turned off.
+
 ### FIXED
+
+- Hub usage cards flickered away and the "Usage, last 24 h" table stayed empty: both used the same element id and overwrote each other.
+- CLIProxyAPI management panel login answered "remote management disabled" from another machine: remote management is now on when the service listens on all interfaces (the management key still guards it).
+- Claude Code auto mode said it "can't check the action": behind the router it asked the API for a safety verdict that Ollama and CLIProxyAPI never return. It now runs its own check through the router (sonnet alias, Ollama as the last resort).
+- Claude Code panel in code-server was blank when opened over plain HTTP (`crypto.randomUUID` only exists on HTTPS); a small polyfill is added to the extension's panel after each install or update.
 
 ## [26.12.131731]
 

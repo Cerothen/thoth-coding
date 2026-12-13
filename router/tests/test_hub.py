@@ -781,3 +781,30 @@ def test_models_job_passes_hub_checkboxes_and_detection_endpoint(hub, monkeypatc
         time.sleep(0.05)
     assert "args: provider models op --choose --pick m1,m2" in snap["output"]
     hub.post(f"/hub/api/jobs/{job['id']}/cancel", headers=CSRF)
+
+
+def test_hub_page_ids_are_unique():
+    # Two elements sharing an id made the usage cards and the 24 h table overwrite each other.
+    import collections
+    import re
+    html = (Path(__file__).resolve().parents[1] / "thoth_router" / "static" / "hub.html").read_text()
+    ids = collections.Counter(re.findall(r'\sid="([^"$]+)"', html))
+    assert [i for i, n in ids.items() if n > 1] == []
+
+
+def test_ollama_model_info_and_job(hub):
+    sign_in(hub)
+    (hub.paths.home / "templates" / "ollama").mkdir(parents=True, exist_ok=True)
+    (hub.paths.home / "templates" / "ollama" / "suggestions.tsv").write_text("# tag\tsize\tnote\nqwen3:4b\tsmaller\tfast\n")
+    (hub.paths.home / "versions.lock").write_text("OLLAMA_COORDINATOR_BASE=qwen3.5:9b\n")
+    info = hub.get("/hub/api/ollama/model").json()
+    assert info["model"] == "qwen3.5:9b" and info["suggestions"][0]["tag"] == "qwen3:4b"
+    assert hub.post("/hub/api/jobs", headers=CSRF, json={"action": "ollama-model", "model": "x; rm"}).status_code == 400
+    job = hub.post("/hub/api/jobs", headers=CSRF, json={"action": "ollama-model", "model": "qwen3:4b"}).json()
+    for _ in range(100):
+        snap = hub.get(f"/hub/api/jobs/{job['id']}").json()
+        if "args:" in snap["output"]:
+            break
+        time.sleep(0.05)
+    assert "args: ollama model qwen3:4b" in snap["output"]
+    hub.post(f"/hub/api/jobs/{job['id']}/cancel", headers=CSRF)

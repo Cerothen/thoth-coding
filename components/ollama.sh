@@ -99,9 +99,78 @@ ask_keep_alive() {
   state_set ollama keep_alive "$choice"
 }
 
+# ---------- coordinator base model ----------
+# versions.lock pins the default; `thoth ollama model <tag>` (or --ollama-model
+# at install) stores a choice in state that wins over it.
+# Suggestions live in templates/ollama/suggestions.tsv (shared with the Hub).
+OLLAMA_SUGGESTIONS_FILE="$THOTH_HOME/templates/ollama/suggestions.tsv"
+
+ollama_base_model() {
+  local chosen
+  chosen="$(state_get ollama base_model)"
+  printf '%s' "${chosen:-$OLLAMA_COORDINATOR_BASE}"
+}
+
+ollama_print_suggestions() {
+  local tag size note
+  echo "Suggested coordinator models (Ollama tags with tool calling):"
+  while IFS=$'\t' read -r tag size note; do
+    [[ -z "$tag" || "$tag" == \#* ]] && continue
+    printf '  %-20s %-10s %s\n' "$tag" "$size" "$note"
+  done < "$OLLAMA_SUGGESTIONS_FILE"
+  echo "Any other tag from https://ollama.com/library works if it supports tools."
+}
+
+valid_ollama_tag() { [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9._/:-]{0,127}$ ]]; }
+
+# `thoth ollama model [tag]`: shows or changes the coordinator's base model.
+# The new model is pulled and fit-checked first; if it can't run on the GPU
+# the previous model comes back.
+cmd_ollama_model() {
+  local model="${1:-}" previous
+  if [[ -z "$model" ]]; then
+    echo "Coordinator base model: $(ollama_base_model) (served as $COORDINATOR_MODEL; context $(state_get ollama context))"
+    ollama_print_suggestions
+    echo "Change it with: thoth ollama model <tag>"
+    return 0
+  fi
+  valid_ollama_tag "$model" || die "'$model' is not an Ollama model tag" "e.g. qwen3.5:9b"
+  previous="$(ollama_base_model)"
+  if [[ -z "$(state_get ollama context)" ]]; then
+    state_set ollama base_model "$model"
+    log_ok "coordinator model set to $model; it is pulled when Ollama is installed"
+    return 0
+  fi
+  log_info "pulling $model"
+  ollama pull "$model" || die "could not pull $model" "check the tag at https://ollama.com/library"
+  state_set ollama base_model "$model"
+  state_set ollama context ""
+  # A subshell, so a failed fit check (die) comes back here to restore the old model.
+  if ! ( comp_ollama_configure ); then
+    log_warn "$model does not run on this GPU; restoring $previous"
+    state_set ollama base_model "$previous"
+    state_set ollama context ""
+    comp_ollama_configure
+    die "$model did not fit; the coordinator is back on $previous" "pick a smaller model: thoth ollama model"
+  fi
+  log_ok "coordinator now runs $model ($(state_get ollama context)); Claude Code and Open WebUI pick it up on the next request"
+}
+
+# Interactive installs ask once; unattended installs use --ollama-model or the default.
+ask_ollama_model() {
+  [[ -n "$(state_get ollama base_model)" || -n "$(state_get ollama context)" ]] && return 0
+  [[ "${THOTH_UNATTENDED:-0}" == "1" || ! -t 0 ]] && return 0
+  local answer
+  ollama_print_suggestions
+  read -r -p "Coordinator model [$OLLAMA_COORDINATOR_BASE]: " answer
+  answer="${answer:-$OLLAMA_COORDINATOR_BASE}"
+  valid_ollama_tag "$answer" || { log_warn "'$answer' is not a model tag; using $OLLAMA_COORDINATOR_BASE"; answer="$OLLAMA_COORDINATOR_BASE"; }
+  state_set ollama base_model "$answer"
+}
+
 ollama_build_coordinator() {
   local ctx="$1" modelfile="$THOTH_ETC/ollama/Modelfile.coordinator"
-  OLLAMA_COORDINATOR_BASE="$OLLAMA_COORDINATOR_BASE" OLLAMA_CTX="$ctx" \
+  OLLAMA_COORDINATOR_BASE="$(ollama_base_model)" OLLAMA_CTX="$ctx" \
     render_template "$THOTH_HOME/templates/ollama/Modelfile.coordinator" "$modelfile" \
     OLLAMA_COORDINATOR_BASE OLLAMA_CTX
   run_step ollama create "$COORDINATOR_MODEL" -f "$modelfile"
@@ -118,6 +187,7 @@ ollama_warm_and_measure() {
 comp_ollama_configure() {
   run_step mkdir -p "$THOTH_ETC/ollama"
   ask_keep_alive
+  ask_ollama_model
   # Also covers --skip-preflight: a foreign Ollama would hold port 11434.
   preflight_release_ollama
   if ollama_resume_fit; then
@@ -128,8 +198,8 @@ comp_ollama_configure() {
   is_dry_run && return 0
   wait_for_http "$OLLAMA_URL/api/version" 60 || die "ollama did not start" "journalctl -u thoth-ollama -n 50"
 
-  log_info "pulling $OLLAMA_COORDINATOR_BASE (first run downloads several GB)"
-  ollama pull "$OLLAMA_COORDINATOR_BASE"
+  log_info "pulling $(ollama_base_model) (first run downloads several GB)"
+  ollama pull "$(ollama_base_model)" || die "could not pull $(ollama_base_model)" "check the tag, or pick another: thoth ollama model"
 
   if [[ "${THOTH_NO_GPU:-0}" == "1" ]]; then
     ollama_build_coordinator 32768
@@ -154,7 +224,7 @@ comp_ollama_configure() {
     log_warn "spilled to CPU at ${ctx}/${kv}; trying a smaller fit"
   done
   die "the coordinator does not fit on the GPU even at 32K context" \
-    "free VRAM, or set OLLAMA_COORDINATOR_BASE to a smaller model in versions.lock"
+    "free VRAM, or pick a smaller model: thoth ollama model"
 }
 
 # Re-runs keep the context size an earlier run proved to fit, instead of

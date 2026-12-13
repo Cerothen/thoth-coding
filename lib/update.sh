@@ -278,7 +278,7 @@ apply_update() {
 update_models() {
   load_versions
   load_components
-  log_info "re-pulling $OLLAMA_COORDINATOR_BASE and re-running the context fit check"
+  log_info "re-pulling $(ollama_base_model) and re-running the context fit check"
   comp_ollama_configure
   comp_ollama_verify || die "the coordinator failed after the model update"
   log_ok "coordinator model refreshed ($(state_get ollama context))"

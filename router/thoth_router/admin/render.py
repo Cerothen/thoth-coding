@@ -55,7 +55,11 @@ def build_cliproxy_config(paths: Paths, providers: list[Provider], catalog: dict
         "server": {"host": host, "port": 8317},
         "access": {"api-keys": [secrets.get("CLIPROXY_CLIENT_KEY", "")]},
         "oauth": {"auth-dir": str(paths.cliproxy_auth_dir)},
-        "management": {"allow-remote": False, "secret-key": secrets.get("CLIPROXY_MANAGEMENT_KEY", "")},
+        # The management web panel (/management.html) refuses other machines unless
+        # allow-remote is on, so it follows the service's own loopback/all-interfaces
+        # choice (thoth expose cliproxyapi all). The secret key still guards it.
+        "management": {"allow-remote": host not in ("127.0.0.1", "localhost"),
+                       "secret-key": secrets.get("CLIPROXY_MANAGEMENT_KEY", "")},
         # Subscriptions drain before prepaid and metered keys.
         "routing": {"strategy": "fill-first"},
         "quota-exceeded": {"switch-project": True, "switch-preview-model": True},
@@ -203,7 +207,10 @@ SERVICES = [
      "bind": "127.0.0.1", "purpose": "Single gateway to every cloud provider and subscription.",
      "unit": "thoth-cliproxyapi", "login": "Client key (router only); OAuth per provider",
      "credential_path": "/var/lib/thoth/cliproxyapi/auth", "config": "/etc/thoth/cliproxyapi/config.yaml",
-     "probe": "http://127.0.0.1:8317/", "docs": "https://help.router-for.me"},
+     "probe": "http://127.0.0.1:8317/", "docs": "https://help.router-for.me",
+     # Its management web panel; it signs in with CLIPROXY_MANAGEMENT_KEY (Keys / service details).
+     "links": [{"label": "Management panel", "path": "/management.html",
+                "note": "Sign in with the management key (CLIPROXY_MANAGEMENT_KEY in this card's details)."}]},
     {"name": "gemini-fastapi", "component": "gemini-fastapi", "title": "Gemini-FastAPI", "port": 8000,
      "public": False, "bind": "127.0.0.1", "purpose": "Gemini Web (Plus) on browser cookies, behind CLIProxyAPI.",
      "unit": "thoth-gemini-fastapi", "login": "Browser cookies: thoth provider add gemini-web",

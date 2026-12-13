@@ -1,0 +1,9 @@
+# Coordinator model suggestions for a 12 GB card (RTX 3060) at Claude Code's
+# 64K context. All support tool calling. Read by `thoth ollama model` and the Hub.
+# tag	size	note
+qwen3:4b	smaller	about 2.6 GB; fastest, leaves room for a 64K q8 cache; weaker at planning
+gemma4:e4b	smaller	about 3 GB; quick, good at following tool formats
+qwen3.5:9b	default	about 6.6 GB; the pinned default, good balance on 12 GB
+mimo-v2.6:9b	same size	about 6.6-8.7 GB; strong agentic coder for 12-16 GB cards
+devstral-small-2	larger	about 15 GB; needs 16-24 GB VRAM or spills to CPU (slow)
+qwen3.8:27b	larger	about 18 GB; needs a 24 GB card for 64K context

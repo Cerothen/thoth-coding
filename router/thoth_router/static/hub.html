@@ -138,6 +138,7 @@
   <h3 style="margin-top:22px">Usage <button class="btn" id="usage-refresh">Refresh</button></h3>
   <p class="muted">Read from this machine only: subscription limits come from the headers of your own recent requests,
     costs from the router's token count and the prices you set. Nothing here contacts a provider.</p>
+  <p class="muted" id="usage-checked"></p>
   <div class="grid" id="usage"><p class="muted">loading…</p></div>
   </section>
 
@@ -149,12 +150,13 @@
   <section class="tab" data-tab="routing">
   <h2>Models and routing</h2>
   <p class="muted" id="gpu"></p>
+  <div class="card" id="ollama-model"><h3>Coordinator model (Ollama)</h3><p class="muted">loading…</p></div>
   <table><thead><tr><th>Alias</th><th>Target chain (first answer wins)</th><th>Purpose</th></tr></thead>
   <tbody id="aliases"></tbody></table>
 
   <h2>Usage, last 24 h</h2>
   <table><thead><tr><th>Alias</th><th>Provider</th><th>Requests</th><th>Tokens in / out</th><th>Errors</th><th>Avg latency</th><th>Escalations</th></tr></thead>
-  <tbody id="usage"></tbody></table>
+  <tbody id="usage-24h"></tbody></table>
   </section>
 
   <section class="tab" data-tab="agents">
@@ -1138,6 +1140,9 @@ function render(d) {
       <div class="muted">${esc(s.purpose)}</div>
       <dl>
         ${url ? `<dt>Open</dt><dd><a href="${esc(url)}" target="_blank" rel="noopener">${esc(url)}</a></dd>` : s.port ? `<dt>Address</dt><dd>${code(s.bind + ":" + s.port)} (local only)</dd>` : ""}
+        ${(s.links || []).map(l => s.public
+          ? `<dt>${esc(l.label)}</dt><dd><a href="http://${esc(host)}:${s.port}${esc(l.path)}" target="_blank" rel="noopener">http://${esc(host)}:${s.port}${esc(l.path)}</a><div class="muted" style="font-size:12px">${esc(l.note || "")}</div></dd>`
+          : `<dt>${esc(l.label)}</dt><dd>${code(s.bind + ":" + s.port + l.path)} <span class="muted">(local only: switch this service to all interfaces to open it)</span></dd>`).join("")}
         <dt>Version</dt><dd>${esc(d.versions[s.component] || "n/a")}</dd>
         <dt>Login</dt><dd>${esc(s.login)}</dd>
       </dl>
@@ -1157,7 +1162,7 @@ function render(d) {
           ${a.escalate_to ? `<div class="muted">escalates to ${esc(a.escalate_to)} after 2 identical tool failures</div>` : ""}</td>
       <td class="muted">${esc(a.description)}</td></tr>`).join("");
 
-  document.getElementById("usage").innerHTML = d.usage.rows.map(r => `<tr>
+  document.getElementById("usage-24h").innerHTML = d.usage.rows.map(r => `<tr>
       <td>${esc(r.alias)}</td><td>${esc(r.provider)}</td><td>${r.requests}</td>
       <td>${r.input_tokens} / ${r.output_tokens}</td><td>${r.errors}</td><td>${r.avg_latency_ms} ms</td><td>${r.escalations}</td></tr>`).join("") ||
     `<tr><td colspan="7" class="muted">No requests yet.</td></tr>`;
@@ -1227,10 +1232,31 @@ function ago(iso) {
   return minutes < 60 ? `${minutes} min ago` : minutes < 2880 ? `${Math.round(minutes / 60)} h ago` : `${Math.round(minutes / 1440)} days ago`;
 }
 function money(value) { return "$" + Number(value).toFixed(2); }
+// The last answer is kept (also across reloads) and stays on screen until a
+// newer one arrives, so the cards never blank out while being read.
+let usageCheckedAt = null;
+try { ({providers: usageState, checked_at: usageCheckedAt} = JSON.parse(localStorage.getItem("thoth-usage") || "{}")); } catch (e) { usageState = null; }
+function showUsageChecked(error = "") {
+  const line = document.getElementById("usage-checked");
+  line.innerHTML = (usageCheckedAt ? `Last checked ${new Date(usageCheckedAt).toLocaleString()} (${ago(usageCheckedAt) || "just now"}).` : "Not checked yet.") +
+    (error ? ` <span class="err">Refresh failed: ${esc(error)}; showing the last values.</span>` : "");
+}
 async function loadUsage() {
   const grid = document.getElementById("usage");
-  try { usageState = (await api("usage")).providers; }
-  catch (e) { grid.innerHTML = `<p class="err">${esc(e.message)}</p>`; return; }
+  if (usageState) renderUsage(grid);
+  try {
+    usageState = (await api("usage")).providers;
+    usageCheckedAt = new Date().toISOString();
+    localStorage.setItem("thoth-usage", JSON.stringify({providers: usageState, checked_at: usageCheckedAt}));
+  } catch (e) {
+    if (!usageState) grid.innerHTML = `<p class="err">${esc(e.message)}</p>`;
+    showUsageChecked(e.message);
+    return;
+  }
+  renderUsage(grid);
+}
+function renderUsage(grid) {
+  showUsageChecked();
   grid.innerHTML = usageState.map(u => {
     const parts = [];
     for (const w of u.windows || []) {
@@ -1252,8 +1278,37 @@ async function loadUsage() {
 }
 document.getElementById("usage-refresh").onclick = loadUsage;
 
-const TAB_LOADERS = {agents: () => agentState || loadAgents(), mcp: () => mcpState || loadMcp(),
-                     providers: () => usageState || loadUsage()};
+// ---------- coordinator model ----------
+let ollamaModelState = null;
+async function loadOllamaModel() {
+  const box = document.getElementById("ollama-model");
+  try { ollamaModelState = await api("ollama/model"); }
+  catch (e) { box.innerHTML = `<h3>Coordinator model (Ollama)</h3><p class="err">${esc(e.message)}</p>`; return; }
+  const d = ollamaModelState;
+  box.innerHTML = `<h3>Coordinator model (Ollama)</h3>
+    <p>Now: ${code(d.model)}${d.model === d.default ? ' <span class="muted">(default)</span>' : ""}
+      <span class="muted">${d.context ? `· context ${esc(d.context)}` : ""}</span></p>
+    <table><thead><tr><th></th><th>Model</th><th>Size</th><th>Notes</th></tr></thead><tbody>
+    ${d.suggestions.map(m => `<tr><td><input type="radio" name="om" value="${esc(m.tag)}" ${m.tag === d.model ? "checked" : ""}></td>
+      <td>${code(m.tag)}</td><td>${esc(m.size)}</td><td class="muted">${esc(m.note)}</td></tr>`).join("")}
+    <tr><td><input type="radio" name="om" value="" id="om-other-radio" ${d.suggestions.some(m => m.tag === d.model) ? "" : "checked"}></td>
+      <td colspan="3"><input id="om-other" placeholder="other Ollama tag with tool support" value="${d.suggestions.some(m => m.tag === d.model) ? "" : esc(d.model)}"></td></tr>
+    </tbody></table>
+    <p class="muted">Changing it pulls the model and re-runs the GPU fit check (a few minutes). If it doesn't fit, the current model stays.</p>
+    <div class="actions"><button class="btn primary" id="om-apply">Use this model</button></div>`;
+  box.querySelector("#om-other").oninput = () => { box.querySelector("#om-other-radio").checked = true; };
+  box.querySelector("#om-apply").onclick = async () => {
+    const picked = box.querySelector('input[name="om"]:checked');
+    const model = (picked && picked.value) || box.querySelector("#om-other").value.trim();
+    if (!model || model === d.model) { alert("Pick a different model first."); return; }
+    if (!confirm(`Switch the coordinator to ${model}? Claude Code and Open WebUI pause while it loads.`)) return;
+    try { showJob(await api("jobs", {method: "POST", body: {action: "ollama-model", model}}), () => loadOllamaModel()); }
+    catch (e) { alert(e.message); }
+  };
+}
+
+const TAB_LOADERS = {routing: () => ollamaModelState || loadOllamaModel(), agents: () => agentState || loadAgents(), mcp: () => mcpState || loadMcp(),
+                     providers: () => usageCheckedAt && Date.now() - new Date(usageCheckedAt).getTime() < 300000 ? renderUsage(document.getElementById("usage")) : loadUsage()};
 function showTab(name) {
   const tabs = [...document.querySelectorAll("section.tab")].map(t => t.dataset.tab);
   if (!tabs.includes(name)) name = "overview";

@@ -86,6 +86,15 @@ The installer tries 64K context with a q8_0 KV cache and keeps it only if
 `ollama ps` shows 100% GPU, then falls back to 48K, q4_0 KV, and finally 32K.
 `thoth doctor` shows the result; `thoth update --models` re-runs the check.
 
+## Choosing the coordinator model
+
+`thoth ollama model` lists suggestions (smaller and larger than the default,
+from `templates/ollama/suggestions.tsv`) and shows the current model;
+`thoth ollama model <tag>` pulls another Ollama tag, re-runs the GPU fit check
+and switches to it, or keeps the old model if the new one doesn't fit. Pick one
+at install with `--ollama-model <tag>`, or in the Hub under Routing. The model
+needs tool calling.
+
 ## Keeping the model loaded
 
 The coordinator unloads from VRAM 30 minutes after its last request; the next
