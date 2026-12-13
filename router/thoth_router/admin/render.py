@@ -252,6 +252,13 @@ def build_services(components: dict[str, Any], bind: str, dev_user: str, gemini_
             card["public"] = card["bind"] != "127.0.0.1"
         else:
             card.setdefault("bind", bind)
+        if svc["name"] == "code-server" and (components.get("code-server") or {}).get("tls") != "off":
+            # Self-signed HTTPS by default (thoth code-server tls on|off).
+            card["scheme"] = "https"
+            card["probe"] = card["probe"].replace("http://", "https://")
+            card["links"] = [{"label": "Certificate", "hub": "code-server/cert",
+                              "note": "Self-signed. Import it as a trusted certificate on each device "
+                                      "(or accept the browser warning) so the Claude Code panel can load."}]
         if svc["name"] == "gemini-fastapi" and not gemini_active:
             card["probe"] = ""
             card["purpose"] += " Idle until a gemini-web provider is added."

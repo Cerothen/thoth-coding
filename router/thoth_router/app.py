@@ -134,7 +134,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 async def _probe(http: httpx.AsyncClient, url: str) -> dict[str, Any]:
     started = time.monotonic()
     try:
-        response = await http.get(url, timeout=3)
+        if url.startswith("https://127.0.0.1"):
+            # A local service on its own self-signed certificate (code-server):
+            # this checks that it answers, not who it is.
+            async with httpx.AsyncClient(verify=False, timeout=3) as local:
+                response = await local.get(url)
+        else:
+            response = await http.get(url, timeout=3)
         return {"ok": response.status_code < 500, "status": response.status_code,
                 "latency_ms": int((time.monotonic() - started) * 1000)}
     except httpx.HTTPError as exc:

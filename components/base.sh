@@ -12,7 +12,7 @@ comp_base_install() {
       -o Dpkg::Options::=--force-confold upgrade
   fi
   ensure_apt_pkgs ca-certificates curl jq git tar xz-utils zstd unzip sqlite3 \
-    tmux iproute2 build-essential python3 gnupg lsof procps
+    tmux iproute2 build-essential python3 gnupg lsof procps openssl
   run_step mkdir -p "$THOTH_PREFIX" "$THOTH_ETC/env" "$THOTH_ETC/credentials" "$THOTH_VAR" "$THOTH_LOG_DIR"
   run_step chmod 700 "$THOTH_ETC/credentials" "$THOTH_ETC/env"
   run_step getent group thoth >/dev/null || run_step groupadd --system thoth

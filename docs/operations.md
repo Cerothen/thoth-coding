@@ -74,6 +74,20 @@ Hub's "Watch the browser" button relays it (view-only by default).
 Root terminal (xterm.js) in the Hub: off by default, `thoth hub terminal on`.
 Settings live in `/etc/thoth/hub.yaml`; `thoth hub show` prints them.
 
+## code-server over HTTPS
+
+code-server serves `https://<this machine>:8080` with a self-signed
+certificate (`/etc/thoth/code-server/tls.crt`) listing the LXC's hostname and
+IPv4 addresses. VS Code's webviews, including the Claude Code panel, need a
+secure context, and browsers only allow service workers on a trusted
+certificate: download it from the Hub's code-server card and import it as a
+trusted root on each device (or accept the warning, which may leave some
+panels blank). `thoth code-server tls renew` makes a new one,
+`thoth code-server tls off` goes back to plain HTTP. Behind a reverse proxy,
+either point it at `https://<lxc>:8080` and skip upstream verification (for
+example Caddy `tls_insecure_skip_verify`, nginx `proxy_ssl_verify off`, which
+is the default), or turn TLS off and proxy to `http://`.
+
 ## Thoth MCP server
 
 Claude Code gets an MCP server named `thoth` (`http://127.0.0.1:4000/mcp`,

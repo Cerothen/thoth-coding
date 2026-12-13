@@ -853,3 +853,21 @@ def test_thoth_mcp_server_follows_hub_access(hub, monkeypatch):
     assert "thoth_provider_update" in names and "thoth_usage" not in names
     done = rpc("tools/call", {"name": "thoth_provider_update", "arguments": {"name": "op", "tier": 1}}).json()["result"]
     assert not done.get("isError") and ran == [["provider", "set", "op", "--tier", "1"]]
+
+
+def test_code_server_certificate_download(hub):
+    sign_in(hub)
+    assert hub.get("/hub/api/code-server/cert").status_code == 404
+    (hub.paths.etc / "code-server").mkdir()
+    (hub.paths.etc / "code-server" / "tls.crt").write_text("-----BEGIN CERTIFICATE-----\nAAA\n-----END CERTIFICATE-----\n")
+    response = hub.get("/hub/api/code-server/cert")
+    assert response.status_code == 200 and "BEGIN CERTIFICATE" in response.text
+    assert "thoth-code-server.crt" in response.headers["content-disposition"]
+
+
+def test_code_server_card_is_https_unless_turned_off():
+    from thoth_router.admin import render
+    on = render.build_services({"code-server": {"version": "4"}}, "0.0.0.0", "coder", False)[0]
+    assert on["scheme"] == "https" and on["probe"].startswith("https://") and on["links"][0]["hub"] == "code-server/cert"
+    off = render.build_services({"code-server": {"version": "4", "tls": "off"}}, "0.0.0.0", "coder", False)[0]
+    assert "scheme" not in off and off["probe"].startswith("http://")

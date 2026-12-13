@@ -46,6 +46,7 @@ Install and health
   status                     versions and service states
   ollama keep-alive [5m|15m|30m|60m|forever]   how long the model stays in VRAM
   ollama model [tag]                            show suggestions / change the coordinator model
+  code-server tls [on|off|renew]                HTTPS with a self-signed certificate (default on)
   logs <service>             follow a service's journal
   restart <service>          restart one service
 
@@ -334,6 +335,14 @@ main() {
       load_versions
       load_components
       if [[ "$sub" == "model" ]]; then cmd_ollama_model "$@"; else cmd_ollama_keep_alive "$@"; fi
+      ;;
+    code-server)
+      [[ "${1:-}" == "tls" ]] || die "usage: thoth code-server tls [on|off|renew]"
+      shift
+      [[ $# -gt 0 ]] && require_root
+      load_versions
+      load_components
+      cmd_code_server_tls "$@"
       ;;
     update) require_root; cmd_update "$@" ;;
     rollback) require_root; cmd_rollback "$@" ;;

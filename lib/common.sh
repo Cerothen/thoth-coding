@@ -405,7 +405,8 @@ enable_and_restart() {
 wait_for_http() {
   local url="$1" timeout="${2:-60}" waited=0
   is_dry_run && return 0
-  until curl -fs -o /dev/null --max-time 3 "$url"; do
+  # -k: local health checks only; code-server's certificate is self-signed.
+  until curl -fsk -o /dev/null --max-time 3 "$url"; do
     if [[ $waited -ge $timeout ]]; then
       return 1
     fi

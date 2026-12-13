@@ -226,7 +226,8 @@ def install(app: FastAPI, settings: Settings, authenticate=None) -> None:
             response = await agent.request(request.method, "/" + path, request, await request.body())
         except AgentUnavailable as exc:
             raise HTTPException(status_code=503, detail="thoth-hub-agent is not running") from exc
-        return Response(response.content, status_code=response.status_code,
+        passed = {k: v for k, v in response.headers.items() if k.lower() == "content-disposition"}
+        return Response(response.content, status_code=response.status_code, headers=passed,
                         media_type=response.headers.get("content-type", "application/json"))
 
     async def _stream(path: str, request: Request):

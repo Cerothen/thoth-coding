@@ -1144,7 +1144,8 @@ function render(d) {
 
   document.getElementById("services").innerHTML = d.services.map(s => {
     const h = s.health, state = !s.probe ? "disabled" : h && h.ok ? "ok" : "down";
-    const url = s.port && s.public ? `http://${host}:${s.port}${s.path || "/"}` : null;
+    const scheme = s.scheme || "http";
+    const url = s.port && s.public ? `${scheme}://${host}:${s.port}${s.path || "/"}` : null;
     const controllable = s.unit && s.unit.startsWith("thoth-");
     return `<div class="card">
       <button class="info" title="Commands" aria-label="Commands for ${esc(s.title)}" data-info="${esc(s.name)}">i</button>
@@ -1152,8 +1153,10 @@ function render(d) {
       <div class="muted">${esc(s.purpose)}</div>
       <dl>
         ${url ? `<dt>Open</dt><dd><a href="${esc(url)}" target="_blank" rel="noopener">${esc(url)}</a></dd>` : s.port ? `<dt>Address</dt><dd>${code(s.bind + ":" + s.port)} (local only)</dd>` : ""}
-        ${(s.links || []).map(l => s.public
-          ? `<dt>${esc(l.label)}</dt><dd><a href="http://${esc(host)}:${s.port}${esc(l.path)}" target="_blank" rel="noopener">http://${esc(host)}:${s.port}${esc(l.path)}</a><div class="muted" style="font-size:12px">${esc(l.note || "")}</div></dd>`
+        ${(s.links || []).map(l => l.hub
+          ? `<dt>${esc(l.label)}</dt><dd><a href="hub/api/${esc(l.hub)}" download="thoth-code-server.crt">Download</a><div class="muted" style="font-size:12px">${esc(l.note || "")}</div></dd>`
+          : s.public
+          ? `<dt>${esc(l.label)}</dt><dd><a href="${scheme}://${esc(host)}:${s.port}${esc(l.path)}" target="_blank" rel="noopener">${scheme}://${esc(host)}:${s.port}${esc(l.path)}</a><div class="muted" style="font-size:12px">${esc(l.note || "")}</div></dd>`
           : `<dt>${esc(l.label)}</dt><dd>${code(s.bind + ":" + s.port + l.path)} <span class="muted">(local only: switch this service to all interfaces to open it)</span></dd>`).join("")}
         <dt>Version</dt><dd>${esc(d.versions[s.component] || "n/a")}</dd>
         <dt>Login</dt><dd>${esc(s.login)}</dd>
@@ -1426,7 +1429,7 @@ function renderOverview() {
       <button class="btn" data-goto="${tab}">Open tab</button></div>`).join("") ||
     `<p class="muted"><span class="dot ok"></span> Nothing needs attention.</p>`;
   document.getElementById("quick-links").innerHTML = d.services.filter(s => s.port && s.public).map(s =>
-    `<a class="btn" href="http://${esc(host)}:${s.port}${esc(s.path || "/")}" target="_blank" rel="noopener">${esc(s.title)}</a>`).join("");
+    `<a class="btn" href="${s.scheme || "http"}://${esc(host)}:${s.port}${esc(s.path || "/")}" target="_blank" rel="noopener">${esc(s.title)}</a>`).join("");
 
   setBadge("services", down.length);
   setBadge("providers", badProviders.length);
