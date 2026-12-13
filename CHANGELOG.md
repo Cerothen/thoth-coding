@@ -8,6 +8,12 @@ All user-facing changes are recorded here. Releases use `YY.MM.DDHHmm` (UTC) ver
 
 ### IMPROVED
 
+### FIXED
+
+## [26.12.131534]
+
+### IMPROVED
+
 - CI loads Gemini-FastAPI the way its service does (its user, working directory and rendered settings) on every distro, and checks its restart limit is installed.
 
 ### FIXED
