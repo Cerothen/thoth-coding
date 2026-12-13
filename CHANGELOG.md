@@ -6,6 +6,14 @@ All user-facing changes are recorded here. Releases use `YY.MM.DDHHmm` (UTC) ver
 
 ### NEW
 
+### IMPROVED
+
+### FIXED
+
+## [26.12.131715]
+
+### NEW
+
 - Hub usage cards on the Providers tab: Claude's 5-hour and weekly windows and ChatGPT's short and weekly windows (percent left, reset time), Codex credits, metered cost this month and in 24 h, and an estimated prepaid balance. Everything is read on this machine: limits come from the rate-limit headers of your own recent requests (kept by CLIProxyAPI), costs from the router's token count.
 - `thoth provider set <name> --price-in X --price-out Y` (USD per 1M tokens) and `--prepaid Z` for metered and prepaid accounts.
 
