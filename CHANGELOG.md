@@ -9,7 +9,7 @@ All user-facing changes are recorded here. Releases use `YY.MM.DDHHmm` (UTC) ver
 ### IMPROVED
 
 ### FIXED
-- Re-running the installer no longer fails pre-flight when Ollama is already running: an existing `ollama.service` , hand-started `ollama serve` or leftover llama-server runner is stopped (and the upstream service disabled) so thoth-ollama can take the GPU and port 11434.
+- Re-running the installer no longer fails pre-flight when Ollama is already running: an existing `ollama.service`, a hand-started `ollama serve` or leftover llama-server runner is stopped (and the upstream service disabled) so thoth-ollama can take the GPU and port 11434.
 
 ## [26.12.130400]
 
