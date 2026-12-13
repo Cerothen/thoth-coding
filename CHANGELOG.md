@@ -6,6 +6,14 @@ All user-facing changes are recorded here. Releases use `YY.MM.DDHHmm` (UTC) ver
 
 ### NEW
 
+### IMPROVED
+
+### FIXED
+
+## [26.12.132242]
+
+### NEW
+
 - Every Claude Code MCP server is also in Open WebUI, kept in sync automatically: stdio and SSE servers through a new mcpo bridge (`thoth-mcpo`, loopback, keyed), HTTP servers natively. `thoth mcp sync` runs it by hand; the Hub's MCP tab shows how each server reaches Open WebUI. Existing hosts: `thoth install --components mcpo`.
 
 ### IMPROVED
