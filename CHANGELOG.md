@@ -5,6 +5,14 @@ All user-facing changes are recorded here. Releases use `YY.MM.DDHHmm` (UTC) ver
 ## [Unreleased]
 
 ### NEW
+
+### IMPROVED
+
+### FIXED
+
+## [26.12.130714]
+
+### NEW
 - `thoth provider add` detects which models the provider serves and lets you pick (plan models preselected; unattended runs take the preselection). Router aliases move to the closest chosen model.
 - `thoth provider models <name> --choose` to re-detect and re-pick, and `thoth provider set <name> --offer alias=model` to point one alias.
 - Thoth Hub sign-in: system password through PAM (`root` by default) or a trusted reverse proxy's forward_auth user/group header. Configure with `thoth hub login-users|forward-auth|show`.
