@@ -8,6 +8,12 @@ All user-facing changes are recorded here. Releases use `YY.MM.DDHHmm` (UTC) ver
 
 ### IMPROVED
 
+### FIXED
+
+## [26.12.131508]
+
+### IMPROVED
+
 - Gemini Web now signs in with the whole Cookie header of a signed-in gemini.google.com request (pasted, or a file holding the header or a browser cookie export), because Google no longer accepts `__Secure-1PSID` and `__Secure-1PSIDTS` alone. Cookies saved the old way are flagged with a `thoth provider reauth` hint.
 - Gemini-FastAPI is pinned to a tested commit instead of following `main`, so upstream config changes can no longer break an install or update.
 - Disabling a provider warns about aliases left without a target instead of refusing; enabling it again restores them.
