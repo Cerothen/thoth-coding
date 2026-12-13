@@ -18,6 +18,7 @@ from typing import Any
 
 from ..admin.paths import Paths, read_env_file
 from . import logscan, services
+from .. import geministatus
 
 REDACTED = "[REDACTED]"
 _GENERIC_SECRETS = [
@@ -216,7 +217,7 @@ def build_report(paths: Paths, failed_jobs: list[dict[str, Any]], attached_logs:
         creds = json.loads(_file(paths.hub_dir / "credentials.json", 200000))
     except ValueError:
         creds = {}
-    rows = creds.get("providers") or []
+    rows = geministatus.overlay(creds.get("providers") or [])
     for row in rows:
         add(f"- {row.get('name')} ({row.get('type')}, tier {row.get('tier')}): {row.get('state')}"
             + (f"; last error: {row.get('last_error')}" if row.get("last_error") else ""))

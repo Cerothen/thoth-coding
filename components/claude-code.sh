@@ -121,7 +121,7 @@ claude_install_mcp_baseline() {
     "context7 -- npx -y @upstash/context7-mcp"
     "$playwright"
     "chrome-devtools -- npx -y chrome-devtools-mcp@latest --headless --isolated"
-    "serena -- uvx --from git+https://github.com/oraios/serena serena start-mcp-server --context ide-assistant"
+    "serena -- uvx --from git+https://github.com/oraios/serena serena start-mcp-server --context claude-code"
   )
   # Bump when the baseline changes: servers thoth added earlier are re-added.
   local baseline_rev=3 refresh=0
@@ -143,6 +143,26 @@ claude_install_mcp_baseline() {
   done
   claude_install_thoth_mcp "$claude_bin" "$refresh"
   state_set claude-code mcp_baseline "$baseline_rev"
+  claude_migrate_mcp_args
+}
+
+# Serena renamed its 'ide-assistant' context to 'claude-code' and warns on
+# every start; update servers added before thoth switched (baseline or preset).
+claude_migrate_mcp_args() {
+  local config
+  config="$(user_home "$DEV_USER")/.claude.json"
+  is_dry_run && return 0
+  [[ -f "$config" ]] || return 0
+  local filter='(.mcpServers // {}) | [.[] | (.args // []) | join(" ") | select(test("--context ide-assistant"))] | length > 0'
+  jq -e "$filter" "$config" >/dev/null 2>&1 || return 0
+  local tmp="$config.thoth-tmp"
+  jq '.mcpServers |= with_entries(if (.value.args | type) == "array"
+        then .value.args |= map(if . == "ide-assistant" then "claude-code" else . end) else . end)' \
+    "$config" > "$tmp" || { rm -f "$tmp"; return 0; }
+  chown --reference="$config" "$tmp"
+  chmod --reference="$config" "$tmp"
+  mv -f "$tmp" "$config"
+  log_info "[claude-code] Serena now uses its 'claude-code' context"
 }
 
 # The thoth MCP server (router /mcp): facts about this install for Claude Code.

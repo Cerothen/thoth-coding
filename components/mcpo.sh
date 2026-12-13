@@ -39,7 +39,7 @@ MCPO_CONFIG=$THOTH_ETC/mcpo/config.json
 PATH=$(user_home "$DEV_USER")/.local/bin:/usr/local/bin:/usr/bin:/bin" 600 || true
 
   DEV_USER="$DEV_USER" MCPO_PYTHON="$(current_link mcpo)/venv/bin/python" \
-    MCPO_LAUNCHER="$THOTH_HOME/templates/mcpo/launch.py" \
+    MCPO_LAUNCHER="$(stable_thoth_home)/templates/mcpo/launch.py" \
     install_unit thoth-mcpo.service DEV_USER MCPO_PYTHON MCPO_LAUNCHER
   install_unit thoth-mcp-sync.service
   DEV_HOME="$(user_home "$DEV_USER")" install_unit thoth-mcp-sync.path DEV_HOME

@@ -8,7 +8,15 @@ All user-facing changes are recorded here. Releases use `YY.MM.DDHHmm` (UTC) ver
 
 ### IMPROVED
 
+- The Hub warns when Ollama runs the model on the CPU although a GPU is present, with a Restart button.
+
 ### FIXED
+
+- After a reboot Ollama could start before the GPU was ready and stay on the CPU: it now waits up to 90 s for `nvidia-smi` and `/dev/nvidia-uvm` first.
+- Open WebUI no longer logs read-only file system errors at start: its static files go to `/var/lib/thoth/open-webui/static`.
+- Gemini-FastAPI no longer crash-loops (and ends up failed) when Google refuses its cookies: it stays up, and the provider shows as failing with a `thoth provider reauth` hint in the Hub, `thoth provider test` and debug reports instead of "ok".
+- Serena uses its `claude-code` context instead of the deprecated `ide-assistant` (existing servers are updated).
+- CloudCLI no longer logs a missing `.env` error at every start.
 
 ## [26.12.132242]
 

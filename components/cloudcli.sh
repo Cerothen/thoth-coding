@@ -28,6 +28,11 @@ cloudcli_bin() {
 }
 
 comp_cloudcli_configure() {
+  # CloudCLI reads an optional .env next to its code and logs an error when
+  # there is none; its settings come from the unit's environment instead.
+  local dotenv
+  dotenv="$(current_link cloudcli)/node_modules/@cloudcli-ai/cloudcli/.env"
+  [[ -d "$(dirname "$dotenv")" && ! -e "$dotenv" ]] && run_step touch "$dotenv"
   write_if_changed "$THOTH_ETC/env/cloudcli.env" "SERVER_PORT=3001
 PORT=3001
 HOST=$(service_bind cloudcli "$BIND_ADDR")

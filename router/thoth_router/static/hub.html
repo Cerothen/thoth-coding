@@ -1531,6 +1531,10 @@ function renderOverview() {
     ...badProviders.map(p => [`Provider ${esc(p.name)} is ${esc(p.state)}${p.last_error ? `: <span class="muted">${esc(p.last_error.slice(0, 160))}</span>` : ""}`,
                               "providers", `<button class="btn" data-provider="${esc(p.name)}" data-job="reauth">Re-auth</button>`]),
     ...noTarget.map(a => [`Alias ${code(a.name)} has no target`, "providers", ""]),
+    // Ollama falls back to the CPU when it started before the GPU was ready (after a reboot).
+    ...(d.health.gpu && (d.health.ollama_loaded || []).some(m => m.gpu_pct === 0)
+      ? [["Ollama is running the model on the CPU although a GPU is present (usually: it started before the GPU was ready). Restart Ollama.",
+          "services", `<button class="btn" data-service="ollama" data-action="restart">Restart Ollama</button>`]] : []),
     ...mcpBad.map(m => [`MCP server ${esc(m.name)} is failing`, "mcp", `<button class="btn" data-mcp-logs="${esc(m.name)}">Logs</button>`]),
   ];
   document.getElementById("attention").innerHTML = items.map(([text, tab, action]) =>

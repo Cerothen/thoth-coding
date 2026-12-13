@@ -8,7 +8,12 @@ User=thoth-gemini
 Group=thoth-gemini
 WorkingDirectory={{GEMINI_DIR}}
 EnvironmentFile=/etc/thoth/env/gemini-fastapi.env
-ExecStart={{GEMINI_DIR}}/.venv/bin/python run.py
+# thoth's launcher keeps it up when Google refuses the cookies and records
+# the sign-in result in /run/thoth-gemini/status.json (read by the Hub).
+ExecStart={{GEMINI_DIR}}/.venv/bin/python {{GEMINI_LAUNCHER}}
+RuntimeDirectory=thoth-gemini
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
 Restart=on-failure
 RestartSec=5
 NoNewPrivileges=true

@@ -6,7 +6,12 @@ Wants=network-online.target
 [Service]
 User=thoth-ollama
 Group=thoth-ollama
+# Ollama looks for GPUs once, at start. After a reboot the LXC can come up
+# before the GPU device nodes (nvidia-uvm above all) are usable, and Ollama
+# would then run on the CPU until restarted: wait for them first (up to 90 s).
+ExecStartPre=-/bin/sh -c 'command -v nvidia-smi >/dev/null 2>&1 || exit 0; for i in $(seq 1 90); do nvidia-smi -L >/dev/null 2>&1 && [ -e /dev/nvidia-uvm ] && exit 0; sleep 1; done; echo "thoth: GPU not ready after 90 s (nvidia-smi or /dev/nvidia-uvm missing); Ollama starts on the CPU" >&2'
 ExecStart={{OLLAMA_BIN}} serve
+TimeoutStartSec=180
 Environment=OLLAMA_HOST={{OLLAMA_LISTEN}}:11434
 Environment=OLLAMA_MODELS={{OLLAMA_MODELS_DIR}}
 Environment=OLLAMA_KEEP_ALIVE={{OLLAMA_KEEP_ALIVE}}

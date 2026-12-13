@@ -17,6 +17,7 @@ from . import notify
 from .paths import Paths, read_env_file, write_private
 from .render import upstream_model
 from .store import Provider, load_catalog, load_providers, test_model
+from .. import geministatus
 
 EXPIRING_DAYS = 7
 # Gemini Web cookies tend to need a fresh import after about a month.
@@ -182,6 +183,10 @@ def check_provider(paths: Paths, provider: Provider, spec: dict[str, Any], secre
     else:
         if not (paths.credentials_dir / f"{provider.name}.key").exists():
             errors.append("API key file missing")
+
+    if spec["auth"] == "cookie" and provider.name in geministatus.refused():
+        errors.append(f"Google refused the cookies ({geministatus.refused()[provider.name]}); "
+                      f"import fresh ones: thoth provider reauth {provider.name}")
 
     if auth_failures.get(provider.name, 0) >= 3:
         errors.append(f"router saw {auth_failures[provider.name]} auth failures in a row")

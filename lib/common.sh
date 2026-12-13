@@ -240,6 +240,16 @@ state_set() {
 # Every service lives in $THOTH_PREFIX/<svc>/<version> with a `current`
 # symlink, so rollback is one symlink flip and a restart.
 
+# The release's files at a path that survives updates (the app `current`
+# link when installed), for units that run scripts from templates/.
+stable_thoth_home() {
+  if [[ -L "$(current_link app)" ]]; then
+    current_link app
+  else
+    printf '%s' "$THOTH_HOME"
+  fi
+}
+
 version_dir() { printf '%s/%s/%s' "$THOTH_PREFIX" "$1" "$2"; }
 current_link() { printf '%s/%s/current' "$THOTH_PREFIX" "$1"; }
 

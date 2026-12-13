@@ -47,8 +47,8 @@ comp_gemini_fastapi_configure() {
   run_step mkdir -p "$THOTH_VAR/gemini-fastapi/cache"
   run_step chown -R thoth-gemini:thoth-gemini "$THOTH_VAR/gemini-fastapi"
   secret_get_or_create GEMINI_FASTAPI_KEY >/dev/null
-  GEMINI_DIR="$(current_link gemini-fastapi)" \
-    install_unit thoth-gemini-fastapi.service GEMINI_DIR
+  GEMINI_DIR="$(current_link gemini-fastapi)" GEMINI_LAUNCHER="$(stable_thoth_home)/templates/gemini-fastapi/launch.py" \
+    install_unit thoth-gemini-fastapi.service GEMINI_DIR GEMINI_LAUNCHER
   install_unit_dropins
   # Writes env/gemini-fastapi.env and enables the unit only if cookies exist.
   run_step "$THOTH_ADMIN_BIN" render

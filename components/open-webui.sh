@@ -22,7 +22,10 @@ comp_open_webui_install() {
 comp_open_webui_configure() {
   run_step mkdir -p "$THOTH_VAR/open-webui"
   run_step chown -R thoth-openwebui:thoth-openwebui "$THOTH_VAR/open-webui"
+  # Open WebUI copies its static files at every start; the default target is
+  # inside the read-only install dir (ProtectSystem), so keep them with the data.
   write_if_changed "$THOTH_ETC/env/open-webui.env" "DATA_DIR=$THOTH_VAR/open-webui
+STATIC_DIR=$THOTH_VAR/open-webui/static
 WEBUI_SECRET_KEY=$(secret_get_or_create OPEN_WEBUI_SECRET)
 ENABLE_OLLAMA_API=false
 ENABLE_OPENAI_API=true

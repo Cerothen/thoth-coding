@@ -14,6 +14,7 @@ from typing import Any
 import yaml
 
 from .config import Settings
+from . import geministatus
 
 _STATIC = Path(__file__).parent / "static"
 PAGE = (_STATIC / "hub.html").read_text()
@@ -66,7 +67,7 @@ def hub_data(settings: Settings, health: dict[str, Any], state: Any) -> dict[str
     for svc in services:
         svc["health"] = health["services"].get(svc["name"])
     credentials = _load(settings.hub_dir / "credentials.json", {"providers": [], "checked_at": None})
-    credentials["providers"] = provider_rows(settings, credentials.get("providers", []))
+    credentials["providers"] = geministatus.overlay(provider_rows(settings, credentials.get("providers", [])))
     install_state = _load(settings.state_file, {})
     aliases = [
         {"name": a.name, "description": a.description, "escalate_to": a.escalate_to,

@@ -14,4 +14,4 @@ fields:
   - {key: project, label: Project folder, type: path, required: true, placeholder: "/home/coder/projects/my-app"}
 config:
   command: uvx
-  args: ["--from", "git+https://github.com/oraios/serena", "serena", "start-mcp-server", "--context", "ide-assistant", "--project", "{{project}}"]
+  args: ["--from", "git+https://github.com/oraios/serena", "serena", "start-mcp-server", "--context", "claude-code", "--project", "{{project}}"]
