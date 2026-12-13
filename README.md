@@ -48,6 +48,7 @@ thoth provider add claude                    # OAuth login, then wired in everyw
 thoth provider add copilot --plan free       # GitHub device login (github.com/login/device); plans: free, pro, pro-plus, max, business
 thoth provider add oneprovider --api-key-file ~/op.key
 thoth provider add gemini-web --cookie-file ~/gemini-cookie.txt   # the "cookie" request header of a signed-in gemini.google.com tab
+thoth provider browser-login gemini-web    # or: sign in once in a browser thoth keeps (Hub: Sign in with browser); refreshed automatically
 thoth notify set --url https://ntfy.sh/my-topic --format ntfy
 thoth doctor
 ```

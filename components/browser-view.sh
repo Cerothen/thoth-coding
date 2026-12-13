@@ -19,6 +19,12 @@ comp_browser_view_install() {
     || log_warn "[browser-view] playwright install-deps failed; the browser may miss libraries"
   run_as "$DEV_USER" bash -lc "npx -y playwright@${playwright} install chromium" >/dev/null \
     || log_warn "[browser-view] chromium download failed; re-run thoth install to retry"
+  # The same Playwright as a library, for the Gemini Web browser sign-in
+  # (templates/gemini-browser/cookies.mjs); it uses the browser installed above.
+  run_step mkdir -p "$THOTH_PREFIX/browser-view/playwright"
+  PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 run_step npm install --prefix "$THOTH_PREFIX/browser-view/playwright" \
+    --no-fund --no-audit --omit=dev "playwright@${playwright}" >/dev/null \
+    || log_warn "[browser-view] Playwright library install failed; Gemini browser sign-in will not work"
 }
 
 comp_browser_view_configure() {

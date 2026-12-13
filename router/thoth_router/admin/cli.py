@@ -385,6 +385,66 @@ def cmd_reauth(paths: Paths, args) -> None:
     print(f"Test: {[r for r in row if r['name'] == args.name][0]['state']}")
 
 
+def _gemini_provider(paths: Paths, name: str) -> Provider:
+    provider = find(load_providers(paths), name)
+    if provider.type != "gemini-web":
+        raise AdminError(f"{name} is a {provider.type} provider; browser sign-in is for gemini-web")
+    return provider
+
+
+def _apply_browser_cookies(paths: Paths, name: str, header: str) -> bool | None:
+    from . import geminibrowser
+    backup(paths, f"cookies-{name}")
+    started = time.time()
+    geminibrowser.store(paths, name, header)
+    _apply(paths, f"fresh browser cookies for {name}")
+    result = geminibrowser.wait_for_signin(name, started)
+    credcheck.run_check(paths, only=[name], scheduled=True)
+    return result
+
+
+def cmd_browser_login(paths: Paths, args) -> None:
+    from . import geminibrowser
+    _gemini_provider(paths, args.name)
+    try:
+        header = geminibrowser.harvest(paths, args.name, "login")
+    except geminibrowser.BrowserError as exc:
+        raise AdminError(str(exc)) from exc
+    result = _apply_browser_cookies(paths, args.name, header)
+    geminibrowser.record(paths, args.name, result is not False, "signed in with the browser")
+    if result is False:
+        raise AdminError("Google refused the cookies from the browser", "check the account in the browser view")
+    print(f"{args.name}: signed in" + ("" if result else " (Gemini-FastAPI has not confirmed yet)")
+          + ". thoth refreshes these cookies from the same browser profile if Google ever refuses them.")
+
+
+def cmd_cookie_refresh(paths: Paths, args) -> None:
+    from . import geminibrowser
+    names = ([p.name for p in load_providers(paths) if p.type == "gemini-web" and p.enabled]
+             if args.all or not args.name else [_gemini_provider(paths, args.name).name])
+    failed = False
+    for name in names:
+        reason = geminibrowser.should_refresh(paths, name, args.force, args.if_refused)
+        if reason:
+            print(f"{name}: skipped, {reason}")
+            continue
+        try:
+            header = geminibrowser.harvest(paths, name, "refresh")
+        except geminibrowser.BrowserError as exc:
+            geminibrowser.record(paths, name, False, str(exc))
+            print(f"{name}: refresh failed, {exc}")
+            failed = True
+            continue
+        result = _apply_browser_cookies(paths, name, header)
+        geminibrowser.record(paths, name, result is not False,
+                             "fresh cookies accepted" if result else "fresh cookies refused by Google")
+        print(f"{name}: " + ("fresh cookies accepted" if result else
+                             "Google refused the fresh cookies too" if result is False else "fresh cookies saved"))
+        failed = failed or result is False
+    if failed:
+        sys.exit(2)
+
+
 def cmd_test(paths: Paths, args) -> None:
     only = None if args.all or not args.name else [args.name]
     rows = credcheck.run_check(paths, only=only, quick=args.quick, scheduled=args.scheduled)
@@ -762,6 +822,13 @@ def build_parser() -> argparse.ArgumentParser:
     mo.add_argument("--choose", action="store_true", help="detect this provider's models and pick again")
     mo.add_argument("--pick", metavar="A,B", help="with --choose: use these models without asking")
     psub.add_parser("undo")
+    bl = psub.add_parser("browser-login", help="gemini-web: sign in to Google once in a saved browser profile")
+    bl.add_argument("name")
+    cr = psub.add_parser("cookie-refresh", help="gemini-web: take fresh cookies from the saved browser profile")
+    cr.add_argument("name", nargs="?")
+    cr.add_argument("--all", action="store_true")
+    cr.add_argument("--if-refused", action="store_true", help="only when Google refused the current cookies")
+    cr.add_argument("--force", action="store_true", help="ignore the once-a-day limit")
 
     no = sub.add_parser("notify", help="webhook alerts")
     nsub = no.add_subparsers(dest="notify_cmd", required=True)
@@ -843,7 +910,8 @@ def main(argv: list[str] | None = None) -> None:
         elif args.cmd == "provider":
             handlers = {"catalog": cmd_catalog, "list": cmd_list, "add": cmd_add, "remove": cmd_remove,
                         "set": cmd_set, "reauth": cmd_reauth, "test": cmd_test, "models": cmd_models,
-                        "undo": cmd_undo,
+                        "undo": cmd_undo, "browser-login": cmd_browser_login,
+                        "cookie-refresh": cmd_cookie_refresh,
                         "enable": lambda p, a: cmd_toggle(p, a, True),
                         "disable": lambda p, a: cmd_toggle(p, a, False)}
             handlers[args.provider_cmd](paths, args)

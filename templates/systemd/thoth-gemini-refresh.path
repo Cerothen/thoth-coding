@@ -1,0 +1,10 @@
+[Unit]
+Description=thoth: watch Gemini-FastAPI's sign-in results
+
+[Path]
+PathChanged=/run/thoth-gemini/status.json
+TriggerLimitIntervalSec=60s
+TriggerLimitBurst=3
+
+[Install]
+WantedBy=paths.target

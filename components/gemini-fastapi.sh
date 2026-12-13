@@ -50,6 +50,11 @@ comp_gemini_fastapi_configure() {
   GEMINI_DIR="$(current_link gemini-fastapi)" GEMINI_LAUNCHER="$(stable_thoth_home)/templates/gemini-fastapi/launch.py" \
     install_unit thoth-gemini-fastapi.service GEMINI_DIR GEMINI_LAUNCHER
   install_unit_dropins
+  # When Google refuses the cookies, take fresh ones from the browser profile
+  # (thoth provider browser-login); a no-op for providers without one.
+  install_unit thoth-gemini-refresh.service
+  install_unit thoth-gemini-refresh.path
+  run_step systemctl enable --now thoth-gemini-refresh.path >/dev/null 2>&1 || true
   # Writes env/gemini-fastapi.env and enables the unit only if cookies exist.
   run_step "$THOTH_ADMIN_BIN" render
 }

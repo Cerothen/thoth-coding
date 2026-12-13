@@ -32,6 +32,7 @@ def overlay(rows: list[dict[str, Any]], status_file: Path | None = None) -> list
     for row in rows:
         if row.get("type") == "gemini-web" and row.get("name") in failed and row.get("state") != "disabled":
             row["state"] = "failing"
-            row["last_error"] = (f"Google refused the cookies ({failed[row['name']]}); "
-                                 f"import fresh ones: thoth provider reauth {row['name']}")
+            row["last_error"] = (f"Google refused the cookies ({failed[row['name']]}). With a browser "
+                                 "sign-in, thoth takes fresh cookies from it (once a day); otherwise "
+                                 f"use Sign in with browser, or thoth provider reauth {row['name']}")
     return rows

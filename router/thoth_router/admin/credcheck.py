@@ -186,7 +186,8 @@ def check_provider(paths: Paths, provider: Provider, spec: dict[str, Any], secre
 
     if spec["auth"] == "cookie" and provider.name in geministatus.refused():
         errors.append(f"Google refused the cookies ({geministatus.refused()[provider.name]}); "
-                      f"import fresh ones: thoth provider reauth {provider.name}")
+                      f"sign in again: thoth provider browser-login {provider.name} "
+                      f"(or paste cookies: thoth provider reauth {provider.name})")
 
     if auth_failures.get(provider.name, 0) >= 3:
         errors.append(f"router saw {auth_failures[provider.name]} auth failures in a row")

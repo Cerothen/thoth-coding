@@ -145,6 +145,23 @@ MCP tab) is the one source of truth:
   Turn tools on per chat (the + menu), or per model in Workspace, Models.
 - The Hub's MCP tab shows how each server reaches Open WebUI.
 
+## Gemini Web cookies
+
+- Gemini-FastAPI renews the short-lived `__Secure-1PSIDTS` itself every 10 minutes
+  and keeps the renewed cookies in `/var/lib/thoth/gemini-fastapi/cache`.
+- Google can still end the session (a sign-out, a password change, or the browser
+  the cookies came from rotating them). Gemini-FastAPI then stays up, and the
+  provider shows as failing in the Hub.
+- Browser sign-in (needs the browser-view component): Hub, Providers, Sign in with
+  browser, or `thoth provider browser-login gemini-web`. Chromium opens on the
+  virtual screen with a profile kept in `/var/lib/thoth/gemini-browser/<name>`
+  (dev user, 700); sign in there once.
+- When Google refuses the cookies, `thoth-gemini-refresh` opens Gemini once in that
+  profile and takes fresh cookies, at most once a day per provider (state in
+  `/var/lib/thoth/credcheck/cookie-refresh.json`). Refresh cookies in the Hub, or
+  `thoth provider cookie-refresh gemini-web --force`, does it now.
+- If the profile itself is signed out, sign in again with the browser.
+
 ## Model names
 
 Provider model names change often. `thoth provider models <name>` shows what

@@ -107,7 +107,7 @@
   .stats .big { font-size:28px; font-weight:600; margin:4px 0; }
   .attention-item { display:flex; gap:10px; align-items:center; padding:8px 10px; border:1px solid var(--line); border-radius:8px; margin-bottom:6px; }
   .attention-item .grow { flex:1; }
-  #vnc { height:68vh; background:#000; border-radius:8px; overflow:hidden; }
+  #vnc, .vnc { height:68vh; background:#000; border-radius:8px; overflow:hidden; }
   #terminal { height:62vh; background:#000; border-radius:8px; padding:6px; }
 </style>
 </head>
@@ -422,7 +422,8 @@ async function addProvider() {
   };
 }
 
-const PROVIDER_LABELS = {chat: "Chat", test: "Test", reauth: "Re-auth", models: "Pick models", enable: "Enable", disable: "Disable", remove: "Remove"};
+const PROVIDER_LABELS = {chat: "Chat", test: "Test", reauth: "Re-auth", models: "Pick models", enable: "Enable", disable: "Disable", remove: "Remove",
+  "browser-login": "Sign in with browser", "cookie-refresh": "Refresh cookies"};
 
 async function chooseModels(name) {
   const modal = openModal(`Models for ${name}`, `<p class="muted" id="m-state">Asking the gateway which models ${esc(name)} serves…</p>
@@ -460,6 +461,7 @@ async function chooseModels(name) {
 
 async function providerJob(action, name) {
   if (action === "models") return chooseModels(name);
+  if (action === "browser-login") return browserSignIn(name);
   if (action === "remove" && !confirm(`Remove provider ${name}? (thoth provider undo brings it back)`)) return;
   try { showJob(await api("jobs", {method: "POST", body: {action, name}})); } catch (e) { alert(e.message); }
 }
@@ -1189,6 +1191,25 @@ async function configureMcp(name) {
 
 // ---------- the Playwright browser, through noVNC ----------
 
+// Shows the virtual screen in `box`; returns the noVNC connection (or null).
+async function mountVnc(box, viewOnly) {
+  try {
+    const {default: RFB} = await import(new URL("hub/static/novnc/core/rfb.js", location.href));
+    const url = `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}${location.pathname.replace(/[^/]*$/, "")}hub/api/vnc`;
+    const rfb = new RFB(box, url);
+    rfb.scaleViewport = true;
+    rfb.viewOnly = viewOnly;
+    rfb.addEventListener("disconnect", e => {
+      box.insertAdjacentHTML("beforeend",
+        `<p class="err" style="padding:10px">Disconnected${e.detail.clean ? "" : ": is thoth-x11vnc running? (systemctl status thoth-x11vnc)"}</p>`);
+    });
+    return rfb;
+  } catch (e) {
+    box.innerHTML = `<p class="err" style="padding:10px">${esc(e.message)}</p>`;
+    return null;
+  }
+}
+
 async function watchBrowser() {
   let rfb = null;
   const modal = openModal("Playwright browser (live)", `<div id="vnc"></div>
@@ -1196,19 +1217,44 @@ async function watchBrowser() {
       It is empty until a session uses the browser.</p>
     <label class="check" style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="v-view" checked> View only</label>`,
     {wide: true, onClose: () => { if (rfb) rfb.disconnect(); }});
-  try {
-    const {default: RFB} = await import(new URL("hub/static/novnc/core/rfb.js", location.href));
-    const url = `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}${location.pathname.replace(/[^/]*$/, "")}hub/api/vnc`;
-    rfb = new RFB(modal.element.querySelector("#vnc"), url);
-    rfb.scaleViewport = true;
-    rfb.viewOnly = true;
-    rfb.addEventListener("disconnect", e => {
-      modal.element.querySelector("#vnc").insertAdjacentHTML("beforeend",
-        `<p class="err" style="padding:10px">Disconnected${e.detail.clean ? "" : ": is thoth-x11vnc running? (systemctl status thoth-x11vnc)"}</p>`);
-    });
-    modal.element.querySelector("#v-view").onchange = e => { rfb.viewOnly = e.target.checked; };
-  } catch (e) {
-    modal.element.querySelector("#vnc").innerHTML = `<p class="err" style="padding:10px">${esc(e.message)}</p>`;
+  rfb = await mountVnc(modal.element.querySelector("#vnc"), true);
+  modal.element.querySelector("#v-view").onchange = e => { if (rfb) rfb.viewOnly = e.target.checked; };
+}
+
+// gemini-web: sign in to Google once in a browser profile thoth keeps; thoth
+// takes the cookies, and fresh ones from it whenever Google refuses the old.
+async function browserSignIn(name) {
+  let rfb = null, stopped = false, offset = 0, text = "";
+  const modal = openModal(`Sign in to Gemini for ${name}`, `<div id="b-vnc" class="vnc"></div>
+    <p class="muted">A browser opens here in a few seconds. Sign in to the Google account of your Gemini plan; thoth takes the
+      cookies as soon as Gemini opens signed in, and later refreshes them from this browser by itself (at most once a day).</p>
+    <pre class="box" id="b-out"></pre><p class="muted" id="b-state">starting…</p>`,
+    {wide: true, onClose: () => {
+      stopped = true;
+      if (rfb) rfb.disconnect();
+      // Closing before the sign-in finished stops the browser too.
+      if (job && !finished) api(`jobs/${job.id}/cancel`, {method: "POST"}).catch(() => {});
+    }});
+  const $ = id => modal.element.querySelector("#" + id);
+  let job, finished = false;
+  try { job = await api("jobs", {method: "POST", body: {action: "browser-login", name}}); }
+  catch (e) { $("b-state").textContent = e.message; return; }
+  rfb = await mountVnc($("b-vnc"), false);
+  while (!stopped) {
+    try {
+      const r = await api(`jobs/${job.id}?since=${offset}`);
+      offset = r.offset; text += r.output || "";
+      $("b-out").textContent = text.slice(-4000);
+      $("b-state").textContent = "waiting for the sign-in…";
+      if (!r.running) {
+        finished = true;
+        $("b-state").innerHTML = r.exit_code === 0 ? `<span class="ok">Signed in. You can close this.</span>`
+                                                   : `<span class="err">Stopped (exit ${esc(r.exit_code)}).</span>`;
+        refresh();
+        break;
+      }
+    } catch (e) { $("b-state").textContent = e.message; }
+    await new Promise(res => setTimeout(res, 1500));
   }
 }
 
@@ -1235,7 +1281,8 @@ function render(d) {
       <td>${esc(p.expires_at || p.cookie_age || "n/a")}</td>
       <td>${esc(p.last_ok || "never")}</td>
       <td class="err">${esc(p.last_error || "")}</td>
-      <td><div class="actions" style="margin:0">${[...(p.enabled === false ? [] : ["chat"]), "test", "reauth", "models", p.enabled === false ? "enable" : "disable", "remove"].map(a =>
+      <td><div class="actions" style="margin:0">${[...(p.enabled === false ? [] : ["chat"]), "test", "reauth",
+        ...(p.type === "gemini-web" ? ["browser-login", "cookie-refresh"] : []), "models", p.enabled === false ? "enable" : "disable", "remove"].map(a =>
         `<button class="btn ${a === "remove" || a === "disable" ? "danger" : ""}" data-provider="${esc(p.name)}" data-job="${a}">${PROVIDER_LABELS[a]}</button>`).join("")}</div></td></tr>`).join("") ||
     `<tr><td colspan="7" class="muted">No providers yet. The base install runs on Ollama alone; use Add provider above.</td></tr>`;
 

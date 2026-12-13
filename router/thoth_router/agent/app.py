@@ -258,6 +258,9 @@ def create_app(paths: Paths | None = None, password_check=check_password) -> Fas
             "remove": ["provider", "remove", name, "--force"],
             "enable": ["provider", "enable", name],
             "disable": ["provider", "disable", name],
+            # gemini-web: Google sign-in in the saved browser profile (shown in the Hub's browser view)
+            "browser-login": ["provider", "browser-login", name],
+            "cookie-refresh": ["provider", "cookie-refresh", name, "--force"],
         }
         if action not in commands:
             raise HTTPException(status_code=400, detail="unknown provider action")

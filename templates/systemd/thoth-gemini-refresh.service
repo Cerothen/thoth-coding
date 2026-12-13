@@ -1,0 +1,10 @@
+[Unit]
+Description=thoth: fresh Gemini Web cookies from the browser profile when Google refuses the old ones
+After=thoth-xvfb.service
+# The command itself allows one browser visit a day per provider.
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/thoth/thoth-admin provider cookie-refresh --all --if-refused
+SuccessExitStatus=2
