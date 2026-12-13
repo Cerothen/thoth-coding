@@ -77,6 +77,18 @@
   .chat-msg { padding:8px 11px; border-radius:10px; white-space:pre-wrap; word-break:break-word; max-width:92%; line-height:1.45; }
   .chat-msg.user { align-self:flex-end; background:var(--accent, #3b6fd8); color:#fff; }
   .chat-msg.assistant { align-self:flex-start; background:var(--term); color:#d7dae0; }
+  .chat-msg.md { white-space:normal; }
+  .chat-msg.md > :first-child { margin-top:0; } .chat-msg.md > :last-child { margin-bottom:0; }
+  .chat-msg.md p, .chat-msg.md ul, .chat-msg.md ol, .chat-msg.md pre, .chat-msg.md blockquote, .chat-msg.md table { margin:6px 0; }
+  .chat-msg.md h1, .chat-msg.md h2, .chat-msg.md h3, .chat-msg.md h4 { margin:10px 0 4px; font-size:1.05em; }
+  .chat-msg.md h1 { font-size:1.2em; } .chat-msg.md h2 { font-size:1.12em; }
+  .chat-msg.md ul, .chat-msg.md ol { padding-left:22px; }
+  .chat-msg.md pre { background:rgba(0,0,0,.35); padding:8px 10px; border-radius:6px; overflow-x:auto; white-space:pre; }
+  .chat-msg.md code { background:rgba(0,0,0,.3); padding:1px 4px; border-radius:4px; font-size:.92em; }
+  .chat-msg.md pre code { background:none; padding:0; }
+  .chat-msg.md blockquote { border-left:3px solid rgba(255,255,255,.25); padding-left:10px; opacity:.85; }
+  .chat-msg.md table { border-collapse:collapse; } .chat-msg.md th, .chat-msg.md td { border:1px solid rgba(255,255,255,.2); padding:3px 7px; }
+  .chat-msg.md a { color:#8ab4ff; } .chat-msg.md hr { border:0; border-top:1px solid rgba(255,255,255,.2); }
   .chat-msg.error { align-self:flex-start; border:1px solid #c0392b; color:#e57373; }
   .chat-input { display:flex; gap:8px; margin-top:8px; }
   .chat-input textarea { flex:1; min-height:3em; resize:vertical; padding:8px; border-radius:8px; border:1px solid var(--line);
@@ -637,6 +649,83 @@ async function openChatWindow({title, note, loadModels = null, url, extra = {}})
     } catch (e) { $("ch-model").innerHTML = "<option value=''>error</option>"; bubble("error", e.message); }
   }
 
+  // Assistant replies are Markdown. Everything is HTML-escaped first, so a
+  // reply can never inject markup; links only become links for http(s).
+  function md(text) {
+    const inline = raw => {
+      const codes = [];
+      let t = esc(raw).replace(/`([^`\n]+)`/g, (_, c) => { codes.push(c); return `\u0000${codes.length - 1}\u0000`; });
+      t = t.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>')
+           .replace(/(^|[\s(])(https?:\/\/[^\s<)]+)/g, '$1<a href="$2" target="_blank" rel="noopener noreferrer">$2</a>')
+           .replace(/\*\*([^*\n]+)\*\*/g, "<b>$1</b>").replace(/__([^_\n]+)__/g, "<b>$1</b>")
+           .replace(/(^|[^*\w])\*([^*\n]+)\*(?!\w)/g, "$1<i>$2</i>").replace(/(^|[^_\w])_([^_\n]+)_(?!\w)/g, "$1<i>$2</i>")
+           .replace(/~~([^~\n]+)~~/g, "<s>$1</s>");
+      return t.replace(/\u0000(\d+)\u0000/g, (_, i) => `<code>${codes[+i]}</code>`);
+    };
+    const out = [], lines = String(text).replace(/\r/g, "").split("\n");
+    let i = 0;
+    const isTableRow = l => /^\s*\|.*\|\s*$/.test(l);
+    const cells = l => l.trim().replace(/^\||\|$/g, "").split("|").map(c => c.trim());
+    while (i < lines.length) {
+      const line = lines[i];
+      const fence = line.match(/^\s*(```|~~~)\s*([\w+-]*)/);
+      if (fence) {
+        const body = [];
+        for (i++; i < lines.length && !lines[i].trim().startsWith(fence[1]); i++) body.push(lines[i]);
+        i++;
+        out.push(`<pre><code${fence[2] ? ` data-lang="${esc(fence[2])}"` : ""}>${esc(body.join("\n"))}</code></pre>`);
+        continue;
+      }
+      if (!line.trim()) { i++; continue; }
+      const heading = line.match(/^(#{1,6})\s+(.*)$/);
+      if (heading) { const n = Math.min(heading[1].length, 4); out.push(`<h${n}>${inline(heading[2])}</h${n}>`); i++; continue; }
+      if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(line)) { out.push("<hr>"); i++; continue; }
+      if (isTableRow(line) && i + 1 < lines.length && /^\s*\|?[\s:-]+(\|[\s:-]+)+\|?\s*$/.test(lines[i + 1])) {
+        const head = cells(line), rows = [];
+        for (i += 2; i < lines.length && isTableRow(lines[i]); i++) rows.push(cells(lines[i]));
+        out.push(`<table><thead><tr>${head.map(c => `<th>${inline(c)}</th>`).join("")}</tr></thead><tbody>` +
+          rows.map(r => `<tr>${r.map(c => `<td>${inline(c)}</td>`).join("")}</tr>`).join("") + "</tbody></table>");
+        continue;
+      }
+      if (/^\s*>/.test(line)) {
+        const body = [];
+        for (; i < lines.length && /^\s*>/.test(lines[i]); i++) body.push(lines[i].replace(/^\s*>\s?/, ""));
+        out.push(`<blockquote>${md(body.join("\n"))}</blockquote>`);
+        continue;
+      }
+      const item = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/;
+      if (item.test(line)) {
+        // Nested lists by indentation: a stack of open lists.
+        const stack = [];
+        let html = "";
+        for (; i < lines.length; i++) {
+          const m = lines[i].match(item);
+          if (!m) {
+            if (lines[i].trim() && /^\s{2,}/.test(lines[i]) && stack.length) { html += " " + inline(lines[i].trim()); continue; }
+            break;
+          }
+          const indent = m[1].replace(/\t/g, "    ").length, tag = /\d/.test(m[2]) ? "ol" : "ul";
+          while (stack.length && indent < stack[stack.length - 1].indent) html += `</li></${stack.pop().tag}>`;
+          if (stack.length && indent === stack[stack.length - 1].indent && tag !== stack[stack.length - 1].tag)
+            html += `</li></${stack.pop().tag}>`;  // a bullet list followed by a numbered one
+          if (!stack.length || indent > stack[stack.length - 1].indent) { html += `<${tag}><li>`; stack.push({indent, tag}); }
+          else html += "</li><li>";
+          html += inline(m[3]);
+        }
+        while (stack.length) html += `</li></${stack.pop().tag}>`;
+        out.push(html);
+        continue;
+      }
+      const para = [];
+      for (; i < lines.length && lines[i].trim() && !/^(#{1,6}\s|\s*(```|~~~)|\s*>|\s*([-*+]|\d+[.)])\s)/.test(lines[i]) && !isTableRow(lines[i]); i++)
+        para.push(inline(lines[i]));
+      if (!para.length) { out.push(`<p>${inline(lines[i])}</p>`); i++; continue; }
+      out.push(`<p>${para.join("<br>")}</p>`);
+    }
+    return out.join("");
+  }
+  function showMarkdown(el, text) { el.classList.add("md"); el.innerHTML = md(text); }
+
   function bubble(role, text) {
     const el = document.createElement("div");
     el.className = "chat-msg " + role;
@@ -683,13 +772,13 @@ async function openChatWindow({title, note, loadModels = null, url, extra = {}})
           const delta = ((event.choices || [])[0] || {}).delta || {};
           answer += delta.content || "";
           thinking += delta.reasoning_content || "";
-          reply.textContent = answer || (thinking ? "(thinking) " + thinking : "…");
+          if (answer) showMarkdown(reply, answer); else reply.textContent = thinking ? "(thinking) " + thinking : "…";
           $("ch-log").scrollTop = $("ch-log").scrollHeight;
         }
       }
       if (!answer && thinking) answer = thinking;  // a reply that came back only as reasoning
       if (!answer) throw new Error("the model sent an empty reply");
-      reply.textContent = answer;
+      showMarkdown(reply, answer);
       history.push({role: "assistant", content: answer});
     } catch (e) {
       if (e.name !== "AbortError") { reply.className = "chat-msg error"; reply.textContent = e.message; }
