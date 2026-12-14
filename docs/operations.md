@@ -158,7 +158,9 @@ MCP tab) is the one source of truth:
   restart. (Until 26.12.14 the bridge was mcpo, whose OpenAPI tool servers
   needed one; the first sync after the update restarts Open WebUI once.)
 - The servers are admin-only in Open WebUI, like any connection added there.
-  Turn tools on per chat (the + menu), or per model in Workspace, Models.
+  thoth puts all of them in Open WebUI's global model defaults (Admin Settings,
+  Models), so every chat starts with them ticked; a model with its own tool list
+  (Workspace, Models) keeps that list. Untick any of them per chat in the + menu.
 - The Hub's MCP tab shows how each server reaches Open WebUI.
 
 Screenshots in Open WebUI need two things:

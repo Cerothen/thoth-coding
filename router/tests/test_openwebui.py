@@ -103,6 +103,9 @@ def test_sync_writes_bridge_config_and_registers(thoth_dirs, monkeypatch):
     ids = [r["info"]["id"] for r in stored(thoth_dirs.var / "open-webui" / "webui.db")]
     assert ids == ["thoth", "thoth-mcp-memory"] and report["servers"]["memory"] == "bridge"
     assert json.loads(openwebui.status_file(thoth_dirs).read_text())["servers"]["memory"] == "bridge"
+    con = sqlite3.connect(thoth_dirs.var / "open-webui" / "webui.db")
+    defaults = json.loads(con.execute("SELECT value FROM config WHERE key = 'models.default_metadata'").fetchone()[0])
+    assert defaults["toolIds"] == ["server:mcp:thoth", "server:mcp:thoth-mcp-memory"]
 
 
 def test_sync_before_open_webui_started(thoth_dirs, monkeypatch):
@@ -126,3 +129,37 @@ def test_playwright_is_bridged_through_the_screenshot_relay():
     assert config["mcpServers"]["memory"]["command"] == "npx"
     unwrapped, _, _ = openwebui.plan({"playwright": {"type": "stdio", "command": "npx", "args": ["@playwright/mcp"]}})
     assert unwrapped["mcpServers"]["playwright"]["command"] == "npx"
+
+
+def test_tool_selections_follow_the_move_to_mcp(tmp_path):
+    db = tmp_path / "webui.db"
+    con = sqlite3.connect(db)
+    con.execute("CREATE TABLE model (id TEXT, meta JSON)")
+    con.execute("CREATE TABLE automation (id TEXT, data JSON)")
+    meta = {"toolIds": ["server:thoth-mcp-playwright", "server:mcp:thoth", "server:mine"]}
+    con.execute("INSERT INTO model VALUES ('m', ?)", (json.dumps(meta),))
+    con.execute("INSERT INTO automation VALUES ('a', ?)", (json.dumps({"action": {"tool_ids": ["server:thoth-mcp-fetch"]}}),))
+    con.commit()
+    con.close()
+    assert openwebui.migrate_tool_ids(db) == 2
+    assert openwebui.migrate_tool_ids(db) == 0
+    con = sqlite3.connect(db)
+    assert json.loads(con.execute("SELECT meta FROM model").fetchone()[0])["toolIds"] == [
+        "server:mcp:thoth-mcp-playwright", "server:mcp:thoth", "server:mine"]
+    assert "server:mcp:thoth-mcp-fetch" in con.execute("SELECT data FROM automation").fetchone()[0]
+
+
+def test_thoth_tools_are_on_by_default_for_every_model(tmp_path):
+    db = tmp_path / "webui.db"
+    con = sqlite3.connect(db)
+    con.execute("CREATE TABLE config (key TEXT PRIMARY KEY, value TEXT, updated_at INTEGER)")
+    con.execute("INSERT INTO config VALUES ('models.default_metadata', ?, 0)",
+                (json.dumps({"capabilities": {"vision": True}, "toolIds": ["server:mine", "server:mcp:thoth-mcp-old"]}),))
+    con.commit()
+    con.close()
+    ids = ["server:mcp:thoth", "server:mcp:thoth-mcp-playwright"]
+    assert openwebui.write_default_tools(db, ids) is True
+    assert openwebui.write_default_tools(db, ids) is False
+    con = sqlite3.connect(db)
+    value = json.loads(con.execute("SELECT value FROM config WHERE key = 'models.default_metadata'").fetchone()[0])
+    assert value == {"capabilities": {"vision": True}, "toolIds": ["server:mine"] + ids}

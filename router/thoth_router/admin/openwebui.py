@@ -143,6 +143,90 @@ def write_connections(db: Path, desired: list[dict[str, Any]]) -> tuple[bool, bo
         con.close()
 
 
+# Open WebUI keys a tool by server type: "server:<id>" for OpenAPI servers,
+# "server:mcp:<id>" for MCP ones. thoth's servers moved from the OpenAPI bridge
+# (mcpo) to MCP (mcp-proxy), so tools ticked on models or automations before
+# that move point at ids that no longer exist and the model silently gets none.
+OLD_TOOL_ID = "server:" + MANAGED_PREFIX
+NEW_TOOL_ID = "server:mcp:" + MANAGED_PREFIX
+# (table, JSON column) pairs that hold selected tool ids.
+TOOL_ID_COLUMNS = [("model", "meta"), ("automation", "data")]
+
+
+def _renamed_tool_ids(value: Any) -> Any:
+    if isinstance(value, str) and value.startswith(OLD_TOOL_ID):
+        return NEW_TOOL_ID + value[len(OLD_TOOL_ID):]
+    if isinstance(value, list):
+        return [_renamed_tool_ids(item) for item in value]
+    if isinstance(value, dict):
+        return {key: _renamed_tool_ids(item) for key, item in value.items()}
+    return value
+
+
+def migrate_tool_ids(db: Path) -> int:
+    """Rewrites old OpenAPI-bridge tool ids to MCP ones. Returns rows changed."""
+    con = sqlite3.connect(db, timeout=30)
+    changed = 0
+    try:
+        tables = {row[0] for row in con.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+        for table, column in TOOL_ID_COLUMNS:
+            if table not in tables:
+                continue
+            rows = con.execute(f"SELECT rowid, {column} FROM {table} WHERE {column} LIKE ?",
+                               (f"%{OLD_TOOL_ID}%",)).fetchall()
+            for rowid, raw in rows:
+                try:
+                    data = json.loads(raw)
+                except (TypeError, ValueError):
+                    continue
+                renamed = _renamed_tool_ids(data)
+                if renamed != data:
+                    con.execute(f"UPDATE {table} SET {column} = ? WHERE rowid = ?", (json.dumps(renamed), rowid))
+                    changed += 1
+        con.commit()
+    finally:
+        con.close()
+    return changed
+
+
+# Open WebUI starts every chat with the model's toolIds ticked, and models
+# without their own list take them from this global default. thoth keeps its
+# own servers in it so they are on in every chat without picking them in "+".
+DEFAULTS_KEY = "models.default_metadata"
+
+
+def _is_managed_tool_id(tool_id: Any) -> bool:
+    return isinstance(tool_id, str) and (tool_id == "server:mcp:" + THOTH_ID or tool_id.startswith(NEW_TOOL_ID))
+
+
+def write_default_tools(db: Path, tool_ids: list[str]) -> bool:
+    """Puts thoth's tool ids into the global model defaults, keeping the user's own."""
+    con = sqlite3.connect(db, timeout=30)
+    try:
+        row = con.execute("SELECT value FROM config WHERE key = ?", (DEFAULTS_KEY,)).fetchone()
+        try:
+            current = json.loads(row[0]) if row and row[0] else {}
+        except ValueError:
+            current = {}
+        if not isinstance(current, dict):
+            current = {}
+        own = [t for t in current.get("toolIds") or [] if not _is_managed_tool_id(t)]
+        wanted = dict(current, toolIds=own + tool_ids)
+        if wanted == current:
+            return False
+        value = json.dumps(wanted)
+        if row:
+            con.execute("UPDATE config SET value = ?, updated_at = ? WHERE key = ?",
+                        (value, int(time.time()), DEFAULTS_KEY))
+        else:
+            con.execute("INSERT INTO config (key, value, updated_at) VALUES (?, ?, ?)",
+                        (DEFAULTS_KEY, value, int(time.time())))
+        con.commit()
+        return True
+    finally:
+        con.close()
+
+
 # ---------- planning ----------
 
 # Playwright returns a screenshot's image only when no file name is given; this
@@ -301,6 +385,12 @@ def sync(paths: Paths, restart_bridge: bool = False) -> dict[str, Any]:
     else:
         changed, openapi_changed = write_connections(db, desired)
         report["openwebui_changed"] = changed
+        tool_ids = ["server:mcp:" + entry["info"]["id"] for entry in desired]
+        if write_default_tools(db, tool_ids):
+            report["notes"].append("turned thoth's MCP servers on by default for every model")
+        migrated = migrate_tool_ids(db)
+        if migrated:
+            report["notes"].append(f"pointed {migrated} model/automation tool selections at the MCP servers")
         if openapi_changed and _systemctl("is-active", "--quiet", "thoth-open-webui") == 0:
             # Open WebUI reads OpenAPI tool servers once at start (only the
             # move off the old mcpo bridge changes those now).

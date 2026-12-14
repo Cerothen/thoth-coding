@@ -7,8 +7,10 @@ All user-facing changes are recorded here. Releases use `YY.MM.DDHHmm` (UTC) ver
 ### NEW
 
 ### IMPROVED
+- Open WebUI: thoth's MCP servers (thoth, Playwright and every bridged server) are on by default in every chat, through Open WebUI's global model defaults. A model with its own tool list keeps it.
 
 ### FIXED
+- Open WebUI saw no MCP tools after the move to mcp-proxy: tools ticked on models or automations still pointed at the old bridge's ids. The sync now rewrites them to the MCP ids.
 
 ## [26.12.141447]
 
