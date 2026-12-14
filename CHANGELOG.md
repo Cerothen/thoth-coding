@@ -8,6 +8,14 @@ All user-facing changes are recorded here. Releases use `YY.MM.DDHHmm` (UTC) ver
 
 ### IMPROVED
 
+### FIXED
+
+## [26.12.140348]
+
+### NEW
+
+### IMPROVED
+
 - The router records replies that stop on an output or context limit (`cut-off`), and the debug report lists them with their token counts.
 
 ### FIXED
