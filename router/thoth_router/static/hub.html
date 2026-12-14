@@ -1460,18 +1460,64 @@ function render(d) {
       <dt>Last run</dt><dd>${esc(u.last_run || "never")} ${esc(u.last_outcome || "")}</dd>
       <dt>Check</dt><dd>${code("thoth update --check")}</dd>
       <dt>Preview</dt><dd>${code("thoth update --dry-run")}</dd>
-      <dt>Roll back</dt><dd>${code("thoth rollback <service>")}</dd></dl></div>
+      <dt>Roll back</dt><dd>${code("thoth rollback <service>")}</dd></dl>
+      <div class="actions"><button class="btn" id="update-check">Check for updates</button>
+        <button class="btn primary" id="update-run">Update now</button></div></div>
     <div class="card"><h3>Expiry alerts</h3><dl>
       <dt>Webhook</dt><dd>${esc(n.configured ? n.format + " webhook set" : "not set")}</dd>
       <dt>Last delivery</dt><dd>${esc(n.last_delivery || "none")} ${n.last_error ? `<span class="err">${esc(n.last_error)}</span>` : ""}</dd>
       <dt>Set up</dt><dd>${code("thoth notify set --url <webhook>")}</dd></dl></div>`;
 }
 
+// ---------- updating from the Hub ----------
+// The update restarts the router and the Hub's agent, so it runs on its own and
+// this window keeps asking for its log, waiting out the restarts.
+async function checkUpdates() {
+  try { showJob(await api("jobs", {method: "POST", body: {action: "update-check"}})); } catch (e) { alert(e.message); }
+}
+async function runUpdate() {
+  if (!confirm("Update thoth now? Services restart one by one (a failed health check rolls that one back). The Hub goes away for a moment while the router restarts.")) return;
+  try { await api("update/start", {method: "POST", body: {}}); }
+  catch (e) { if (!/already running/.test(e.message)) { alert(e.message); return; } }
+  watchUpdate();
+}
+function watchUpdate() {
+  let stopped = false, seenRunning = false, misses = 0;
+  const modal = openModal("Updating thoth", `<pre class="box tall" id="u-out">Starting…</pre><p class="muted" id="u-state">running…</p>`,
+                          {wide: true, onClose: () => { stopped = true; }});
+  const out = modal.element.querySelector("#u-out"), state = modal.element.querySelector("#u-state");
+  async function poll() {
+    if (stopped) return;
+    try {
+      const st = await api("update/status");
+      misses = 0;
+      const atBottom = out.scrollTop + out.clientHeight >= out.scrollHeight - 20;
+      out.textContent = st.log || "(no output yet)";
+      if (atBottom) out.scrollTop = out.scrollHeight;
+      seenRunning = seenRunning || st.running;
+      if (!st.running && (seenRunning || /finished with exit code/.test(st.log))) {
+        const ok = /finished with exit code 0/.test(st.log);
+        state.innerHTML = ok ? "Done. Reload the page to get the new Hub." : '<span class="err">The update did not finish cleanly; see the log above.</span>';
+        if (ok) state.innerHTML += ' <button class="btn primary" onclick="location.reload()">Reload</button>';
+        return;
+      }
+      state.textContent = "running…";
+    } catch (e) {
+      misses += 1;
+      state.textContent = `Waiting for the Hub to come back (services are restarting)… ${misses}`;
+    }
+    setTimeout(poll, 2000);
+  }
+  poll();
+}
+
 // One listener for every button the page re-renders.
 document.addEventListener("click", event => {
   const b = event.target.closest("button");
   if (!b) return;
-  if (b.dataset.info) cheatsheet(b.dataset.info);
+  if (b.id === "update-check") checkUpdates();
+  else if (b.id === "update-run") runUpdate();
+  else if (b.dataset.info) cheatsheet(b.dataset.info);
   else if (b.dataset.details) openDetails(b.dataset.details);
   else if (b.dataset.service) serviceAction(b.dataset.service, b.dataset.action, b);
   else if (b.dataset.job === "chat") openChat(b.dataset.provider);

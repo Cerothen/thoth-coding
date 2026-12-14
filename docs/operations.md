@@ -319,6 +319,15 @@ with an `x-thoth-signature: sha256=<hmac>` header when `--secret-file` is set.
 
 ## Updates and rollback
 
+From the Hub (Updates and alerts tab):
+
+- **Check for updates** runs `thoth update --check`.
+- **Update now** runs `thoth update --yes` as the transient unit `thoth-hub-update`. Its log is in
+  `/var/lib/thoth/hub/update.log`, and the Hub keeps showing it while the router and the Hub restart.
+
+Hub sign-ins are kept in `/var/lib/thoth/hub/sessions.json` (root-only, SHA-256 digests of the cookies). They survive
+restarts until they expire. Delete the file and restart `thoth-hub-agent` to sign everyone out.
+
 Each release pins every component in `versions.lock`. `thoth update` installs
 new versions beside the running ones, backs up each service's config and data
 to `/var/lib/thoth/backups/update-<ts>/`, flips `current`, restarts and health

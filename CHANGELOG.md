@@ -5,8 +5,10 @@ All user-facing changes are recorded here. Releases use `YY.MM.DDHHmm` (UTC) ver
 ## [Unreleased]
 
 ### NEW
+- Hub "Check for updates" and "Update now" buttons (Updates and alerts tab). The update runs as its own systemd unit, so restarting the router and the Hub does not cut it off, and the window shows its log through the restarts.
 
 ### IMPROVED
+- Hub sign-ins last through restarts of the Hub and the LXC, until they expire (`session_hours`, 12 by default) or you sign out. Only digests of the cookies are saved, root-only.
 
 ### FIXED
 

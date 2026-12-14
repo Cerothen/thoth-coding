@@ -82,7 +82,7 @@ def ollama_model_info(paths: Paths) -> dict[str, Any]:
 def create_app(paths: Paths | None = None, password_check=check_password) -> FastAPI:
     paths = paths or Paths.from_env()
     hub_file = paths.etc / "hub.yaml"
-    sessions = Sessions()
+    sessions = Sessions(paths.hub_dir / "sessions.json")
     limiter = LoginLimiter()
     jobs: dict[str, pty.Job] = {}
     @asynccontextmanager
@@ -277,6 +277,9 @@ def create_app(paths: Paths | None = None, password_check=check_password) -> Fas
             if not names or any(n not in known for n in names):
                 raise HTTPException(status_code=400, detail="providers must be existing provider names")
             return f"Failover order for {alias}", [_thoth_cli(), "routing", "order", alias, ",".join(names)]
+
+        if action == "update-check":
+            return "Check for thoth updates", [_thoth_cli(), "update", "--check"]
 
         if action == "ollama-fit":
             return "Find the largest coordinator context", [_thoth_cli(), "ollama", "fit"]
@@ -665,6 +668,52 @@ def create_app(paths: Paths | None = None, password_check=check_password) -> Fas
             chat.stream(paths, model, system + [m for m in messages if m["role"] != "system"],
                         url=chat.ROUTER_CHAT_URL, key=chat.router_admin_key(paths)),
             media_type="text/event-stream", headers={"cache-control": "no-store", "x-accel-buffering": "no"})
+
+    # ---------- updating thoth from the Hub ----------
+    # The update restarts the router and this agent, which would kill a job
+    # running under them. So it runs as its own transient systemd unit and
+    # writes to a log file the Hub reads (also after the restart).
+
+    update_unit = "thoth-hub-update"
+    update_log = paths.hub_dir / "update.log"
+
+    def update_running() -> bool:
+        result = subprocess_run(["systemctl", "is-active", "--quiet", update_unit])
+        return result.returncode == 0
+
+    @app.get("/update/status")
+    async def update_status(request: Request):
+        whoami(request)
+        running = await run_in_threadpool(update_running)
+        try:
+            text = update_log.read_text(errors="replace")[-20000:]
+            started = update_log.stat().st_mtime
+        except OSError:
+            text, started = "", None
+        return {"running": running, "log": text, "updated": started}
+
+    @app.post("/update/start")
+    async def update_start(request: Request):
+        user = whoami(request)
+        if await run_in_threadpool(update_running):
+            raise HTTPException(status_code=409, detail="an update is already running")
+        update_log.parent.mkdir(parents=True, exist_ok=True)
+        update_log.write_text("")
+        os.chmod(update_log, 0o600)
+        script = (f"echo \"Started from the Hub by {shlex.quote(user)} at $(date -u '+%F %T UTC')\"; "
+                  f"{shlex.quote(_thoth_cli())} update --yes; code=$?; "
+                  "echo; echo \"thoth update finished with exit code $code\"; exit $code")
+        await run_in_threadpool(subprocess_run, ["systemctl", "reset-failed", update_unit])
+        result = await run_in_threadpool(subprocess_run, [
+            "systemd-run", f"--unit={update_unit}", "--collect", "--quiet",
+            "--description=thoth update started from the Hub",
+            f"--property=StandardOutput=append:{update_log}", f"--property=StandardError=append:{update_log}",
+            "--setenv=NO_COLOR=1", "--setenv=TERM=dumb",
+            "/bin/bash", "-c", script])
+        if result.returncode != 0:
+            raise HTTPException(status_code=500, detail=f"could not start the update: {result.stderr.strip()[:300]}")
+        audit(user, request, "started thoth update")
+        return {"ok": True}
 
     # ---------- Claude Code sessions (request history tree) ----------
 

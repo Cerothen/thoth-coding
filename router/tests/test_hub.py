@@ -1010,3 +1010,46 @@ def test_coordinator_delegate_guard_refuses_main_session_edits_only(tmp_path):
         assert bash(writes) == "deny", writes
     for reads in ("git status", "pytest -q 2>&1 | tail", "ls > /dev/null", "grep -n foo src/x.py", "make test 2>/dev/null"):
         assert bash(reads) is None, reads
+
+
+def test_sign_ins_survive_an_agent_restart_and_store_no_cookie(tmp_path):
+    from thoth_router.agent.auth import Sessions
+    path = tmp_path / "hub" / "sessions.json"
+    token = Sessions(path).create("root", "password", 12)
+    assert token not in path.read_text() and oct(path.stat().st_mode & 0o777) == "0o600"
+    restarted = Sessions(path)
+    assert restarted.get(token).user == "root"
+    restarted.drop(token)
+    assert Sessions(path).get(token) is None
+    expired = Sessions(path).create("root", "password", -1)
+    assert Sessions(path).get(expired) is None
+
+
+def test_update_runs_as_its_own_unit_and_its_log_is_readable(hub, monkeypatch):
+    from thoth_router.agent import app as agent_app
+    sign_in(hub)
+    calls = []
+
+    def fake_run(argv):
+        calls.append(argv)
+        active = argv[:2] == ["systemctl", "is-active"] and any(c[0] == "systemd-run" for c in calls)
+        return type("R", (), {"returncode": 0 if active or argv[0] != "systemctl" or argv[1] != "is-active" else 3,
+                              "stdout": "", "stderr": ""})()
+    monkeypatch.setattr(agent_app, "subprocess_run", fake_run)
+    assert hub.get("/hub/api/update/status").json()["running"] is False
+    assert hub.post("/hub/api/update/start", json={}).status_code == 403  # CSRF header missing
+    assert hub.post("/hub/api/update/start", json={}, headers=CSRF).status_code == 200
+    unit = next(c for c in calls if c[0] == "systemd-run")
+    assert "--unit=thoth-hub-update" in unit and "update --yes" in unit[-1]
+    assert hub.post("/hub/api/update/start", json={}, headers=CSRF).status_code == 409  # already running
+    assert hub.get("/hub/api/update/status").json()["running"] is True
+
+
+def test_request_history_endpoints_after_sign_in(hub):
+    sign_in(hub)
+    data = hub.get("/hub/api/requests").json()
+    assert data == {"live": [], "rows": []}
+    assert hub.get("/hub/api/requests/tools?group=server&range=24h").json()["rows"] == []
+    assert hub.get("/hub/api/requests/tools?group=nope").status_code == 400
+    assert hub.post("/hub/api/requests/stop", json={"session": "s1"}, headers=CSRF).json() == {"stopped": []}
+    assert hub.get("/hub/api/requests/99").status_code == 404

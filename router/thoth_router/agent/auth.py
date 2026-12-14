@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
+import os
 import secrets
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 
 log = logging.getLogger("thoth.hub")
@@ -23,32 +26,73 @@ class Session:
     expires: float
 
 
-class Sessions:
-    """In memory on purpose: restarting the agent signs everyone out."""
+def _digest(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
 
-    def __init__(self) -> None:
+
+class Sessions:
+    """Hub sign-ins. With a file, they survive restarts of the agent (and of
+    the whole LXC) until they expire or the user signs out. The file holds
+    only SHA-256 digests of the cookies, root-only, so reading it does not
+    give anyone a way in."""
+
+    def __init__(self, path: Path | None = None) -> None:
+        self.path = path
         self._sessions: dict[str, Session] = {}
         self._lock = threading.Lock()
+        self._load()
+
+    def _load(self) -> None:
+        if not self.path or not self.path.exists():
+            return
+        try:
+            stored = json.loads(self.path.read_text())
+            now = time.time()
+            self._sessions = {digest: Session(**fields) for digest, fields in stored.items()
+                              if fields.get("expires", 0) > now}
+        except (OSError, ValueError, TypeError):
+            log.warning("hub: could not read saved sign-ins from %s; everyone signs in again", self.path)
+            self._sessions = {}
+
+    def _save(self) -> None:
+        if not self.path:
+            return
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            temp = self.path.with_suffix(".tmp")
+            fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w") as handle:
+                json.dump({d: asdict(s) for d, s in self._sessions.items()}, handle)
+            os.replace(temp, self.path)
+        except OSError:
+            log.exception("hub: could not save sign-ins")
 
     def create(self, user: str, method: str, hours: float) -> str:
         token = secrets.token_urlsafe(32)
+        now = time.time()
         with self._lock:
-            self._sessions[token] = Session(user, method, time.time() + hours * 3600)
+            # Drop expired ones whenever someone signs in, so the file stays small.
+            self._sessions = {d: s for d, s in self._sessions.items() if s.expires > now}
+            self._sessions[_digest(token)] = Session(user, method, now + hours * 3600)
+            self._save()
         return token
 
     def get(self, token: str) -> Session | None:
         if not token:
             return None
+        digest = _digest(token)
         with self._lock:
-            session = self._sessions.get(token)
+            session = self._sessions.get(digest)
             if session and session.expires < time.time():
-                del self._sessions[token]
+                del self._sessions[digest]
+                self._save()
                 return None
             return session
 
     def drop(self, token: str) -> None:
         with self._lock:
-            self._sessions.pop(token, None)
+            if self._sessions.pop(_digest(token), None):
+                self._save()
 
 
 class LoginLimiter:
