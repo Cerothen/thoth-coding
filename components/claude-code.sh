@@ -19,7 +19,9 @@ comp_claude_code_install() {
 # instead, through the router: claude-sonnet-* maps to the sonnet alias (cloud
 # first, Ollama as the last resort).
 claude_router_settings() {
-  jq -n --arg key "$(router_key claude-code)" '{
+  # CLAUDE_CODE_MAX_CONTEXT_TOKENS applies only to model IDs Claude Code does
+  # not know (thoth-coordinator); sub-agents on Claude models keep their own.
+  jq -n --arg key "$(router_key claude-code)" --arg window "$(coordinator_claude_window)" '{
     model: "thoth-coordinator",
     env: {
       ANTHROPIC_BASE_URL: "http://127.0.0.1:4000",
@@ -32,7 +34,7 @@ claude_router_settings() {
       ENABLE_TOOL_SEARCH: "true",
       CLAUDE_CODE_AUTO_MODE_SERVER: "0",
       CLAUDE_CODE_AUTO_MODE_MODEL: "claude-sonnet-5-5",
-      CLAUDE_CODE_MAX_OUTPUT_TOKENS: "32000"
+      CLAUDE_CODE_MAX_CONTEXT_TOKENS: $window
     },
     hooks: {
       PreToolUse: [{
@@ -84,7 +86,10 @@ comp_claude_code_configure() {
   if ! is_dry_run; then
     [[ -f "$settings" ]] || echo '{}' > "$settings"
     # Our keys win; anything else the user set is kept.
-    write_if_changed "$settings" "$(jq -s '.[0] * .[1]' "$settings" <(claude_router_settings))" 600 || true
+    # 26.12.140249 set a 32000 output cap that made things worse: drop ours, keep a user's own value.
+    write_if_changed "$settings" "$(jq -s '.[0] * .[1]
+      | if .env.CLAUDE_CODE_MAX_OUTPUT_TOKENS == "32000" then del(.env.CLAUDE_CODE_MAX_OUTPUT_TOKENS) else . end' \
+      "$settings" <(claude_router_settings))" 600 || true
   fi
 
   # claude-direct: native login, no router. A separate config dir keeps the

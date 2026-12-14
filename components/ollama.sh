@@ -153,7 +153,25 @@ cmd_ollama_model() {
     comp_ollama_configure
     die "$model did not fit; the coordinator is back on $previous" "pick a smaller model: thoth ollama model"
   fi
+  coordinator_limits_refresh
   log_ok "coordinator now runs $model ($(state_get ollama context)); Claude Code and Open WebUI pick it up on the next request"
+}
+
+# A new context size moves the router's reply cap and the window Claude Code
+# compacts at (see coordinator_output_cap); `thoth update` sets both too.
+coordinator_limits_refresh() {
+  local env_file="$THOTH_ETC/env/router.env" cap settings
+  cap="$(coordinator_output_cap)"
+  if [[ -f "$env_file" ]] && ! grep -qx "THOTH_OLLAMA_MAX_OUTPUT_TOKENS=$cap" "$env_file"; then
+    write_if_changed "$env_file" "$(grep -v '^THOTH_OLLAMA_MAX_OUTPUT_TOKENS=' "$env_file")
+THOTH_OLLAMA_MAX_OUTPUT_TOKENS=$cap" 600 || true
+    systemctl restart thoth-router || log_warn "restart the router to apply the new reply cap: systemctl restart thoth-router"
+  fi
+  settings="$(user_home "$DEV_USER")/.claude/settings.json"
+  if [[ -f "$settings" ]]; then
+    write_if_changed "$settings" "$(jq --arg w "$(coordinator_claude_window)" '.env.CLAUDE_CODE_MAX_CONTEXT_TOKENS = $w' "$settings")" 600 || true
+    chown "$DEV_USER:$DEV_USER" "$settings"
+  fi
 }
 
 # Interactive installs ask once; unattended installs use --ollama-model or the default.

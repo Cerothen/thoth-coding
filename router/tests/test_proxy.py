@@ -150,3 +150,11 @@ def test_ollama_replies_are_capped_so_a_looping_model_stops_early(client):
     assert cap_output("anthropic", {"max_tokens": 10})["max_tokens"] == 10  # smaller limits are kept
     assert cap_output("openai", {}, 100) == {"max_tokens": 100}
     assert cap_output("openai", {"max_completion_tokens": 500}, 100) == {"max_completion_tokens": 100}
+
+
+def test_replies_that_hit_their_limit_are_recorded_as_cut_off():
+    from thoth_router.proxy import outcome_from_text
+    assert outcome_from_text(200, 'data: {"delta":{"stop_reason":"max_tokens"},"usage":{"output_tokens":16384}}') == "cut-off"
+    assert outcome_from_text(200, '{"choices":[{"finish_reason":"length"}]}') == "cut-off"
+    assert outcome_from_text(200, 'data: {"delta":{"stop_reason":"end_turn"}}') == "ok"
+    assert outcome_from_text(400, "{}") == "client-error"

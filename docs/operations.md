@@ -193,12 +193,22 @@ The installer tries 64K context with a q8_0 KV cache and keeps it only if
 `ollama ps` shows 100% GPU, then falls back to 48K, q4_0 KV, and finally 32K.
 `thoth doctor` shows the result; `thoth update --models` re-runs the check.
 
-Output limits: the coordinator keeps its base model's own sampling settings
-(greedy decoding makes thinking models loop), and the router caps each Ollama
-reply at 16384 tokens (`THOTH_OLLAMA_MAX_OUTPUT_TOKENS` in the router's
-environment). Claude Code itself is capped at 32000 output tokens
-(`CLAUDE_CODE_MAX_OUTPUT_TOKENS` in `~/.claude/settings.json`), so a runaway
-reply stops early instead of running to 128K.
+Output limits: Ollama stops a reply where the coordinator's context fills up,
+and Claude Code reports any reply that stops on a limit as "response exceeded
+the N output token maximum" (N is Claude Code's own setting, not what was
+used). So thoth keeps prompt plus reply inside the context:
+
+- the router caps each coordinator reply at a quarter of the context, at most
+  16384 tokens (`THOTH_OLLAMA_MAX_OUTPUT_TOKENS` in the router's environment);
+- Claude Code assumes a window of the context minus that cap
+  (`CLAUDE_CODE_MAX_CONTEXT_TOKENS`, 49152 for a 64K context) and compacts
+  before it. The variable only applies to `thoth-coordinator`; sub-agents on
+  Claude models keep their own windows and output limits;
+- the coordinator keeps its base model's own sampling settings (greedy
+  decoding makes thinking models loop).
+
+The debug report lists replies that hit a limit under "Router requests that
+failed or were cut off", with their token counts.
 
 ## Choosing the coordinator model
 

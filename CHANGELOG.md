@@ -8,7 +8,12 @@ All user-facing changes are recorded here. Releases use `YY.MM.DDHHmm` (UTC) ver
 
 ### IMPROVED
 
+- The router records replies that stop on an output or context limit (`cut-off`), and the debug report lists them with their token counts.
+
 ### FIXED
+
+- "Response exceeded the N output token maximum" in long Claude Code sessions: Claude Code assumed a far larger window for the coordinator than its Ollama context, never compacted, and Ollama stopped replies where the context filled up. Claude Code now compacts at the coordinator's real context minus room for one reply, and the router caps coordinator replies to fit.
+- Removed the 32000 output-token cap that 26.12.140249 set for Claude Code; sub-agents get their normal output limits back.
 
 ## [26.12.140249]
 

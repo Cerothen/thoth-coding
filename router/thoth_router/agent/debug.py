@@ -114,12 +114,14 @@ def _ledger_errors(paths: Paths, since: float) -> list[str]:
     try:
         db = sqlite3.connect(f"file:{paths.ledger_file}?mode=ro", uri=True)
         rows = db.execute(
-            "SELECT ts, client, alias, provider, model, status, outcome FROM requests"
+            "SELECT ts, client, alias, provider, model, status, outcome, input_tokens, output_tokens FROM requests"
             " WHERE ts >= ? AND outcome != 'ok' ORDER BY ts DESC LIMIT 40", (since,)).fetchall()
         db.close()
     except sqlite3.Error as exc:
         return [f"(ledger unreadable: {exc})"]
+    # cut-off = the reply hit its output or context limit (stop_reason max_tokens).
     return [f"{_when(r[0])} client={r[1]} alias={r[2]} provider={r[3]} model={r[4]} status={r[5]} outcome={r[6]}"
+            f" tokens_in={r[7] if r[7] is not None else '?'} tokens_out={r[8] if r[8] is not None else '?'}"
             for r in rows]
 
 
@@ -249,7 +251,7 @@ def build_report(paths: Paths, failed_jobs: list[dict[str, Any]], attached_logs:
     if not rows:
         add("- none configured (or never checked)")
     add("")
-    add("## Router requests that failed")
+    add("## Router requests that failed or were cut off")
     errors = _ledger_errors(paths, since)
     add("```\n" + ("\n".join(errors) or "none") + "\n```")
     add("")

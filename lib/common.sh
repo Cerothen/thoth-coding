@@ -229,6 +229,36 @@ service_bind() {
 }
 
 # state_set <component> <field> <value>
+# The coordinator's context window (tokens), as the Ollama fit check proved it.
+coordinator_context() {
+  local saved
+  saved="$(state_get ollama context)"
+  saved="${saved%%/*}"
+  if [[ "$saved" =~ ^[0-9]+$ ]]; then
+    printf '%s' "$saved"
+  else
+    printf '65536'
+  fi
+}
+
+# Most output tokens one coordinator reply may use: a quarter of its context,
+# at most 16384. The router enforces it, so a looping model stops early.
+coordinator_output_cap() {
+  local ctx cap
+  ctx="$(coordinator_context)"
+  cap=$((ctx / 4))
+  (( cap > 16384 )) && cap=16384
+  printf '%s' "$cap"
+}
+
+# The window Claude Code should assume for the coordinator: the context minus
+# room for one reply. Ollama stops a reply where the context fills up, and
+# Claude Code reports that as "response exceeded the output token maximum";
+# compacting before this point keeps prompt plus reply inside the context.
+coordinator_claude_window() {
+  printf '%s' $(( $(coordinator_context) - $(coordinator_output_cap) ))
+}
+
 state_set() {
   is_dry_run && return 0
   state_init

@@ -62,3 +62,14 @@ teardown() { teardown_thoth_env; }
   state_set ollama keep_alive forever
   [ "$(keep_alive_for_ollama)" = "-1" ]
 }
+
+@test "coordinator limits leave room for one reply inside the context" {
+  export THOTH_VERSION=test
+  source "$THOTH_HOME/lib/common.sh"
+  [ "$(coordinator_output_cap)" = "16384" ]  # no fit recorded yet: 64K assumed
+  state_set ollama context "65536/q8_0"
+  [ "$(coordinator_claude_window)" = "49152" ]
+  state_set ollama context "32768/q8_0 (no GPU)"
+  [ "$(coordinator_output_cap)" = "8192" ]
+  [ "$(coordinator_claude_window)" = "24576" ]
+}

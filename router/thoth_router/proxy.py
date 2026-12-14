@@ -40,6 +40,20 @@ _USAGE_PATTERNS = {
 }
 
 
+_STOP_REASON = re.compile(r'"(?:stop_reason|finish_reason)"\s*:\s*"(\w+)"')
+# A reply that ran out of room: Claude Code reports these as "response
+# exceeded the N output token maximum", whatever really stopped the model.
+CUT_OFF_REASONS = {"max_tokens", "length", "model_context_window_exceeded"}
+
+
+def outcome_from_text(status: int, text: str) -> str:
+    """Ledger outcome: ok, client-error, or cut-off (the reply hit an output or context limit)."""
+    if status >= 400:
+        return "client-error"
+    reasons = _STOP_REASON.findall(text)
+    return "cut-off" if reasons and reasons[-1] in CUT_OFF_REASONS else "ok"
+
+
 def _usage_from_text(text: str) -> tuple[int | None, int | None]:
     """Last reported token counts in a JSON body or SSE stream tail."""
     found: dict[str, int | None] = {}
@@ -161,8 +175,9 @@ class Forwarder:
         if not streaming:
             content = await upstream.aread()
             await upstream.aclose()
-            input_tokens, output_tokens = _usage_from_text(content[-4096:].decode("utf-8", "replace"))
-            self._record(ctx, target, status, "ok" if status < 400 else "client-error", input_tokens, output_tokens)
+            text = content[-4096:].decode("utf-8", "replace")
+            input_tokens, output_tokens = _usage_from_text(text)
+            self._record(ctx, target, status, outcome_from_text(status, text), input_tokens, output_tokens)
             return Response(content, status_code=status,
                             media_type=upstream.headers.get("content-type", "application/json"),
                             headers=self._route_headers(target, ctx))
@@ -178,8 +193,9 @@ class Forwarder:
                 yield chunk
 
         def finish() -> None:
-            input_tokens, output_tokens = _usage_from_text(tail.decode("utf-8", "replace"))
-            self._record(ctx, target, status, "ok" if status < 400 else "client-error", input_tokens, output_tokens)
+            text = tail.decode("utf-8", "replace")
+            input_tokens, output_tokens = _usage_from_text(text)
+            self._record(ctx, target, status, outcome_from_text(status, text), input_tokens, output_tokens)
 
         async def close_and_finish() -> None:
             await upstream.aclose()
