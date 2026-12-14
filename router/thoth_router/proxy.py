@@ -77,6 +77,18 @@ class RouteContext:
 # 3060 is many minutes of wasted GPU before an error. The coordinator plans
 # and delegates; it never needs long outputs.
 OLLAMA_MAX_OUTPUT_TOKENS = int(os.environ.get("THOTH_OLLAMA_MAX_OUTPUT_TOKENS", "16384"))
+# The coordinator's context window as the fit check found it (`thoth ollama fit`).
+OLLAMA_CONTEXT = int(os.environ.get("THOTH_OLLAMA_CONTEXT", "65536"))
+# A reply needs at least this much room; with less, the turn overflows to a subscription model.
+MIN_REPLY_TOKENS = 4096
+
+
+def local_reply_room(body: dict[str, Any], context: int = OLLAMA_CONTEXT,
+                     cap: int = OLLAMA_MAX_OUTPUT_TOKENS) -> int:
+    """Output tokens the coordinator can still produce after this prompt, at
+    most `cap`. Ollama stops a reply (or drops the start of the prompt) where
+    its context fills up, so a turn with too little room must go elsewhere."""
+    return max(0, min(cap, context - estimate_tokens(body, chars_per_token=3.5)))
 
 
 def cap_output(kind: str, body: dict[str, Any], limit: int = OLLAMA_MAX_OUTPUT_TOKENS) -> dict[str, Any]:
@@ -114,12 +126,21 @@ class Forwarder:
 
     def pick_alias(self, kind: str, body: dict[str, Any]) -> tuple[Alias, bool]:
         alias = self.table.resolve(body.get("model"))
-        if kind == "anthropic" and alias.escalate_to and should_escalate(body):
-            target_alias = self.table.aliases.get(alias.escalate_to)
-            if target_alias and target_alias.targets:
-                log.warning("escalating %s turn to %s after repeated identical tool failures",
-                            alias.name, target_alias.name)
-                return target_alias, True
+        if not alias.escalate_to:
+            return alias, False
+        target_alias = self.table.aliases.get(alias.escalate_to)
+        if not (target_alias and target_alias.targets):
+            return alias, False
+        if kind == "anthropic" and should_escalate(body):
+            log.warning("escalating %s turn to %s after repeated identical tool failures",
+                        alias.name, target_alias.name)
+            return target_alias, True
+        # Overflow: only when the local model cannot hold this turn at all.
+        local_first = bool(alias.targets) and alias.targets[0].backend == "ollama"
+        if local_first and local_reply_room(body) < MIN_REPLY_TOKENS:
+            log.warning("%s turn does not fit the %d-token local context; sending it to %s",
+                         alias.name, OLLAMA_CONTEXT, target_alias.name)
+            return target_alias, True
         return alias, False
 
     async def forward(self, kind: str, body: dict[str, Any], headers: dict[str, str], client: str) -> Response:
@@ -147,7 +168,8 @@ class Forwarder:
             return 502, f"unknown backend {target.backend}"
         payload = dict(body, model=target.model)
         if target.backend == "ollama":
-            payload = cap_output(ctx.kind, payload)
+            # Never ask for more output than the context still has room for.
+            payload = cap_output(ctx.kind, payload, max(MIN_REPLY_TOKENS, local_reply_room(body)))
         request = self.http.build_request("POST", base.rstrip("/") + PATHS[ctx.kind],
                                           json=payload, headers=self._upstream_headers(target, headers))
         try:
@@ -233,8 +255,9 @@ class Forwarder:
         return JSONResponse(payload, status_code=status)
 
 
-def estimate_tokens(body: dict[str, Any]) -> int:
+def estimate_tokens(body: dict[str, Any], chars_per_token: float = 4.0) -> int:
     """Rough count for /v1/messages/count_tokens, which Ollama lacks.
-    About 4 characters per token is close enough for Claude Code's budgeting."""
+    About 4 characters per token is close enough for Claude Code's budgeting;
+    the overflow check uses 3.5 to err on the side of a reply that fits."""
     text = json.dumps({k: body.get(k) for k in ("system", "messages", "tools")}, ensure_ascii=False)
-    return max(1, len(text) // 4)
+    return max(1, int(len(text) / chars_per_token))

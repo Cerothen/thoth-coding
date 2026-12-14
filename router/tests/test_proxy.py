@@ -158,3 +158,22 @@ def test_replies_that_hit_their_limit_are_recorded_as_cut_off():
     assert outcome_from_text(200, '{"choices":[{"finish_reason":"length"}]}') == "cut-off"
     assert outcome_from_text(200, 'data: {"delta":{"stop_reason":"end_turn"}}') == "ok"
     assert outcome_from_text(400, "{}") == "client-error"
+
+
+@respx.mock
+def test_a_turn_too_big_for_the_local_context_overflows_to_the_escalation_alias(client):
+    from thoth_router import proxy
+    sonnet = respx.post("http://cliproxy.test/v1/messages").mock(
+        return_value=httpx.Response(200, json={"type": "message", "usage": {"input_tokens": 5, "output_tokens": 2}}))
+    local = respx.post("http://ollama.test/v1/messages").mock(
+        return_value=httpx.Response(200, json={"type": "message", "usage": {"input_tokens": 5, "output_tokens": 2}}))
+    huge = "x" * int(proxy.OLLAMA_CONTEXT * 3.5)  # more tokens than the local context holds
+    response = client.post("/v1/messages", headers=AUTH, json={
+        "model": "thoth-coordinator", "max_tokens": 1000, "messages": [{"role": "user", "content": huge}]})
+    assert response.status_code == 200 and sonnet.called and not local.called
+    assert response.headers["x-thoth-escalated"] == "1"
+    # A turn that fits stays local, with its reply limited to the room left.
+    client.post("/v1/messages", headers=AUTH, json={
+        "model": "thoth-coordinator", "max_tokens": 128000, "messages": [{"role": "user", "content": "hi"}]})
+    assert local.called
+    assert proxy.local_reply_room({"messages": [{"role": "user", "content": "y" * 35000}]}, 20000, 16384) < 16384

@@ -46,6 +46,7 @@ Install and health
   status                     versions and service states
   ollama keep-alive [5m|15m|30m|60m|forever]   how long the model stays in VRAM
   ollama model [tag]                            show suggestions / change the coordinator model
+  ollama fit                                   find the largest context that fits the GPU (per model, remembered)
   code-server tls [on|off|renew]                code-server's own HTTPS on :8080 (default off; Caddy serves /code/)
   https [renew]                                 Caddy HTTPS front door: URLs, certificate, new certificate
   logs <service>             follow a service's journal
@@ -362,13 +363,17 @@ main() {
     auth) require_root; admin provider reauth "$@" ;;
     ollama)
       local sub="${1:-}"
-      [[ "$sub" == "keep-alive" || "$sub" == "model" ]] \
-        || die "usage: thoth ollama keep-alive [5m|15m|30m|60m|forever] | thoth ollama model [tag]"
+      [[ "$sub" == "keep-alive" || "$sub" == "model" || "$sub" == "fit" ]] \
+        || die "usage: thoth ollama keep-alive [5m|15m|30m|60m|forever] | thoth ollama model [tag] | thoth ollama fit"
       shift
-      [[ $# -gt 0 ]] && require_root
+      [[ $# -gt 0 || "$sub" == "fit" ]] && require_root
       load_versions
       load_components
-      if [[ "$sub" == "model" ]]; then cmd_ollama_model "$@"; else cmd_ollama_keep_alive "$@"; fi
+      case "$sub" in
+        model) cmd_ollama_model "$@" ;;
+        fit) cmd_ollama_fit ;;
+        *) cmd_ollama_keep_alive "$@" ;;
+      esac
       ;;
     code-server)
       [[ "${1:-}" == "tls" ]] || die "usage: thoth code-server tls [on|off|renew]"

@@ -114,6 +114,7 @@ CLIPROXY_URL=http://127.0.0.1:8317
 CLIPROXY_KEY=$(secret_get_or_create CLIPROXY_CLIENT_KEY)
 THOTH_HUB_AGENT_SOCKET=/run/thoth-hub/agent.sock
 THOTH_HUB_STATIC=$(current_link router)/static
+THOTH_OLLAMA_CONTEXT=$(coordinator_context)
 THOTH_OLLAMA_MAX_OUTPUT_TOKENS=$(coordinator_output_cap)" 600 || true
 
   # Router is updated by every release, so this also brings new unit drop-ins

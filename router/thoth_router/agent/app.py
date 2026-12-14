@@ -68,8 +68,14 @@ def ollama_model_info(paths: Paths) -> dict[str, Any]:
             if line.strip() and not line.startswith("#"):
                 tag, size, note = (line.split("\t") + ["", ""])[:3]
                 suggestions.append({"tag": tag, "size": size, "note": note})
+    try:
+        fits = json.loads((paths.etc / "ollama" / "fits.json").read_text())
+    except (OSError, ValueError):
+        fits = {}
     return {"model": ollama.get("base_model") or pinned, "default": pinned,
-            "context": ollama.get("context", ""), "suggestions": suggestions}
+            "context": ollama.get("context", ""), "suggestions": suggestions,
+            # Largest context found per model by `thoth ollama fit` (kept when switching models).
+            "fits": fits if isinstance(fits, dict) else {}}
 
 
 def create_app(paths: Paths | None = None, password_check=check_password) -> FastAPI:
@@ -241,6 +247,9 @@ def create_app(paths: Paths | None = None, password_check=check_password) -> Fas
             if not card or not card.get("port") or mode not in ("all", "local", "default"):
                 raise HTTPException(status_code=400, detail="expose needs a service with a port and all|local|default")
             return f"Listen: {service} -> {mode}", [_thoth_cli(), "expose", service, mode]
+
+        if action == "ollama-fit":
+            return "Find the largest coordinator context", [_thoth_cli(), "ollama", "fit"]
 
         if action == "ollama-model":
             tag = str(body.get("model", "")).strip()

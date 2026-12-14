@@ -160,13 +160,15 @@ cmd_ollama_model() {
 # A new context size moves the router's reply cap and the window Claude Code
 # compacts at (see coordinator_output_cap); `thoth update` sets both too.
 coordinator_limits_refresh() {
-  local env_file="$THOTH_ETC/env/router.env" cap settings
-  cap="$(coordinator_output_cap)"
-  if [[ -f "$env_file" ]] && ! grep -qx "THOTH_OLLAMA_MAX_OUTPUT_TOKENS=$cap" "$env_file"; then
-    write_if_changed "$env_file" "$(grep -v '^THOTH_OLLAMA_MAX_OUTPUT_TOKENS=' "$env_file")
-THOTH_OLLAMA_MAX_OUTPUT_TOKENS=$cap" 600 || true
-    systemctl restart thoth-router || log_warn "restart the router to apply the new reply cap: systemctl restart thoth-router"
+  local env_file="$THOTH_ETC/env/router.env" limits settings
+  limits="THOTH_OLLAMA_CONTEXT=$(coordinator_context)
+THOTH_OLLAMA_MAX_OUTPUT_TOKENS=$(coordinator_output_cap)"
+  if [[ -f "$env_file" ]] && [[ "$(grep '^THOTH_OLLAMA_' "$env_file")" != "$limits" ]]; then
+    write_if_changed "$env_file" "$(grep -v '^THOTH_OLLAMA_' "$env_file")
+$limits" 600 || true
+    systemctl restart thoth-router || log_warn "restart the router to apply the new limits: systemctl restart thoth-router"
   fi
+  # Claude Code everywhere (CLI, the VS Code extension, CloudCLI) reads this file.
   settings="$(user_home "$DEV_USER")/.claude/settings.json"
   if [[ -f "$settings" ]]; then
     write_if_changed "$settings" "$(jq --arg w "$(coordinator_claude_window)" '.env.CLAUDE_CODE_MAX_CONTEXT_TOKENS = $w' "$settings")" 600 || true
@@ -243,24 +245,115 @@ comp_ollama_configure() {
     return 0
   fi
 
-  # Claude Code wants 64K+; try the largest fit that stays 100% on GPU.
-  local attempt ctx kv
-  for attempt in "65536 q8_0" "49152 q8_0" "65536 q4_0" "49152 q4_0" "32768 q8_0"; do
-    read -r ctx kv <<< "$attempt"
-    log_info "context fit check: ${ctx} tokens, ${kv} KV cache"
-    ollama_write_unit "$ctx" "$kv"
-    systemctl restart thoth-ollama
-    wait_for_http "$OLLAMA_URL/api/version" 60
-    ollama_build_coordinator "$ctx"
-    if ollama_warm_and_measure; then
-      state_set ollama context "$ctx/$kv"
-      log_ok "coordinator fits on GPU at ${ctx} tokens with ${kv} KV cache"
-      return 0
-    fi
-    log_warn "spilled to CPU at ${ctx}/${kv}; trying a smaller fit"
+  # A fit found earlier for this model (kept per model, so switching away
+  # and back skips the search); otherwise search from 32K upward.
+  local known
+  known="$(ollama_fit_lookup "$(ollama_base_model)")"
+  if [[ -n "$known" && "${THOTH_REPAIR:-0}" != "1" ]]; then
+    ollama_apply_fit "$known"
+    return 0
+  fi
+  ollama_fit_search
+}
+
+# ---------- context fit search ----------
+# Context sizes tried, smallest first. Claude Code needs 32K at the very least.
+OLLAMA_FIT_LADDER=(32768 49152 65536 98304 131072 196608 262144)
+
+ollama_fits_file() { printf '%s' "$THOTH_ETC/ollama/fits.json"; }
+
+# "ctx/kv" recorded for a base model, or nothing.
+ollama_fit_lookup() {
+  local file
+  file="$(ollama_fits_file)"
+  [[ -f "$file" ]] || return 0
+  jq -r --arg m "$1" '.[$m] | select(. != null) | "\(.context)/\(.kv)"' "$file" 2>/dev/null || true
+}
+
+ollama_fit_record() {
+  local model="$1" ctx="$2" kv="$3" native="$4" file tmp
+  file="$(ollama_fits_file)"
+  is_dry_run && return 0
+  mkdir -p "$(dirname "$file")"
+  [[ -f "$file" ]] || echo '{}' > "$file"
+  tmp="$(mktemp)"
+  jq --arg m "$model" --argjson c "$ctx" --arg k "$kv" --argjson n "$native" \
+    '.[$m] = {context: $c, kv: $k, native_context: $n, tested_at: (now | todate)}' "$file" > "$tmp"
+  mv "$tmp" "$file"
+  chmod 644 "$file"
+}
+
+# The longest context the base model supports (from its GGUF metadata).
+ollama_native_context() {
+  local native
+  native="$(curl -fsS --max-time 30 "$OLLAMA_URL/api/show" -d "{\"model\":\"$1\"}" 2>/dev/null \
+    | jq -r '[.model_info // {} | to_entries[] | select(.key | endswith(".context_length")) | .value][0] // empty')"
+  [[ "$native" =~ ^[0-9]+$ ]] && printf '%s' "$native" || printf '32768'
+}
+
+# Loads the coordinator at one context size and KV cache type; true when it
+# stays 100% on the GPU.
+ollama_fit_try() {
+  local ctx="$1" kv="$2"
+  log_info "context fit check: ${ctx} tokens, ${kv} KV cache"
+  ollama_write_unit "$ctx" "$kv"
+  systemctl restart thoth-ollama
+  wait_for_http "$OLLAMA_URL/api/version" 60 || return 1
+  ollama_build_coordinator "$ctx"
+  ollama_warm_and_measure
+}
+
+ollama_apply_fit() {
+  local fit="$1" ctx kv
+  ctx="${fit%%/*}"
+  kv="${fit#*/}"
+  kv="${kv%% *}"
+  ollama_write_unit "$ctx" "$kv"
+  systemctl restart thoth-ollama
+  wait_for_http "$OLLAMA_URL/api/version" 60 || die "ollama did not start" "journalctl -u thoth-ollama -n 50"
+  ollama_build_coordinator "$ctx"
+  state_set ollama context "$ctx/$kv"
+  log_ok "coordinator context: ${ctx} tokens with ${kv} KV cache"
+}
+
+# Tries larger and larger contexts until one no longer stays on the GPU, then
+# keeps the largest that did and records it for this model. q8_0 KV first;
+# once q8_0 stops fitting, larger sizes try only q4_0 (half the memory).
+ollama_fit_search() {
+  local model native ctx kv best="" passed
+  local -a kv_types=(q8_0 q4_0)
+  model="$(ollama_base_model)"
+  native="$(ollama_native_context "$model")"
+  log_info "searching the largest context for $model that stays on the GPU (model maximum: $native tokens)"
+  for ctx in "${OLLAMA_FIT_LADDER[@]}"; do
+    (( ctx <= native )) || break
+    passed=0
+    for kv in "${kv_types[@]}"; do
+      if ollama_fit_try "$ctx" "$kv"; then
+        best="$ctx/$kv"
+        passed=1
+        break
+      fi
+      log_warn "spilled to CPU at ${ctx}/${kv}"
+      [[ "$kv" == "q8_0" ]] && kv_types=(q4_0)
+    done
+    (( passed )) || break
   done
-  die "the coordinator does not fit on the GPU even at 32K context" \
+  [[ -n "$best" ]] || die "the coordinator does not fit on the GPU even at 32K context" \
     "free VRAM, or pick a smaller model: thoth ollama model"
+  ollama_fit_record "$model" "${best%%/*}" "${best#*/}" "$native"
+  ollama_apply_fit "$best"
+}
+
+# `thoth ollama fit`: searches again for the current model (a few minutes;
+# the coordinator is unavailable meanwhile), then points every client at it.
+cmd_ollama_fit() {
+  is_dry_run && { log_info "[dry-run] context fit search"; return 0; }
+  [[ "${THOTH_NO_GPU:-0}" == "1" ]] && die "no GPU: the coordinator stays at 32K"
+  wait_for_http "$OLLAMA_URL/api/version" 60 || die "ollama is not running" "systemctl start thoth-ollama"
+  ollama_fit_search
+  coordinator_limits_refresh
+  log_ok "Claude Code, the router and Open WebUI now use $(state_get ollama context)"
 }
 
 # Re-runs keep the context size an earlier run proved to fit, instead of
@@ -270,6 +363,8 @@ ollama_resume_fit() {
   saved="$(state_get ollama context)"
   [[ -n "$saved" && "${THOTH_REPAIR:-0}" != "1" ]] || return 1
   is_dry_run && return 0
+  # Installs from before the per-model search stopped at 64K: search once.
+  [[ "${THOTH_NO_GPU:-0}" == "1" || -n "$(ollama_fit_lookup "$(ollama_base_model)")" ]] || return 1
   ctx="${saved%%/*}"
   kv="${saved#*/}"
   kv="${kv%% *}"

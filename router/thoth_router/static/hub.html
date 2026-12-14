@@ -1513,7 +1513,18 @@ async function loadOllamaModel() {
       <td colspan="3"><input id="om-other" placeholder="other Ollama tag with tool support" value="${d.suggestions.some(m => m.tag === d.model) ? "" : esc(d.model)}"></td></tr>
     </tbody></table>
     <p class="muted">Changing it pulls the model and re-runs the GPU fit check (a few minutes). If it doesn't fit, the current model stays.</p>
-    <div class="actions"><button class="btn primary" id="om-apply">Use this model</button></div>`;
+    <div class="actions"><button class="btn primary" id="om-apply">Use this model</button>
+      <button class="btn" id="om-fit" title="Tries larger and larger contexts until one no longer stays on the GPU">Find the largest context</button></div>
+    ${Object.keys(d.fits || {}).length ? `<p class="muted" style="margin-top:12px">Largest context found per model (reused when you switch back):</p>
+      <table><thead><tr><th>Model</th><th>Context</th><th>KV cache</th><th>Model maximum</th><th>Tested</th></tr></thead><tbody>
+      ${Object.entries(d.fits).map(([m, f]) => `<tr><td>${code(m)}</td><td>${esc(f.context)}</td><td>${esc(f.kv)}</td>
+        <td>${esc(f.native_context || "?")}</td><td class="muted">${esc(f.tested_at ? new Date(f.tested_at).toLocaleString() : "")}</td></tr>`).join("")}
+      </tbody></table>` : ""}`;
+  box.querySelector("#om-fit").onclick = async () => {
+    if (!confirm("Search for the largest context that stays on the GPU? It restarts Ollama several times (a few minutes); Claude Code and Open WebUI wait meanwhile. Afterwards Claude Code, the router and Open WebUI use the result.")) return;
+    try { showJob(await api("jobs", {method: "POST", body: {action: "ollama-fit"}}), () => loadOllamaModel()); }
+    catch (e) { alert(e.message); }
+  };
   box.querySelector("#om-other").oninput = () => { box.querySelector("#om-other-radio").checked = true; };
   box.querySelector("#om-apply").onclick = async () => {
     const picked = box.querySelector('input[name="om"]:checked');

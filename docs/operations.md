@@ -189,9 +189,22 @@ the gateway actually serves; fix a provider with
 
 ## Coordinator context
 
-The installer tries 64K context with a q8_0 KV cache and keeps it only if
-`ollama ps` shows 100% GPU, then falls back to 48K, q4_0 KV, and finally 32K.
-`thoth doctor` shows the result; `thoth update --models` re-runs the check.
+The fit search loads the coordinator at 32K, 48K, 64K, 96K, 128K, 192K and
+256K tokens (never above the model's own maximum) and keeps the largest size
+that `ollama ps` shows at 100% GPU. It tries a q8_0 KV cache first and
+switches to q4_0 (half the memory) once q8_0 stops fitting. The result is
+kept per base model in `/etc/thoth/ollama/fits.json`, so switching models and
+back reuses it without searching again.
+
+Run it again with `thoth ollama fit` or the Hub's "Find the largest context"
+button (Coordinator model card). It restarts Ollama several times, then
+points the router and Claude Code at the new size. `thoth update` runs it once
+for a model that has no recorded result.
+
+Overflow: when one turn is too big for the local context (less than 4096
+tokens of room left for the reply), the router sends that turn to the
+coordinator's `escalate_to` alias (`sonnet`, your subscription) instead. Turns
+that fit stay local.
 
 Output limits: Ollama stops a reply where the coordinator's context fills up,
 and Claude Code reports any reply that stops on a limit as "response exceeded

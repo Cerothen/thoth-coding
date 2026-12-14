@@ -6,6 +6,9 @@ All user-facing changes are recorded here. Releases use `YY.MM.DDHHmm` (UTC) ver
 
 ### NEW
 
+- Context fit search: `thoth ollama fit` and the Hub's "Find the largest context" button try larger and larger coordinator contexts (up to 256K, within the model's own limit) until one no longer stays on the GPU. The result is kept per model and reused when you switch back; the router, Claude Code (CLI, VS Code extension, CloudCLI) and Open WebUI follow it. `thoth update` runs the search once for installs that stopped at 64K.
+- Overflow: a turn too big for the local context goes to the subscription model (the coordinator's `sonnet` escalation) instead of being cut off; every other turn stays local.
+
 ### IMPROVED
 
 ### FIXED
