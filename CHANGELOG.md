@@ -7,6 +7,14 @@ All user-facing changes are recorded here. Releases use `YY.MM.DDHHmm` (UTC) ver
 ### NEW
 
 ### IMPROVED
+
+### FIXED
+
+## [26.12.141510]
+
+### NEW
+
+### IMPROVED
 - Open WebUI: thoth's MCP servers (thoth, Playwright and every bridged server) are on by default in every chat, through Open WebUI's global model defaults. A model with its own tool list keeps it.
 
 ### FIXED
