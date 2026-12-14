@@ -6,6 +6,14 @@ All user-facing changes are recorded here. Releases use `YY.MM.DDHHmm` (UTC) ver
 
 ### NEW
 
+### IMPROVED
+
+### FIXED
+
+## [26.12.140044]
+
+### NEW
+
 - `playwright-insecure` MCP server for sites with self-signed or private-CA certificates: Claude Code always asks before it opens a site with it (ask rules, also in auto and bypass mode); the normal `playwright` server keeps checking certificates. The Playwright preset has an "Accept untrusted certificates" option that sets up the same asking.
 
 ### IMPROVED
