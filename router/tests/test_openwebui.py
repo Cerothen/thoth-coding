@@ -93,6 +93,7 @@ def test_sync_writes_bridge_config_and_registers(thoth_dirs, monkeypatch):
         "memory": {"type": "stdio", "command": "npx", "args": ["m"]}})
     monkeypatch.setattr(openwebui, "_unit_exists", lambda unit: True)
     monkeypatch.setattr(openwebui, "_systemctl", lambda *a: calls.append(a) or (1 if a[0] == "is-active" else 0))
+    monkeypatch.setattr(openwebui, "_unit_state", lambda unit: "inactive")
     monkeypatch.setattr(openwebui, "_wait_for_bridge", lambda names, key, timeout=120: [])
     thoth_dirs.secrets_file.write_text("MCPO_API_KEY=mk\nROUTER_KEY_open_webui=rk\n")
     (thoth_dirs.var / "open-webui").mkdir()
@@ -189,3 +190,19 @@ def test_web_search_uses_searxng_unless_another_engine_is_set(tmp_path):
     con.commit()
     con.close()
     assert openwebui.write_web_search(other) is False
+
+
+def test_sync_leaves_a_starting_bridge_alone(thoth_dirs, monkeypatch):
+    calls = []
+    monkeypatch.setattr(openwebui, "_claude_servers", lambda user: {
+        "memory": {"type": "stdio", "command": "npx", "args": ["m"]}})
+    monkeypatch.setattr(openwebui, "_unit_exists", lambda unit: True)
+    monkeypatch.setattr(openwebui, "_systemctl", lambda *a: calls.append(a) or 0)
+    monkeypatch.setattr(openwebui, "_wait_for_bridge", lambda names, key, timeout=120: [])
+    thoth_dirs.secrets_file.write_text("MCPO_API_KEY=mk\n")
+    openwebui.sync(thoth_dirs)  # writes the bridge config: restarts
+    assert ("restart", "--no-block", "thoth-mcpo") in calls
+    calls.clear()
+    monkeypatch.setattr(openwebui, "_unit_state", lambda unit: "activating")
+    openwebui.sync(thoth_dirs, restart_bridge=True)  # same config, bridge still starting
+    assert ("restart", "--no-block", "thoth-mcpo") not in calls

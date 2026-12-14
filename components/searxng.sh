@@ -14,6 +14,11 @@
 
 SEARXNG_PORT=8888
 SEARXNG_SETTINGS="$THOTH_ETC/searxng/settings.yml"
+# Defaults thoth shipped before (sha256 of the file text): a settings.yml
+# still exactly like one of them was never edited, so it gets the new one.
+SEARXNG_OLD_DEFAULTS=(
+  e7bd2232d5dd0255fee36f29e971d5087814391a56b6e27f6b75aa6fee82eee2 # 26.12.141526
+)
 
 comp_searxng_target() {
   # Resolve a branch name to a commit so the version dir is reproducible.
@@ -90,7 +95,8 @@ engines:
   - {name: bing, disabled: false}
   - {name: google, disabled: false}
   - {name: qwant, disabled: false}
-  - {name: startpage, disabled: false, inactive: false}
+  # Startpage changed its page and the engine fails on every search (2026-12).
+  - {name: startpage, disabled: true}
   - {name: mojeek, disabled: false, inactive: false}
   - {name: wikipedia, inactive: true}
   - {name: wikidata, inactive: true}
@@ -98,14 +104,50 @@ engines:
   # Tor-only engines: they fail to load without a Tor proxy.
   - {name: ahmia, inactive: true}
   - {name: torch, inactive: true}
+
+# Listing plugins replaces SearXNG's list. Left out: oa_doi_rewrite (on
+# whenever a DOI resolver is set, and it fails on every result in this
+# version) and tor_check.
+plugins:
+  searx.plugins.calculator.SXNGPlugin: {active: true}
+  searx.plugins.infinite_scroll.SXNGPlugin: {active: false}
+  searx.plugins.hash_plugin.SXNGPlugin: {active: true}
+  searx.plugins.self_info.SXNGPlugin: {active: true}
+  searx.plugins.unit_converter.SXNGPlugin: {active: true}
+  searx.plugins.ahmia_filter.SXNGPlugin: {active: true}
+  searx.plugins.hostnames.SXNGPlugin: {active: true}
+  searx.plugins.time_zone.SXNGPlugin: {active: true}
+  searx.plugins.tracker_url_remover.SXNGPlugin: {active: true}
 EOF
+}
+
+# Bot detection reads this even with the limiter off; Caddy is the only proxy
+# in front, so trust the X-Forwarded-For it sends.
+searxng_limiter_settings() {
+  cat <<'EOF'
+# Written by thoth. SearXNG's bot detection: https://docs.searxng.org/admin/searx.limiter.html
+[botdetection]
+trusted_proxies = ['127.0.0.0/8', '::1']
+EOF
+}
+
+# True when settings.yml is missing or still one of thoth's earlier defaults.
+searxng_settings_untouched() {
+  [[ -f "$SEARXNG_SETTINGS" ]] || return 0
+  local sum old
+  sum="$(printf '%s' "$(cat "$SEARXNG_SETTINGS")" | sha256sum | cut -d' ' -f1)"
+  for old in "${SEARXNG_OLD_DEFAULTS[@]}"; do
+    [[ "$sum" == "$old" ]] && return 0
+  done
+  return 1
 }
 
 comp_searxng_configure() {
   run_step mkdir -p "$THOTH_ETC/searxng" "$THOTH_VAR/searxng"
-  if [[ ! -f "$SEARXNG_SETTINGS" ]]; then
+  if searxng_settings_untouched; then
     write_if_changed "$SEARXNG_SETTINGS" "$(searxng_default_settings)" 640 || true
   fi
+  write_if_changed "$THOTH_ETC/searxng/limiter.toml" "$(searxng_limiter_settings)" 640 || true
   run_step chown -R root:thoth-searxng "$THOTH_ETC/searxng"
   run_step chmod 750 "$THOTH_ETC/searxng"
   run_step chown thoth-searxng:thoth-searxng "$THOTH_VAR/searxng"

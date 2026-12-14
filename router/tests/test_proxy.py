@@ -204,3 +204,28 @@ def test_a_stop_at_the_clients_own_limit_is_not_a_cut_off():
     assert client_limited("cut-off", {"max_tokens": 64000}, {"max_tokens": 16384}) == "cut-off"  # thoth's cap
     assert client_limited("cut-off", {}, {"max_tokens": 16384}) == "cut-off"
     assert client_limited("ok", {"max_tokens": 10}, {"max_tokens": 10}) == "ok"
+
+
+@respx.mock
+def test_provider_limit_400_fails_over_and_is_recorded(client, tmp_path):
+    respx.post("http://cliproxy.test/v1/messages").mock(side_effect=[
+        httpx.Response(400, json={"error": {"message": "prompt token count of 140000 exceeds the limit of 128000"}}),
+        httpx.Response(200, json={"type": "message"}),
+    ])
+    body = {"model": "sonnet", "max_tokens": 10, "messages": [{"role": "user", "content": "hi"}]}
+    response = client.post("/v1/messages", headers=AUTH, json=body)
+    assert response.status_code == 200
+    assert response.headers["x-thoth-target"] == "op/op/claude-sonnet-5-5"
+    import sqlite3
+    rows = sqlite3.connect(tmp_path / "ledger.db").execute("SELECT status, outcome, detail FROM requests").fetchall()
+    assert (400, "failover", "prompt token count of 140000 exceeds the limit of 128000") in rows
+
+
+@respx.mock
+def test_plain_bad_request_goes_back_to_the_client(client):
+    route = respx.post("http://cliproxy.test/v1/messages").mock(
+        return_value=httpx.Response(400, json={"error": {"message": "messages: field required"}}))
+    response = client.post("/v1/messages", headers=AUTH, json={"model": "sonnet", "stream": True, "messages": []})
+    assert response.status_code == 400
+    assert response.json()["error"]["message"] == "messages: field required"
+    assert route.call_count == 1

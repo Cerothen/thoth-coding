@@ -34,7 +34,10 @@ comp_browser_view_configure() {
   # Clear an earlier crash loop's start limit, or systemd refuses the restart.
   run_step systemctl reset-failed thoth-xvfb thoth-x11vnc 2>/dev/null || true
   enable_and_restart thoth-xvfb
-  enable_and_restart thoth-x11vnc
+  # Restarting Xvfb already restarts x11vnc (Requires=); a second restart
+  # would kill that start half way, so only make sure it runs.
+  run_step systemctl enable thoth-x11vnc >/dev/null 2>&1 || true
+  run_step systemctl start thoth-x11vnc
 }
 
 comp_browser_view_verify() {

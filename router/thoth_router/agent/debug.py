@@ -113,8 +113,11 @@ def _ledger_errors(paths: Paths, since: float) -> list[str]:
         return []
     try:
         db = sqlite3.connect(f"file:{paths.ledger_file}?mode=ro", uri=True)
+        columns = {row[1] for row in db.execute("PRAGMA table_info(requests)")}
+        detail = "detail" if "detail" in columns else "NULL"
         rows = db.execute(
-            "SELECT ts, client, alias, provider, model, status, outcome, input_tokens, output_tokens FROM requests"
+            "SELECT ts, client, alias, provider, model, status, outcome, input_tokens, output_tokens,"
+            f" {detail} FROM requests"
             " WHERE ts >= ? AND outcome NOT IN ('ok', 'client-limit') ORDER BY ts DESC LIMIT 40", (since,)).fetchall()
         db.close()
     except sqlite3.Error as exc:
@@ -122,6 +125,7 @@ def _ledger_errors(paths: Paths, since: float) -> list[str]:
     # cut-off = the reply hit its output or context limit (stop_reason max_tokens).
     return [f"{_when(r[0])} client={r[1]} alias={r[2]} provider={r[3]} model={r[4]} status={r[5]} outcome={r[6]}"
             f" tokens_in={r[7] if r[7] is not None else '?'} tokens_out={r[8] if r[8] is not None else '?'}"
+            + (f"\n    error: {r[9]}" if r[9] else "")
             for r in rows]
 
 

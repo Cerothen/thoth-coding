@@ -62,6 +62,12 @@
   .ev.agent.live { border-color:var(--accent); }
   pre.small { white-space:pre-wrap; overflow-wrap:anywhere; max-height:260px; overflow:auto; margin:4px 0; font-size:12px; background:var(--bg); border:1px solid var(--line); border-radius:6px; padding:6px 8px; }
   tr.clickable { cursor:pointer; } tr.clickable:hover td { background:rgba(127,127,127,.07); }
+  tr.paged-out, tr.folded { display:none; }
+  .pager { display:flex; gap:8px; align-items:center; justify-content:flex-end; margin:6px 0 14px; }
+  tr.group-head td { border-top:2px solid var(--line); }
+  tr.group-head .fold { display:inline-block; width:1.1em; color:var(--accent); }
+  tr.group-child td:first-child { padding-left:22px; }
+  tr.group-child td { background:rgba(127,127,127,.04); }
   .preset-card { cursor:pointer; } .preset-card:hover { border-color:var(--accent); }
   .preset-facts dt { color:var(--muted); font-size:12px; margin-top:8px; } .preset-facts dd { margin:2px 0 0; }
   pre.setup { white-space:pre-wrap; background:var(--bg); border:1px solid var(--line); border-radius:8px; padding:8px 10px; font-size:12.5px; }
@@ -1858,14 +1864,77 @@ async function loadHistory(more = false) {
   const select = document.getElementById("hist-client");
   const known = new Set([...select.options].map(o => o.value));
   for (const c of historyTab.clients) if (c && !known.has(c)) select.add(new Option(c, c));
-  document.getElementById("hist-requests").innerHTML = historyTab.rows.map(r => `<tr class="clickable" data-req="${r.id}">
-    <td>${r.id}</td><td>${esc(clock(r.ts))}</td><td>${esc(r.client)}</td><td>${fromLabel(r)}</td>
+  renderRequestGroups();
+  document.getElementById("hist-more").hidden = data.rows.length < 100;
+}
+// One group per user prompt: the main session's requests for that prompt and
+// every sub-agent request it started (same session, same prompt id; a
+// sub-agent without one joins the session's latest prompt). Requests outside
+// Claude Code sessions stand alone.
+function groupRequests(rows) {
+  const groups = [], byKey = new Map(), latest = new Map();
+  for (const r of [...rows].sort((a, b) => a.id - b.id)) {
+    let group = null;
+    if (r.session) {
+      const key = `${r.session}|${r.prompt_id || ""}`;
+      group = r.prompt_id ? byKey.get(key) : null;
+      if (!group && r.agent) group = latest.get(r.session);
+      if (!group) {
+        group = {rows: []};
+        groups.push(group);
+        if (r.prompt_id) byKey.set(key, group);
+      }
+      if (!r.agent) latest.set(r.session, group);
+    } else {
+      group = {rows: []};
+      groups.push(group);
+    }
+    group.rows.push(r);
+  }
+  for (const g of groups) {
+    g.head = g.rows.find(r => !r.agent) || g.rows[0];
+    g.last = Math.max(...g.rows.map(r => r.id));
+  }
+  return groups.sort((a, b) => b.last - a.last);  // newest activity first
+}
+function requestRow(r, child) {
+  return `<tr class="clickable${child ? " group-child folded" : ""}" data-req="${r.id}"${child ? " data-child" : ""}>
+    <td>${child ? "↳ " : ""}${r.id}</td><td>${esc(clock(r.ts))}</td><td>${esc(r.client)}</td><td>${fromLabel(r)}</td>
     <td>${esc(r.alias)} → ${esc(r.provider || "")}/${esc(r.model || "")}${r.escalated ? ' <span class="risk high">escalated</span>' : ""}</td>
     <td>${r.outcome === "ok" ? esc(r.status) : `<span class="err">${esc(r.outcome)} ${esc(r.status ?? "")}</span>`}</td>
     <td>${tokens(r.input_tokens)} / ${tokens(r.output_tokens)}</td><td>${span(r.ts, r.end_ts)}</td>
     <td>${toolList(r.tools)}</td>
-    <td class="muted">${esc((r.preview || "").slice(0, 120))}</td></tr>`).join("") || `<tr><td colspan="10" class="muted">No requests yet.</td></tr>`;
-  document.getElementById("hist-more").hidden = data.rows.length < 100;
+    <td class="muted">${esc((r.preview || "").slice(0, 120))}</td></tr>`;
+}
+function groupHead(g) {
+  const h = g.head, rows = g.rows;
+  const sum = key => rows.reduce((n, r) => n + (r[key] || 0), 0);
+  const failed = rows.filter(r => r.outcome !== "ok" && r.outcome !== "client-limit").length;
+  const agents = [...new Set(rows.filter(r => r.agent).map(r => r.agent_type || "sub-agent"))];
+  const tools = rows.map(r => r.tools).filter(Boolean).join(",");
+  const start = Math.min(...rows.map(r => r.ts)), end = Math.max(...rows.map(r => r.end_ts || r.ts));
+  return `<tr class="clickable group-head" data-group="${g.last}">
+    <td><span class="fold">▸</span>${h.id}</td><td>${esc(clock(start))}</td><td>${esc(h.client)}</td>
+    <td>${fromLabel(h)}<br><span class="muted">${rows.length} requests${agents.length ? `, sub-agents: ${esc(agents.join(", "))}` : ""}</span></td>
+    <td>${esc(h.alias)} → ${esc(h.provider || "")}/${esc(h.model || "")}</td>
+    <td>${failed ? `<span class="err">${failed} failed</span>` : "ok"}</td>
+    <td>${tokens(sum("input_tokens"))} / ${tokens(sum("output_tokens"))}</td><td>${span(start, end)}</td>
+    <td>${toolList(tools)}</td>
+    <td class="muted">${esc((h.preview || "").slice(0, 120))}</td></tr>`;
+}
+function renderRequestGroups() {
+  const groups = groupRequests(historyTab.rows);
+  document.getElementById("hist-requests").innerHTML = groups.map(g => g.rows.length === 1
+    ? requestRow(g.rows[0], false)
+    : groupHead(g) + g.rows.map(r => requestRow(r, true)).join("")).join("")
+    || `<tr><td colspan="10" class="muted">No requests yet.</td></tr>`;
+}
+// Opens or closes a request group: its rows follow its head row.
+function toggleGroup(head) {
+  const open = head.querySelector(".fold").textContent === "▸";
+  head.querySelector(".fold").textContent = open ? "▾" : "▸";
+  for (let row = head.nextElementSibling; row && row.dataset.child !== undefined; row = row.nextElementSibling)
+    row.classList.toggle("folded", !open);
 }
 // "a,b,a" -> "a ×2, b"; MCP tools shown as server: tool.
 function toolList(tools) {
@@ -1927,6 +1996,8 @@ document.getElementById("hist-more").onclick = () => loadHistory(true);
 document.querySelector('section.tab[data-tab="history"]').addEventListener("click", async e => {
   const stop = e.target.closest("[data-stop-req]");
   if (stop) { stop.disabled = true; return stopRequests({id: Number(stop.dataset.stopReq)}, `request ${stop.dataset.stopReq}`); }
+  const head = e.target.closest("tr[data-group]");
+  if (head) return toggleGroup(head);
   const row = e.target.closest("tr[data-req]");
   if (row) return openRequest(Number(row.dataset.req));
   const session = e.target.closest("tr[data-session]");
@@ -2023,6 +2094,46 @@ async function openSession(id) {
   draw();
 }
 
+// Every table on the tabs shows 20 rows a page (a request group counts as
+// one row: rows marked data-child stay with the row above them). Tables are
+// re-rendered by replacing their rows, so a watcher re-applies the pages.
+const PAGE_SIZE = 20;
+const pagers = new Map();
+function paginate(tbody) {
+  const groups = [];
+  for (const row of tbody.rows) {
+    if (row.dataset.child !== undefined && groups.length) groups[groups.length - 1].push(row);
+    else groups.push([row]);
+  }
+  let pager = pagers.get(tbody);
+  if (!pager) {
+    pager = {page: 0, el: document.createElement("div")};
+    pager.el.className = "pager";
+    tbody.closest("table").after(pager.el);
+    pager.el.addEventListener("click", e => {
+      const button = e.target.closest("[data-page]");
+      if (!button) return;
+      pager.page = Number(button.dataset.page);
+      paginate(tbody);
+    });
+    pagers.set(tbody, pager);
+  }
+  const pages = Math.max(1, Math.ceil(groups.length / PAGE_SIZE));
+  pager.page = Math.min(pager.page, pages - 1);
+  groups.forEach((rows, i) => {
+    const shown = Math.floor(i / PAGE_SIZE) === pager.page;
+    for (const row of rows) row.classList.toggle("paged-out", !shown);
+  });
+  pager.el.hidden = pages <= 1;
+  pager.el.innerHTML = pages <= 1 ? "" :
+    `<button class="btn" data-page="${pager.page - 1}"${pager.page === 0 ? " disabled" : ""}>‹ Previous</button>
+     <span class="muted">Page ${pager.page + 1} of ${pages} (${groups.length})</span>
+     <button class="btn" data-page="${pager.page + 1}"${pager.page >= pages - 1 ? " disabled" : ""}>Next ›</button>`;
+}
+for (const tbody of document.querySelectorAll("section.tab table > tbody[id]")) {
+  new MutationObserver(() => paginate(tbody)).observe(tbody, {childList: true});
+  paginate(tbody);
+}
 const TAB_LOADERS = {history: openHistoryTab, usage: () => historyState || loadTokenHistory(),
                      routing: () => { if (!routingState) loadRouting(); return ollamaModelState || loadOllamaModel(); },
                      agents: () => agentState || loadAgents(),

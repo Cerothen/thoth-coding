@@ -47,7 +47,11 @@ PATH=$(user_home "$DEV_USER")/.local/bin:/usr/local/bin:/usr/bin:/bin" 600 || tr
   install_unit thoth-mcp-sync.service
   DEV_HOME="$(user_home "$DEV_USER")" install_unit thoth-mcp-sync.path DEV_HOME
   run_step systemctl enable thoth-mcpo >/dev/null 2>&1 || true
-  run_step systemctl enable --now thoth-mcp-sync.path >/dev/null 2>&1 || true
+  # Restart, not just enable: a watch that hit its trigger limit stays failed,
+  # and a changed unit file only takes effect on restart.
+  run_step systemctl reset-failed thoth-mcp-sync.path >/dev/null 2>&1 || true
+  run_step systemctl enable thoth-mcp-sync.path >/dev/null 2>&1 || true
+  run_step systemctl restart thoth-mcp-sync.path >/dev/null 2>&1 || true
   # Writes the bridge config, (re)starts the bridge and registers everything in Open WebUI.
   run_step "$THOTH_ADMIN_BIN" mcp-sync --restart-bridge
 }

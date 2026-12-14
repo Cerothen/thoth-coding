@@ -135,10 +135,19 @@ _NOT_PROBLEM = re.compile(
     r"|\berrors?=0\b|\b0 (?:errors|failed)\b|\[(?:info|debug) ?\]"
     # A browser closed a live log or event stream: normal, not a fault.
     r"|aborting with incomplete response.*context canceled"
+    # Known harmless start-up notes: Caddy without its admin API or TLS on :80,
+    # code-server's missing proprietary vsda module, Open WebUI's CORS notice
+    # and an old regex in pydub, SearXNG asked directly (not through Caddy).
+    r"|admin endpoint disabled|HTTP/[23] skipped because it requires TLS"
+    r"|File not found: \S*/vsda/"
+    r"|CORS_ALLOW_ORIGIN IS SET TO|pydub/utils\.py:\d+: SyntaxWarning"
+    r"|X-Forwarded-For nor X-Real-IP header is set"
 )
 
 
 def _is_error(entry: Entry) -> bool:
+    if _NOT_PROBLEM.search(entry.message):
+        return False
     if entry.priority <= _ERROR_PRIORITY:
         return True
     return bool(_PROBLEM.search(entry.message)) and not _NOT_PROBLEM.search(entry.message)

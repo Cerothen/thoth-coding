@@ -350,6 +350,15 @@ def _systemctl(*args: str) -> int:
     return subprocess.run(["systemctl", *args], check=False, capture_output=True).returncode
 
 
+def _unit_state(unit: str) -> str:
+    """active, activating, inactive, failed... (systemctl is-active)."""
+    try:
+        result = subprocess.run(["systemctl", "is-active", unit], check=False, capture_output=True, text=True)
+    except OSError:
+        return ""
+    return result.stdout.strip()
+
+
 def _unit_exists(unit: str) -> bool:
     return Path("/etc/systemd/system", unit).exists()
 
@@ -408,7 +417,10 @@ def sync(paths: Paths, restart_bridge: bool = False) -> dict[str, Any]:
         bridged = []
     if bridge_installed:
         changed = _write_bridge_config(paths.etc / "mcpo" / "config.json", bridge_config, user)
-        if bridged and (changed or restart_bridge or _systemctl("is-active", "--quiet", "thoth-mcpo") != 0):
+        # A bridge still starting (an update's earlier sync) already has this
+        # config: restarting it again only kills its start-up.
+        state = _unit_state("thoth-mcpo")
+        if bridged and (changed or (restart_bridge and state != "activating") or state not in ("active", "activating")):
             _systemctl("reset-failed", "thoth-mcpo")
             # --no-block: a bridge that cannot start must not hold up the sync
             # (or the update that runs it); the wait below has its own limit.

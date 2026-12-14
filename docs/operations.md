@@ -191,6 +191,7 @@ no API keys.
   unless you already picked another engine in Admin Settings, Web Search.
 - In a browser: `https://<host>/searxng/`.
 - Settings: `/etc/thoth/searxng/settings.yml` is written once and then yours
+  (a file still exactly like an earlier thoth default is replaced by the new one)
   (engines, safe search); `systemctl restart thoth-searxng` after editing.
   Address, port and secret key come from `/etc/thoth/env/searxng.env`.
 - Wikipedia, Wikidata and OpenStreetMap need `general.contact_url` (their API
@@ -319,7 +320,11 @@ The Hub's History tab has four parts:
 - **Tool and MCP usage**: calls per tool or per MCP server (`mcp__<server>__<tool>`), with failures (known for Claude
   Code), average result size, clients and last use.
 - **All requests**: every router request from any client, with the newest message, the reply (a few KB each) and the
-  tools it called.
+  tools it called. Claude Code requests are grouped per prompt: the summary row is the main session's request, and
+  unfolding it lists the requests that prompt made, sub-agents included (matched by session and prompt id; a
+  sub-agent without a prompt id joins its session's latest prompt).
+
+Every Hub table shows 20 rows a page.
 
 The router keeps its history in `/var/lib/thoth/router/requests.db`. Providers and tokens are matched to sessions and
 sub-agents through Claude Code's `x-claude-code-session-id` and `x-claude-code-agent-id` headers.

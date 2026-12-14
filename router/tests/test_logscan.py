@@ -114,3 +114,16 @@ def test_caddy_request_logs_are_shortened_and_closed_streams_ignored():
     assert "Remote-Name" not in short and "Cookie" not in short
     assert logscan.summarize(entries) == ""
     assert logscan.compact_access_log("plain line") == "plain line"
+
+
+def test_known_harmless_start_up_lines_are_not_problems():
+    from thoth_router.agent.logscan import Entry, _is_problem
+    for message in (
+        '{"level":"warn","logger":"admin","msg":"admin endpoint disabled"}',
+        '{"level":"warn","logger":"http","msg":"HTTP/2 skipped because it requires TLS","network":"tcp"}',
+        "File not found: /opt/thoth/code-server/4.150.0/lib/vscode/node_modules/vsda/rust/web/vsda.js",
+        "2026-12-14 16:38:16,740 ERROR:searx.botdetection: X-Forwarded-For nor X-Real-IP header is set!",
+        "WARNING: CORS_ALLOW_ORIGIN IS SET TO '*' - NOT RECOMMENDED FOR PRODUCTION DEPLOYMENTS.",
+    ):
+        assert not _is_problem(Entry(0.0, "x", message, 3)), message
+    assert _is_problem(Entry(0.0, "x", "ERROR: something real broke", 6))

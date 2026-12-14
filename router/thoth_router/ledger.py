@@ -34,16 +34,21 @@ class Ledger:
         self._db = sqlite3.connect(str(path), check_same_thread=False)
         self._db.execute("PRAGMA journal_mode=WAL")
         self._db.executescript(_SCHEMA)
+        # Added 26.12.14: the upstream's error text, so the debug report says why.
+        columns = {row[1] for row in self._db.execute("PRAGMA table_info(requests)")}
+        if "detail" not in columns:
+            self._db.execute("ALTER TABLE requests ADD COLUMN detail TEXT")
+            self._db.commit()
 
     def record(self, *, client: str, alias: str, backend: str, provider: str, model: str,
                status: int, outcome: str, input_tokens: int | None, output_tokens: int | None,
-               latency_ms: int, escalated: bool = False) -> None:
+               latency_ms: int, escalated: bool = False, detail: str | None = None) -> None:
         with self._lock:
             self._db.execute(
                 "INSERT INTO requests (ts, client, alias, backend, provider, model, status, outcome,"
-                " input_tokens, output_tokens, latency_ms, escalated) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                " input_tokens, output_tokens, latency_ms, escalated, detail) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (time.time(), client, alias, backend, provider, model, status, outcome,
-                 input_tokens, output_tokens, latency_ms, int(escalated)))
+                 input_tokens, output_tokens, latency_ms, int(escalated), detail[:300] if detail else None))
             self._db.commit()
 
     def auth_failure(self, provider: str, status: int) -> int:

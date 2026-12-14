@@ -48,6 +48,28 @@ _STOP_REASON = re.compile(r'"(?:stop_reason|finish_reason)"\s*:\s*"(\w+)"')
 CUT_OFF_REASONS = {"max_tokens", "length", "model_context_window_exceeded"}
 
 
+# A 400 that is about this provider, not the request: its context or prompt
+# limit is smaller, or it lacks a feature the request uses. Another provider
+# may well take the same request, so these fail over like a 429 does.
+PROVIDER_LIMIT = re.compile(r"too long|too large|too many|context|exceed|maximum|limit|not supported|"
+                            r"unsupported|model_not|not available|token", re.IGNORECASE)
+REQUEST_ERRORS = (400, 413, 422)
+
+
+def error_detail(content: bytes) -> str:
+    """The upstream's error message, short and on one line."""
+    text = content[:2000].decode("utf-8", "replace")
+    try:
+        data = json.loads(text)
+        error = data.get("error") if isinstance(data, dict) else None
+        message = error.get("message") if isinstance(error, dict) else error
+        if isinstance(message, str) and message:
+            text = message
+    except ValueError:
+        pass
+    return " ".join(text.split())[:300]
+
+
 def outcome_from_text(status: int, text: str) -> str:
     """Ledger outcome: ok, client-error, or cut-off (the reply hit an output or context limit)."""
     if status >= 400:
@@ -251,8 +273,9 @@ class Forwarder:
             return self._fail(ctx, None, 503, f"thoth-router: no target for '{alias.name}': {reason}")
 
         last_status, last_detail = 503, "no target answered"
-        for target in targets:
-            response = await self._try_target(ctx, target, body, headers)
+        for index, target in enumerate(targets):
+            more = index < len(targets) - 1
+            response = await self._try_target(ctx, target, body, headers, more)
             if isinstance(response, Response):
                 return response
             last_status, last_detail = response
@@ -279,7 +302,7 @@ class Forwarder:
             log.exception("request history write failed")
 
     async def _try_target(self, ctx: RouteContext, target: Target, body: dict[str, Any],
-                          headers: dict[str, str]) -> Response | tuple[int, str]:
+                          headers: dict[str, str], more: bool = False) -> Response | tuple[int, str]:
         base = self.table.backends.get(target.backend)
         if not base:
             return 502, f"unknown backend {target.backend}"
@@ -311,10 +334,25 @@ class Forwarder:
             if count == AUTH_ALERT_THRESHOLD and self.on_auth_alert:
                 self.on_auth_alert(target.provider, status)
         if status == 429 or status in (401, 403, 404) or status >= 500:
-            detail = (await upstream.aread())[:300].decode("utf-8", "replace")
+            detail = error_detail(await upstream.aread())
             await upstream.aclose()
-            self._record(ctx, target, status, "failover", None, None)
+            self._record(ctx, target, status, "failover", None, None, detail)
             return status, f"{target.provider} {status}: {detail}"
+        if status in REQUEST_ERRORS:
+            # Read whole (error bodies are small) to see whose problem it is.
+            content = await upstream.aread()
+            await upstream.aclose()
+            detail = error_detail(content)
+            if more and PROVIDER_LIMIT.search(detail):
+                self._record(ctx, target, status, "failover", None, None, detail)
+                return status, f"{target.provider} {status}: {detail}"
+            self._record(ctx, target, status, "client-error", None, None, detail)
+            if ctx.running is not None:
+                ctx.running.reply.feed_json(content)
+            self._history(ctx, target, status, "client-error", None, None)
+            return Response(content, status_code=status,
+                            media_type=upstream.headers.get("content-type", "application/json"),
+                            headers=self._route_headers(target, ctx))
 
         if status < 400:
             self.ledger.auth_ok(target.provider)
@@ -389,13 +427,13 @@ class Forwarder:
         return headers
 
     def _record(self, ctx: RouteContext, target: Target, status: int, outcome: str,
-                input_tokens: int | None, output_tokens: int | None) -> None:
+                input_tokens: int | None, output_tokens: int | None, detail: str | None = None) -> None:
         try:
             self.ledger.record(
                 client=ctx.client, alias=ctx.alias.name, backend=target.backend, provider=target.provider,
                 model=target.model, status=status, outcome=outcome, input_tokens=input_tokens,
                 output_tokens=output_tokens, latency_ms=int((time.monotonic() - ctx.started) * 1000),
-                escalated=ctx.escalated)
+                escalated=ctx.escalated, detail=detail)
         except Exception:  # the ledger must never break a request
             log.exception("ledger write failed")
 

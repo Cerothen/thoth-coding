@@ -19,6 +19,11 @@ sys.argv = [
     "--port", os.environ.get("MCPO_PORT", "8811"),
     # Servers need PATH, HOME and the like from the unit's environment.
     "--pass-environment",
+    # Stateless HTTP side: every request stands alone, so there is no
+    # long-lived GET stream to break when Open WebUI hangs up (the SDK logged a
+    # ClosedResourceError traceback each time). Each server is still one
+    # process, so a Playwright browser keeps its pages between calls.
+    "--stateless",
     "--named-server-config", os.environ.get("MCPO_CONFIG", "/etc/thoth/mcpo/config.json"),
 ]
 main()

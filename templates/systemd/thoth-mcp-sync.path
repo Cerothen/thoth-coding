@@ -3,8 +3,10 @@ Description=thoth: watch Claude Code's MCP list
 
 [Path]
 PathChanged={{DEV_HOME}}/.claude.json
-TriggerLimitIntervalSec=10s
-TriggerLimitBurst=3
+# Claude Code and `claude mcp add` rewrite the file in bursts (an update
+# re-adds every baseline server). Hitting a trigger limit stops the watch for
+# good until the unit is restarted, so keep systemd's roomy default (200 per
+# 2s); runs that come in while a sync is going are folded into one more run.
 
 [Install]
 WantedBy=paths.target

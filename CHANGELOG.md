@@ -7,8 +7,17 @@ All user-facing changes are recorded here. Releases use `YY.MM.DDHHmm` (UTC) ver
 ### NEW
 
 ### IMPROVED
+- Hub: every table shows 20 rows a page.
+- Hub, History, All requests: requests are grouped under the prompt that started them (the main session's requests and every sub-agent request it spawned), with a summary row (requests, sub-agents, failures, tokens, tools). Click it to unfold.
+- Router: a 400, 413 or 422 that is about the provider's own limits (prompt too long, context, unsupported feature) fails over to the next target, like a 429 does. Any other bad request goes straight back to the client.
+- Debug report: failed router requests show the upstream's error message.
+- Debug report: known harmless start-up lines (Caddy admin/TLS notes, code-server's vsda, Open WebUI's CORS and pydub notes, SearXNG asked without a proxy header) are no longer listed as problems.
 
 ### FIXED
+- The MCP sync watch (`thoth-mcp-sync.path`) stopped for good after an update rewrote `~/.claude.json` a few times in a row (trigger limit 3 per 10 s). It now uses systemd's default limit and is restarted on every update.
+- MCP bridge: a sync during an update restarted the bridge while it was still starting, which killed its start-up; the bridge now runs stateless, ending the ClosedResourceError tracebacks logged each time Open WebUI hung up.
+- browser-view: x11vnc was restarted twice in a row on updates (Xvfb's restart already restarts it).
+- SearXNG: Startpage is off (it fails on every search since Startpage changed its page), the Open Access DOI plugin is left out (it failed on every result), and `limiter.toml` trusts Caddy's forwarded address. A settings.yml you never edited is replaced with the new default; an edited one is kept.
 
 ## [26.12.141526]
 
