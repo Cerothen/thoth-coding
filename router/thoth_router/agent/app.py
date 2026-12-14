@@ -731,7 +731,7 @@ def create_app(paths: Paths | None = None, password_check=check_password) -> Fas
             "systemd-run", f"--unit={update_unit}", "--collect", "--quiet",
             "--description=thoth update started from the Hub",
             f"--property=StandardOutput=append:{update_log}", f"--property=StandardError=append:{update_log}",
-            "--setenv=NO_COLOR=1", "--setenv=TERM=dumb",
+            "--setenv=NO_COLOR=1", "--setenv=TERM=dumb", "--property=UMask=0022",
             "/bin/bash", "-c", script])
         if result.returncode != 0:
             raise HTTPException(status_code=500, detail=f"could not start the update: {result.stderr.strip()[:300]}")

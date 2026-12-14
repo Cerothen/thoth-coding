@@ -274,7 +274,7 @@ def _router_summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
         item["requests"] += 1
         item["input"] += int(row.get("input_tokens") or 0)
         item["output"] += int(row.get("output_tokens") or 0)
-        item["failed"] += int((row.get("outcome") or "ok") not in ("ok",))
+        item["failed"] += int((row.get("outcome") or "ok") not in ("ok", "client-limit"))
     return {"providers": providers, "requests": [
         {k: row.get(k) for k in ("id", "ts", "end_ts", "alias", "provider", "model", "status", "outcome",
                                  "input_tokens", "output_tokens", "request_class")} for row in rows]}

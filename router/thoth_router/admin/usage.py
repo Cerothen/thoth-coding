@@ -187,7 +187,7 @@ def history(ledger_file: Path, group: str, range_name: str, aliases_to_agents: d
             db = sqlite3.connect(f"file:{ledger_file}?mode=ro", uri=True, timeout=5)
             rows = db.execute(
                 f"SELECT {column}, CAST((ts - ?) / ? AS INTEGER), COUNT(*), SUM(COALESCE(input_tokens,0)),"
-                " SUM(COALESCE(output_tokens,0)), SUM(outcome != 'ok')"
+                " SUM(COALESCE(output_tokens,0)), SUM(outcome NOT IN ('ok', 'client-limit'))"
                 f" FROM requests WHERE ts >= ? GROUP BY {column}, 2", (start, bucket, start)).fetchall()
             db.close()
         except sqlite3.Error:

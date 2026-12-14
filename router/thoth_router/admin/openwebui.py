@@ -280,8 +280,10 @@ def sync(paths: Paths, restart_bridge: bool = False) -> dict[str, Any]:
         changed = _write_bridge_config(paths.etc / "mcpo" / "config.json", bridge_config, user)
         if bridged and (changed or restart_bridge or _systemctl("is-active", "--quiet", "thoth-mcpo") != 0):
             _systemctl("reset-failed", "thoth-mcpo")
-            _systemctl("restart", "thoth-mcpo")
-            for name in _wait_for_bridge(bridged, mcpo_key):
+            # --no-block: a bridge that cannot start must not hold up the sync
+            # (or the update that runs it); the wait below has its own limit.
+            _systemctl("restart", "--no-block", "thoth-mcpo")
+            for name in _wait_for_bridge(bridged, mcpo_key, timeout=90):
                 via[name] = "bridge: not answering yet, see journalctl -u thoth-mcpo"
         elif not bridged:
             _systemctl("stop", "thoth-mcpo")

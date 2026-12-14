@@ -6,6 +6,8 @@
 # `thoth install` with every option passed through.
 # Options for this script itself: --version <tag>, --from-source <dir>.
 set -euo pipefail
+# Installed files must be readable by the service users, whatever the caller's umask.
+umask 022
 
 REPO="${THOTH_REPO:-Cerothen/thoth-coding}"
 APP_DIR="/opt/thoth/app"

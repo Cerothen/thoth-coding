@@ -184,6 +184,18 @@ def cap_output(kind: str, body: dict[str, Any], limit: int = OLLAMA_MAX_OUTPUT_T
     return capped
 
 
+def client_limited(outcome: str, body: dict[str, Any], sent: dict[str, Any]) -> str:
+    """A reply that stopped at the client's own max_tokens (Open WebUI asks for
+    1000 for titles and tags) is "client-limit", not a fault: only a stop at
+    the cap thoth set, or a full context, is "cut-off"."""
+    if outcome != "cut-off":
+        return outcome
+    for key in ("max_tokens", "max_completion_tokens"):
+        if body.get(key) and sent.get(key) == body.get(key):
+            return "client-limit"
+    return outcome
+
+
 class Forwarder:
     def __init__(self, table: RouteTable, cooldowns: Cooldowns, ledger: Ledger,
                  cliproxy_key: str, http: httpx.AsyncClient, on_auth_alert=None,
@@ -315,7 +327,7 @@ class Forwarder:
                 return STOPPED_STATUS, STOPPED_MESSAGE
             text = content[-4096:].decode("utf-8", "replace")
             input_tokens, output_tokens = _usage_from_text(text)
-            outcome = outcome_from_text(status, text)
+            outcome = client_limited(outcome_from_text(status, text), body, payload)
             self._record(ctx, target, status, outcome, input_tokens, output_tokens)
             if ctx.running is not None:
                 ctx.running.reply.feed_json(content)
@@ -351,7 +363,7 @@ class Forwarder:
         def finish() -> None:
             text = tail.decode("utf-8", "replace")
             input_tokens, output_tokens = _usage_from_text(text)
-            outcome = "stopped" if stopped_midway else outcome_from_text(status, text)
+            outcome = "stopped" if stopped_midway else client_limited(outcome_from_text(status, text), body, payload)
             self._record(ctx, target, status, outcome, input_tokens, output_tokens)
             self._history(ctx, target, status, outcome, input_tokens, output_tokens)
 

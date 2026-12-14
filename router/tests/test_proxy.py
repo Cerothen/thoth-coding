@@ -196,3 +196,11 @@ def test_old_long_tool_results_are_trimmed_once_the_prompt_passes_half_the_conte
     assert results[1] == "short"                        # short ones are kept
     assert all(r.startswith("file") for r in results[2:])  # the newest three are kept
     assert body["messages"][1]["content"][0]["content"].startswith("file 0")  # the original is not changed
+
+
+def test_a_stop_at_the_clients_own_limit_is_not_a_cut_off():
+    from thoth_router.proxy import client_limited
+    assert client_limited("cut-off", {"max_tokens": 1000}, {"max_tokens": 1000}) == "client-limit"
+    assert client_limited("cut-off", {"max_tokens": 64000}, {"max_tokens": 16384}) == "cut-off"  # thoth's cap
+    assert client_limited("cut-off", {}, {"max_tokens": 16384}) == "cut-off"
+    assert client_limited("ok", {"max_tokens": 10}, {"max_tokens": 10}) == "ok"

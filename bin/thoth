@@ -2,6 +2,10 @@
 # thoth: install, check, update and manage the thoth coding platform.
 # Everything runs inside the LXC; nothing here touches the Proxmox host.
 set -euo pipefail
+# Files thoth installs must be readable by the service users. The Hub's agent
+# runs with UMask=0007 and its jobs inherit that, which once left a release
+# directory that the dev user could not enter (the MCP bridge then failed).
+umask 022
 
 THOTH_HOME="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
 export THOTH_HOME

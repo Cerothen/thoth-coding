@@ -115,7 +115,7 @@ def _ledger_errors(paths: Paths, since: float) -> list[str]:
         db = sqlite3.connect(f"file:{paths.ledger_file}?mode=ro", uri=True)
         rows = db.execute(
             "SELECT ts, client, alias, provider, model, status, outcome, input_tokens, output_tokens FROM requests"
-            " WHERE ts >= ? AND outcome != 'ok' ORDER BY ts DESC LIMIT 40", (since,)).fetchall()
+            " WHERE ts >= ? AND outcome NOT IN ('ok', 'client-limit') ORDER BY ts DESC LIMIT 40", (since,)).fetchall()
         db.close()
     except sqlite3.Error as exc:
         return [f"(ledger unreadable: {exc})"]

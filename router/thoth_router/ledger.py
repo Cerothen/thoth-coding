@@ -69,7 +69,7 @@ class Ledger:
         with self._lock:
             rows = self._db.execute(
                 "SELECT alias, provider, COUNT(*), SUM(COALESCE(input_tokens,0)), SUM(COALESCE(output_tokens,0)),"
-                " SUM(outcome != 'ok'), CAST(AVG(latency_ms) AS INTEGER), SUM(escalated)"
+                " SUM(outcome NOT IN ('ok', 'client-limit')), CAST(AVG(latency_ms) AS INTEGER), SUM(escalated)"
                 " FROM requests WHERE ts >= ? GROUP BY alias, provider ORDER BY COUNT(*) DESC", (since,)).fetchall()
         return {
             "hours": hours,

@@ -7,8 +7,17 @@ All user-facing changes are recorded here. Releases use `YY.MM.DDHHmm` (UTC) ver
 ### NEW
 
 ### IMPROVED
+- Debug report:
+  - Caddy request errors are cut to one short line: level, message, method, path, status and error. Request headers, which held the forward_auth user's name and e-mail, are left out.
+  - Log streams closed by the browser no longer show as warnings.
+- A reply that stops at the client's own token limit (Open WebUI asks for 1000 tokens for titles and tags) is recorded as "client-limit". It no longer counts as a failure.
 
 ### FIXED
+- Update from the Hub hung and the MCP bridge could not start ("Permission denied" on its launcher). The cause was that the Hub's jobs inherit the agent's UMask=0007, so "Check for updates" created the new release directory as 0770.
+  - thoth now sets umask 022 itself.
+  - It sets the release directory to 755, and repairs one fetched earlier.
+- The bridge now fails at once when its process exits, instead of waiting out its start timeout.
+- `mcp-sync` no longer blocks on a bridge that cannot start, so an update keeps going.
 
 ## [26.12.141426]
 

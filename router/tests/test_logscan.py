@@ -96,3 +96,21 @@ def test_tracebacks_logged_while_systemd_stops_the_service_are_left_out():
     entries.append(logscan.Entry(entries[-1].ts + 60, "python", "OSError: [Errno 28] No space left on device", 3))
     text = logscan.summarize(entries)
     assert "No space left" in text and "left out" in text and "CancelledError" not in text
+
+
+def test_caddy_request_logs_are_shortened_and_closed_streams_ignored():
+    import json as _json
+    from thoth_router.agent import logscan
+    failed = _json.dumps({"level": "error", "logger": "http.log.error", "msg": "dial tcp 127.0.0.1:3000: connect: connection refused",
+                          "request": {"method": "GET", "host": "code.example", "uri": "/ws/socket.io/?EIO=4",
+                                      "headers": {"Remote-Name": ["Some Person"], "Cookie": ["secret"]}},
+                          "status": 502})
+    short = logscan.compact_access_log(failed)
+    assert short == "error: dial tcp 127.0.0.1:3000: connect: connection refused GET /ws/socket.io/ status=502"
+    closed = logscan.compact_access_log(_json.dumps({
+        "level": "warn", "msg": "aborting with incomplete response", "upstream": "127.0.0.1:4000",
+        "request": {"method": "GET", "uri": "/hub/api/services/mcpo/logs", "headers": {}}, "error": "reading: context canceled"}))
+    entries = [logscan.Entry(1.0, "caddy", closed, 4)]
+    assert "Remote-Name" not in short and "Cookie" not in short
+    assert logscan.summarize(entries) == ""
+    assert logscan.compact_access_log("plain line") == "plain line"

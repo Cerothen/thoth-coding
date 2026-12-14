@@ -24,7 +24,11 @@ latest_release_tag() {
 # Downloads and verifies a release into $THOTH_APP_DIR/<tag> (not activated).
 fetch_release() {
   local tag="$1" dir="$THOTH_APP_DIR/$1" tmp
-  [[ -f "$dir/versions.lock" ]] && return 0
+  if [[ -f "$dir/versions.lock" ]]; then
+    # Repairs a directory fetched with a tight umask (see bin/thoth).
+    chmod 755 "$dir"
+    return 0
+  fi
   tmp="$(mktemp -d)"
   local base="https://github.com/${THOTH_REPO}/releases/download/${tag}"
   curl -fsSL -o "$tmp/thoth.tar.gz" "$base/thoth-${tag}.tar.gz"
@@ -33,6 +37,8 @@ fetch_release() {
     || die "checksum mismatch for release $tag"
   mkdir -p "$dir"
   tar -xzf "$tmp/thoth.tar.gz" -C "$dir" --strip-components=1
+  # --strip-components drops the archive's top entry, so set the mode here.
+  chmod 755 "$dir"
   rm -rf "$tmp"
 }
 

@@ -83,6 +83,27 @@ class Block:
     severity: str = "error"
 
 
+def compact_access_log(message: str) -> str:
+    """Caddy logs each failed request as JSON with every header: the user's
+    name and e-mail from forward_auth, cookies, the host name. The report
+    keeps only what helps: level, message, method, path, status and error."""
+    if not message.startswith("{") or '"request"' not in message:
+        return message
+    try:
+        record = json.loads(message)
+    except ValueError:
+        return message
+    request = record.get("request")
+    if not isinstance(record, dict) or not isinstance(request, dict):
+        return message
+    parts = [f"{record.get('level', '?')}: {record.get('msg', '')}",
+             f"{request.get('method', '')} {str(request.get('uri', '')).split('?')[0]}"]
+    for key in ("status", "upstream", "error"):
+        if record.get(key) not in (None, ""):
+            parts.append(f"{key}={record[key]}")
+    return " ".join(parts)
+
+
 def parse_journal_json(text: str) -> list[Entry]:
     """Lines of `journalctl -o json`."""
     entries = []
@@ -100,6 +121,7 @@ def parse_journal_json(text: str) -> list[Entry]:
         except ValueError:
             ts, priority = 0.0, 6
         source = record.get("SYSLOG_IDENTIFIER") or record.get("_COMM") or "?"
+        message = compact_access_log(str(message))
         for part in str(message).splitlines() or [""]:
             entries.append(Entry(ts, source, part.rstrip(), priority))
     return entries
@@ -111,6 +133,8 @@ _NOT_PROBLEM = re.compile(
     r"\bLAST ERROR\b|^NAME\s+\S+.*\bSTATE\b"
     r"|Deactivated successfully|^Finished \S+|^Started \S+|^Starting \S+"
     r"|\berrors?=0\b|\b0 (?:errors|failed)\b|\[(?:info|debug) ?\]"
+    # A browser closed a live log or event stream: normal, not a fault.
+    r"|aborting with incomplete response.*context canceled"
 )
 
 
@@ -121,6 +145,8 @@ def _is_error(entry: Entry) -> bool:
 
 
 def _is_warning(entry: Entry) -> bool:
+    if _NOT_PROBLEM.search(entry.message):
+        return False
     if entry.priority == _WARNING_PRIORITY:
         return True
     return bool(_WARNING.search(entry.message)) and not _NOT_PROBLEM.search(entry.message)

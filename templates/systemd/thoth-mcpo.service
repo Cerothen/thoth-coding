@@ -13,7 +13,9 @@ ExecCondition=/usr/bin/jq -e '(.mcpServers // {}) | length > 0' /etc/thoth/mcpo/
 ExecStart={{MCPO_PYTHON}} {{MCPO_LAUNCHER}}
 # The bridge starts every server before it listens; waiting here lets Open
 # WebUI (ordered after this unit) find the tools on its first start.
-ExecStartPost=/bin/sh -c 'for i in $(seq 1 120); do curl -s -o /dev/null http://127.0.0.1:8811/status && exit 0; sleep 1; done; exit 0'
+# Gives up at once when the bridge itself has exited, so a broken start fails
+# fast instead of holding up whatever started it (an update, mcp-sync).
+ExecStartPost=/bin/sh -c 'for i in $(seq 1 120); do curl -s -o /dev/null http://127.0.0.1:8811/status && exit 0; kill -0 "$MAINPID" 2>/dev/null || exit 1; sleep 1; done; exit 0'
 Restart=on-failure
 RestartSec=5
 

@@ -99,7 +99,7 @@ def test_sync_writes_bridge_config_and_registers(thoth_dirs, monkeypatch):
     make_db(thoth_dirs.var / "open-webui" / "webui.db", [])
     report = openwebui.sync(thoth_dirs)
     assert json.loads((thoth_dirs.etc / "mcpo" / "config.json").read_text())["mcpServers"]["memory"]["command"] == "npx"
-    assert ("restart", "thoth-mcpo") in calls
+    assert ("restart", "--no-block", "thoth-mcpo") in calls
     ids = [r["info"]["id"] for r in stored(thoth_dirs.var / "open-webui" / "webui.db")]
     assert ids == ["thoth", "thoth-mcp-memory"] and report["servers"]["memory"] == "bridge"
     assert json.loads(openwebui.status_file(thoth_dirs).read_text())["servers"]["memory"] == "bridge"
