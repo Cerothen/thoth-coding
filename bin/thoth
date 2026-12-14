@@ -63,6 +63,9 @@ Providers (plans, subscriptions, keys)
   provider models <name> [--choose]      list served models, or detect and pick again
   provider reauth|test <name>            (test --all checks everything)
   provider undo
+  routing show                           failover chain per alias
+  routing order <alias> <p1,p2,...>      set an alias's failover order (others follow by tier, weight)
+  routing reset <alias>                  back to tier, then weight
   auth <name>                shortcut for provider reauth
 
 Alerts and keys
@@ -358,7 +361,7 @@ main() {
     status) cmd_status ;;
     logs) journalctl -u "thoth-${1:?service name}" -f ;;
     restart) require_root; systemctl restart "thoth-${1:?service name}" ;;
-    provider|notify|key|hub|render|mcp) require_root; admin "$command" "$@" ;;
+    provider|notify|key|hub|render|mcp|routing) require_root; admin "$command" "$@" ;;
     expose) [[ $# -gt 1 ]] && require_root; cmd_expose "$@" ;;
     auth) require_root; admin provider reauth "$@" ;;
     ollama)

@@ -23,7 +23,7 @@ import yaml
 from .. import hubconfig
 from . import credcheck, discover, notify
 from .paths import Paths, read_env_file, write_private
-from .render import build_routes, render_all, upstream_model
+from .render import build_routes, load_routing_order, render_all, upstream_model
 from .store import (AdminError, Provider, backup, find, latest_backup, load_catalog, load_providers,
                     plan_models, provider_offers, save_providers)
 
@@ -195,6 +195,57 @@ def _orphaned_aliases(paths: Paths, providers: list[Provider]) -> list[str]:
     before = build_routes(load_providers(paths), catalog, aliases_spec)["aliases"]
     after = build_routes(providers, catalog, aliases_spec)["aliases"]
     return [name for name, spec in after.items() if not spec["targets"] and before[name]["targets"]]
+
+
+# ---------- routing order ----------
+
+def routing_view(paths: Paths) -> list[dict[str, Any]]:
+    """Each alias with its failover chain as it is now, and the order set for it (if any)."""
+    catalog = load_catalog(paths)
+    aliases_spec = yaml.safe_load(paths.aliases_file.read_text()) or {}
+    order = load_routing_order(paths)
+    routes = build_routes(load_providers(paths), catalog, aliases_spec, order)["aliases"]
+    view = []
+    for name, spec in routes.items():
+        chain = [t["provider"] for t in spec["targets"]]
+        view.append({"alias": name, "description": spec.get("description", ""),
+                     "chain": chain, "order": order.get(name, []),
+                     "local": all(t["backend"] == "ollama" for t in spec["targets"]) and bool(chain)})
+    return view
+
+
+def _save_routing_order(paths: Paths, order: dict[str, list[str]]) -> None:
+    text = ("# Failover order per alias, set with `thoth routing order` or the Hub.\n"
+            "# Providers not listed follow by tier, then weight.\n"
+            + yaml.safe_dump({"order": order}, sort_keys=True))
+    write_private(paths.routing_file, text, 0o644)
+
+
+def cmd_routing(paths: Paths, args) -> None:
+    view = {row["alias"]: row for row in routing_view(paths)}
+    if args.routing_cmd == "show":
+        for row in view.values():
+            mark = "  (order set)" if row["order"] else ""
+            print(f"{row['alias']:<20} {' -> '.join(row['chain']) or '(no targets)'}{mark}")
+        print("Change with: thoth routing order <alias> <provider,provider,...>  |  thoth routing reset <alias>")
+        return
+    alias = args.alias
+    if alias not in view:
+        raise AdminError(f"unknown alias {alias}", "see: thoth routing show")
+    order = load_routing_order(paths)
+    if args.routing_cmd == "reset":
+        order.pop(alias, None)
+    else:
+        names = [n.strip() for n in args.providers.split(",") if n.strip()]
+        known = {p.name for p in load_providers(paths)}
+        unknown = [n for n in names if n not in known and n != "ollama"]
+        if unknown:
+            raise AdminError(f"unknown provider(s): {', '.join(unknown)}", "see: thoth provider list")
+        order[alias] = names
+    _save_routing_order(paths, order)
+    render_all(paths)
+    chain = {row["alias"]: row for row in routing_view(paths)}[alias]["chain"]
+    print(f"{alias}: {' -> '.join(chain) or '(no targets)'}")
 
 
 # ---------- provider commands ----------
@@ -830,6 +881,15 @@ def build_parser() -> argparse.ArgumentParser:
     cr.add_argument("--if-refused", action="store_true", help="only when Google refused the current cookies")
     cr.add_argument("--force", action="store_true", help="ignore the once-a-day limit")
 
+    ro = sub.add_parser("routing", help="failover order per alias")
+    rsub = ro.add_subparsers(dest="routing_cmd", required=True)
+    rsub.add_parser("show")
+    rord = rsub.add_parser("order", help="set the order: providers first to last")
+    rord.add_argument("alias")
+    rord.add_argument("providers", help="comma-separated provider names")
+    rres = rsub.add_parser("reset", help="back to tier, then weight")
+    rres.add_argument("alias")
+
     no = sub.add_parser("notify", help="webhook alerts")
     nsub = no.add_subparsers(dest="notify_cmd", required=True)
     ns = nsub.add_parser("set")
@@ -917,6 +977,8 @@ def main(argv: list[str] | None = None) -> None:
             handlers[args.provider_cmd](paths, args)
         elif args.cmd in ("openwebui-mcp", "mcp-sync"):
             cmd_mcp_sync(paths, restart_bridge=getattr(args, "restart_bridge", False))
+        elif args.cmd == "routing":
+            cmd_routing(paths, args)
         elif args.cmd == "notify":
             cmd_notify(paths, args)
         elif args.cmd == "event":

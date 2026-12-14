@@ -6,9 +6,15 @@ All user-facing changes are recorded here. Releases use `YY.MM.DDHHmm` (UTC) ver
 
 ### NEW
 
+- Failover order per alias: Hub (Routing and usage, Failover order) or `thoth routing order|reset|show`. Provider tier and weight are editable in the Hub too.
+- Token history in the Hub: requests and tokens per provider, per sub-agent, per model or per alias, over 24 hours, 7 days or 30 days, with a trend line.
+- The router trims old tool output (all but the newest three long results) once a coordinator prompt passes half its context, so big file reads stop filling it.
+
 ### IMPROVED
 
 ### FIXED
+
+- The coordinator could edit files itself instead of calling sub-agents. A hook now refuses file edits and file-writing commands in the main coordinator session and points it at `single-file-coder` or `multi-file-architect`; sub-agents edit as before.
 
 ## [26.12.140424]
 

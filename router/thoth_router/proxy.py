@@ -91,6 +91,48 @@ def local_reply_room(body: dict[str, Any], context: int = OLLAMA_CONTEXT,
     return max(0, min(cap, context - estimate_tokens(body, chars_per_token=3.5)))
 
 
+# Old tool output (file reads, command output) fills the local context fastest.
+# Past half the context, all but the newest few tool results are cut down to a
+# stub. The rule is positional, so a result once trimmed stays trimmed and the
+# prompt prefix Ollama has cached stays the same up to the newest results.
+KEEP_RECENT_TOOL_RESULTS = 3
+TRIM_TOOL_RESULT_CHARS = 2000
+TRIM_STUB = "[thoth-router: older tool output trimmed to save the local context ({chars} characters). Run the tool again if you need it.]"
+
+
+def _block_chars(content: Any) -> int:
+    if isinstance(content, str):
+        return len(content)
+    if isinstance(content, list):
+        return sum(len(b.get("text", "")) for b in content if isinstance(b, dict))
+    return 0
+
+
+def trim_old_tool_results(body: dict[str, Any], context: int = OLLAMA_CONTEXT,
+                          keep: int = KEEP_RECENT_TOOL_RESULTS) -> dict[str, Any]:
+    """Anthropic Messages body with old, long tool results replaced by a stub,
+    once the prompt passes half the context. Returns the body unchanged otherwise."""
+    if estimate_tokens(body, chars_per_token=3.5) < context // 2:
+        return body
+    positions = [(m, b) for m, message in enumerate(body.get("messages") or [])
+                 if isinstance(message.get("content"), list)
+                 for b, block in enumerate(message["content"])
+                 if isinstance(block, dict) and block.get("type") == "tool_result"]
+    old = positions[:-keep] if keep else positions
+    if not old:
+        return body
+    messages = [dict(m) for m in body["messages"]]
+    for m, b in old:
+        block = messages[m]["content"][b]
+        chars = _block_chars(block.get("content"))
+        if chars <= TRIM_TOOL_RESULT_CHARS:
+            continue
+        if messages[m]["content"] is body["messages"][m]["content"]:
+            messages[m]["content"] = list(messages[m]["content"])
+        messages[m]["content"][b] = dict(block, content=TRIM_STUB.format(chars=chars))
+    return dict(body, messages=messages)
+
+
 def cap_output(kind: str, body: dict[str, Any], limit: int = OLLAMA_MAX_OUTPUT_TOKENS) -> dict[str, Any]:
     """Returns the body with its output-token limit at most `limit`."""
     capped = dict(body)
@@ -137,7 +179,8 @@ class Forwarder:
             return target_alias, True
         # Overflow: only when the local model cannot hold this turn at all.
         local_first = bool(alias.targets) and alias.targets[0].backend == "ollama"
-        if local_first and local_reply_room(body) < MIN_REPLY_TOKENS:
+        fitted = trim_old_tool_results(body) if kind == "anthropic" else body
+        if local_first and local_reply_room(fitted) < MIN_REPLY_TOKENS:
             log.warning("%s turn does not fit the %d-token local context; sending it to %s",
                          alias.name, OLLAMA_CONTEXT, target_alias.name)
             return target_alias, True
@@ -168,8 +211,10 @@ class Forwarder:
             return 502, f"unknown backend {target.backend}"
         payload = dict(body, model=target.model)
         if target.backend == "ollama":
+            if ctx.kind == "anthropic":
+                payload = trim_old_tool_results(payload)
             # Never ask for more output than the context still has room for.
-            payload = cap_output(ctx.kind, payload, max(MIN_REPLY_TOKENS, local_reply_room(body)))
+            payload = cap_output(ctx.kind, payload, max(MIN_REPLY_TOKENS, local_reply_room(payload)))
         request = self.http.build_request("POST", base.rstrip("/") + PATHS[ctx.kind],
                                           json=payload, headers=self._upstream_headers(target, headers))
         try:

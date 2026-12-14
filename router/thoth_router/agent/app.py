@@ -248,6 +248,19 @@ def create_app(paths: Paths | None = None, password_check=check_password) -> Fas
                 raise HTTPException(status_code=400, detail="expose needs a service with a port and all|local|default")
             return f"Listen: {service} -> {mode}", [_thoth_cli(), "expose", service, mode]
 
+        if action in ("routing-order", "routing-reset"):
+            from ..admin.cli import routing_view
+            alias = str(body.get("alias", ""))
+            if alias not in {row["alias"] for row in routing_view(paths)}:
+                raise HTTPException(status_code=404, detail=f"no alias named {alias}")
+            if action == "routing-reset":
+                return f"Failover order for {alias}: back to tier and weight", [_thoth_cli(), "routing", "reset", alias]
+            names = [str(n) for n in body.get("providers") or []]
+            known = {p.name for p in load_providers(paths)}
+            if not names or any(n not in known for n in names):
+                raise HTTPException(status_code=400, detail="providers must be existing provider names")
+            return f"Failover order for {alias}", [_thoth_cli(), "routing", "order", alias, ",".join(names)]
+
         if action == "ollama-fit":
             return "Find the largest coordinator context", [_thoth_cli(), "ollama", "fit"]
 
@@ -260,6 +273,15 @@ def create_app(paths: Paths | None = None, password_check=check_password) -> Fas
         name = str(body.get("name", ""))
         if name not in {p.name for p in load_providers(paths)}:
             raise HTTPException(status_code=404, detail=f"no provider named {name}")
+        if action == "priority":
+            try:
+                tier, weight = int(body.get("tier")), int(body.get("weight"))
+            except (TypeError, ValueError):
+                raise HTTPException(status_code=400, detail="tier and weight must be whole numbers")
+            if tier not in (1, 2, 3) or not -1000 <= weight <= 1000:
+                raise HTTPException(status_code=400, detail="tier is 1, 2 or 3; weight is -1000 to 1000")
+            return f"Priority of {name}: tier {tier}, weight {weight}", \
+                [_thoth_cli(), "provider", "set", name, "--tier", str(tier), "--weight", str(weight)]
         commands = {
             "reauth": ["provider", "reauth", name],
             "test": ["provider", "test", name],
@@ -342,6 +364,32 @@ def create_app(paths: Paths | None = None, password_check=check_password) -> Fas
             raise HTTPException(status_code=404, detail=f"{service} has no certificate (HTTPS off or not installed)")
         return Response(cert.read_bytes(), media_type="application/x-x509-ca-cert",
                         headers={"content-disposition": f'attachment; filename="thoth-{service}.crt"'})
+
+    @app.get("/usage/history")
+    async def usage_history(request: Request):
+        whoami(request)
+        from ..admin import usage
+        group = request.query_params.get("group", "provider")
+        range_name = request.query_params.get("range", "7d")
+        if group not in usage.HISTORY_GROUPS or range_name not in usage.HISTORY_RANGES:
+            raise HTTPException(status_code=400, detail="group: provider|model|alias|subagent; range: 24h|7d|30d")
+        by_alias: dict[str, list[str]] = {}
+        if group == "subagent":
+            try:
+                for agent in subagents.list_agents(paths):
+                    if not agent.get("removed") and agent.get("model"):
+                        by_alias.setdefault(agent["model"], []).append(agent["name"])
+            except (OSError, KeyError):
+                pass
+        return await run_in_threadpool(usage.history, paths.ledger_file, group, range_name, by_alias)
+
+    @app.get("/routing")
+    async def routing(request: Request):
+        whoami(request)
+        from ..admin.cli import routing_view
+        providers = [{"name": p.name, "type": p.type, "tier": p.tier, "weight": p.weight, "enabled": p.enabled}
+                     for p in load_providers(paths)]
+        return {"aliases": await run_in_threadpool(routing_view, paths), "providers": providers}
 
     @app.get("/ollama/model")
     async def ollama_model(request: Request):

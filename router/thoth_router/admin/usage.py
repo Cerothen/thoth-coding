@@ -151,3 +151,63 @@ def collect(paths: Paths, ledger_file: Path = LEDGER_FILE, now: datetime | None 
                            if provider.type in ("claude", "chatgpt") else "This provider does not report its limits")
         rows.append(row)
     return rows
+
+
+# ---------- token history (Hub: Routing and usage) ----------
+
+HISTORY_RANGES = {"24h": (86400, 3600, "hour"), "7d": (7 * 86400, 86400, "day"), "30d": (30 * 86400, 86400, "day")}
+HISTORY_GROUPS = ("provider", "model", "alias", "subagent")
+
+
+def _subagent_names(aliases_to_agents: dict[str, list[str]], alias: str) -> tuple[str, str]:
+    """(label, detail) for one alias in the per-sub-agent view."""
+    agents = aliases_to_agents.get(alias) or []
+    if agents:
+        return ", ".join(sorted(agents)), f"model alias {alias}"
+    if alias == "thoth-coordinator":
+        return "main session (coordinator)", "thoth-coordinator"
+    return f"no sub-agent ({alias})", "main session, background tasks or other clients"
+
+
+def history(ledger_file: Path, group: str, range_name: str, aliases_to_agents: dict[str, list[str]] | None = None,
+            now: float | None = None) -> dict[str, Any]:
+    """Requests and tokens per group over a range, with a per-bucket token series.
+    Sub-agents are told apart by the model alias each one uses (the router sees
+    the alias, not the agent), so agents that share an alias share a row."""
+    if group not in HISTORY_GROUPS or range_name not in HISTORY_RANGES:
+        raise ValueError("unknown group or range")
+    span, bucket, bucket_name = HISTORY_RANGES[range_name]
+    now = now if now is not None else datetime.now(timezone.utc).timestamp()
+    start = now - span
+    buckets = span // bucket
+    column = {"provider": "provider", "model": "model", "alias": "alias", "subagent": "alias"}[group]
+    rows: list[tuple] = []
+    if ledger_file.exists():
+        try:
+            db = sqlite3.connect(f"file:{ledger_file}?mode=ro", uri=True, timeout=5)
+            rows = db.execute(
+                f"SELECT {column}, CAST((ts - ?) / ? AS INTEGER), COUNT(*), SUM(COALESCE(input_tokens,0)),"
+                " SUM(COALESCE(output_tokens,0)), SUM(outcome != 'ok')"
+                f" FROM requests WHERE ts >= ? GROUP BY {column}, 2", (start, bucket, start)).fetchall()
+            db.close()
+        except sqlite3.Error:
+            rows = []
+    table: dict[str, dict[str, Any]] = {}
+    for key, index, requests, tokens_in, tokens_out, errors in rows:
+        key = key or "?"
+        if group == "subagent":
+            name, detail = _subagent_names(aliases_to_agents or {}, key)
+        else:
+            name, detail = key, ""
+        row = table.setdefault(name, {"name": name, "detail": detail, "requests": 0, "input_tokens": 0,
+                                      "output_tokens": 0, "errors": 0, "series": [0] * buckets})
+        row["requests"] += requests
+        row["input_tokens"] += tokens_in or 0
+        row["output_tokens"] += tokens_out or 0
+        row["errors"] += errors or 0
+        if 0 <= index < buckets:
+            row["series"][index] += (tokens_in or 0) + (tokens_out or 0)
+    ordered = sorted(table.values(), key=lambda r: r["input_tokens"] + r["output_tokens"], reverse=True)
+    note = ("Sub-agents are matched by the model alias they use; agents on the same alias share a row."
+            if group == "subagent" else "")
+    return {"group": group, "range": range_name, "bucket": bucket_name, "rows": ordered, "note": note}

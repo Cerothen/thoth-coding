@@ -26,6 +26,8 @@
           background:transparent; color:var(--muted); font:600 13px Georgia, serif; font-style:italic; cursor:pointer; padding:0; }
   .info:hover { color:var(--accent); border-color:var(--accent); }
   .muted { color:var(--muted); }
+  ol.order li { margin:4px 0; }
+  ol.order .btn { padding:0 8px; margin-left:4px; }
   .dot { width:9px; height:9px; border-radius:50%; display:inline-block; background:var(--off); flex:none; }
   .dot.ok, .dot.active { background:var(--ok); } .dot.expiring, .dot.activating, .dot.deactivating { background:var(--warn); }
   .dot.failing, .dot.down, .dot.failed { background:var(--bad); } .dot.disabled, .dot.inactive { background:var(--off); }
@@ -167,9 +169,22 @@
   <table><thead><tr><th>Alias</th><th>Target chain (first answer wins)</th><th>Purpose</th></tr></thead>
   <tbody id="aliases"></tbody></table>
 
+  <h2>Failover order</h2>
+  <p class="muted">Each alias tries its providers top to bottom; the first answer wins. Set an order per alias here,
+    or change a provider's tier (1 first) and weight (higher first within a tier), which every alias follows unless it has its own order.</p>
+  <div class="grid" id="routing-edit"><p class="muted">loading…</p></div>
+
   <h2>Usage, last 24 h</h2>
   <table><thead><tr><th>Alias</th><th>Provider</th><th>Requests</th><th>Tokens in / out</th><th>Errors</th><th>Avg latency</th><th>Escalations</th></tr></thead>
   <tbody id="usage-24h"></tbody></table>
+
+  <h2>Token history
+    <select id="th-group"><option value="provider">per provider</option><option value="subagent">per sub-agent</option>
+      <option value="model">per model</option><option value="alias">per alias</option></select>
+    <select id="th-range"><option value="24h">last 24 hours</option><option value="7d" selected>last 7 days</option><option value="30d">last 30 days</option></select></h2>
+  <table><thead><tr><th>Name</th><th>Requests</th><th>Tokens in</th><th>Tokens out</th><th>Errors / cut off</th><th>Tokens over time</th></tr></thead>
+  <tbody id="token-history"></tbody></table>
+  <p class="muted" id="th-note"></p>
   </section>
 
   <section class="tab" data-tab="agents">
@@ -1536,6 +1551,79 @@ async function loadOllamaModel() {
   };
 }
 
+// ---------- failover order and provider priority ----------
+let routingState = null;
+async function loadRouting() {
+  const box = document.getElementById("routing-edit");
+  try { routingState = await api("routing"); }
+  catch (e) { box.innerHTML = `<p class="err">${esc(e.message)}</p>`; return; }
+  const d = routingState;
+  const editable = d.aliases.filter(a => !a.local && a.chain.length > 1);
+  box.innerHTML = `<div class="card"><h3>Provider priority</h3>
+      <table><thead><tr><th>Provider</th><th>Tier</th><th>Weight</th><th></th></tr></thead><tbody>
+      ${d.providers.map(p => `<tr><td>${esc(p.name)} <span class="muted">${esc(p.type)}${p.enabled ? "" : ", disabled"}</span></td>
+        <td><select data-tier="${esc(p.name)}">${[1, 2, 3].map(t => `<option ${t === p.tier ? "selected" : ""}>${t}</option>`).join("")}</select></td>
+        <td><input type="number" style="width:6em" data-weight="${esc(p.name)}" value="${esc(p.weight)}"></td>
+        <td><button class="btn" data-priority="${esc(p.name)}">Save</button></td></tr>`).join("")}
+      </tbody></table></div>
+    ${editable.map(a => `<div class="card" data-alias="${esc(a.alias)}"><h3>${code(a.alias)} ${a.order.length ? '<span class="muted">(own order)</span>' : ""}</h3>
+      <p class="muted">${esc(a.description)}</p>
+      <ol class="order">${a.chain.map(n => `<li data-name="${esc(n)}">${esc(n)}
+        <button class="btn" data-move="-1" title="Earlier">↑</button><button class="btn" data-move="1" title="Later">↓</button></li>`).join("")}</ol>
+      <div class="actions"><button class="btn primary" data-save-order>Save order</button>
+        ${a.order.length ? `<button class="btn" data-reset-order>Back to tier and weight</button>` : ""}</div></div>`).join("")}
+    ${editable.length ? "" : '<p class="muted">No alias has more than one provider yet, so there is no order to set.</p>'}`;
+  box.querySelectorAll("[data-priority]").forEach(button => button.onclick = async () => {
+    const name = button.dataset.priority;
+    const tier = box.querySelector(`[data-tier="${CSS.escape(name)}"]`).value;
+    const weight = box.querySelector(`[data-weight="${CSS.escape(name)}"]`).value;
+    try { showJob(await api("jobs", {method: "POST", body: {action: "priority", name, tier, weight}}), () => { loadRouting(); refresh(); }); }
+    catch (e) { alert(e.message); }
+  });
+  box.querySelectorAll("[data-alias]").forEach(card => {
+    const alias = card.dataset.alias, list = card.querySelector("ol");
+    card.querySelectorAll("[data-move]").forEach(button => button.onclick = () => {
+      const item = button.closest("li"), step = Number(button.dataset.move);
+      const sibling = step < 0 ? item.previousElementSibling : item.nextElementSibling;
+      if (sibling) step < 0 ? list.insertBefore(item, sibling) : list.insertBefore(sibling, item);
+    });
+    card.querySelector("[data-save-order]").onclick = async () => {
+      const providers = [...list.children].map(li => li.dataset.name).filter(n => n !== "ollama");
+      try { showJob(await api("jobs", {method: "POST", body: {action: "routing-order", alias, providers}}), () => { loadRouting(); refresh(); }); }
+      catch (e) { alert(e.message); }
+    };
+    const reset = card.querySelector("[data-reset-order]");
+    if (reset) reset.onclick = async () => {
+      try { showJob(await api("jobs", {method: "POST", body: {action: "routing-reset", alias}}), () => { loadRouting(); refresh(); }); }
+      catch (e) { alert(e.message); }
+    };
+  });
+}
+
+// ---------- token history ----------
+let historyState = null;
+function sparkline(points) {
+  const max = Math.max(1, ...points);
+  const width = 160, height = 28, step = points.length > 1 ? width / (points.length - 1) : width;
+  const path = points.map((v, i) => `${(i * step).toFixed(1)},${(height - (v / max) * (height - 2) - 1).toFixed(1)}`).join(" ");
+  return `<svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" aria-hidden="true">
+    <polyline fill="none" stroke="currentColor" stroke-width="1.5" points="${path}"/></svg>`;
+}
+async function loadTokenHistory() {
+  const body = document.getElementById("token-history");
+  const group = document.getElementById("th-group").value, range = document.getElementById("th-range").value;
+  try { historyState = await api(`usage/history?group=${group}&range=${range}`); }
+  catch (e) { body.innerHTML = `<tr><td colspan="6" class="err">${esc(e.message)}</td></tr>`; return; }
+  const h = historyState;
+  body.innerHTML = h.rows.map(r => `<tr><td>${esc(r.name)}${r.detail ? `<div class="muted" style="font-size:12px">${esc(r.detail)}</div>` : ""}</td>
+      <td>${r.requests.toLocaleString()}</td><td>${r.input_tokens.toLocaleString()}</td><td>${r.output_tokens.toLocaleString()}</td>
+      <td>${r.errors}</td><td title="tokens per ${esc(h.bucket)}">${sparkline(r.series)}</td></tr>`).join("") ||
+    `<tr><td colspan="6" class="muted">No requests in this range.</td></tr>`;
+  document.getElementById("th-note").textContent = h.note || "";
+}
+document.getElementById("th-group").onchange = loadTokenHistory;
+document.getElementById("th-range").onchange = loadTokenHistory;
+
 // ---------- Thoth MCP access ----------
 let tmcpState = null;
 async function loadThothMcp() {
@@ -1585,7 +1673,7 @@ async function loadThothMcp() {
   };
 }
 
-const TAB_LOADERS = {"thoth-mcp": () => tmcpState || loadThothMcp(), routing: () => ollamaModelState || loadOllamaModel(), agents: () => agentState || loadAgents(), mcp: () => mcpState || loadMcp(),
+const TAB_LOADERS = {"thoth-mcp": () => tmcpState || loadThothMcp(), routing: () => { if (!routingState) loadRouting(); if (!historyState) loadTokenHistory(); return ollamaModelState || loadOllamaModel(); }, agents: () => agentState || loadAgents(), mcp: () => mcpState || loadMcp(),
                      providers: () => usageCheckedAt && Date.now() - new Date(usageCheckedAt).getTime() < 300000 ? renderUsage(document.getElementById("usage")) : loadUsage()};
 function showTab(name) {
   const tabs = [...document.querySelectorAll("section.tab")].map(t => t.dataset.tab);

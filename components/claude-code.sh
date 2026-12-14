@@ -43,6 +43,9 @@ claude_router_settings() {
       }, {
         matcher: "mcp__.*__browser_(navigate|tabs)",
         hooks: [{type: "command", command: "~/.claude/hooks/untrusted-browser-guard.sh"}]
+      }, {
+        matcher: "Edit|Write|MultiEdit|NotebookEdit|Bash",
+        hooks: [{type: "command", command: "~/.claude/hooks/coordinator-delegate-guard.sh"}]
       }]
     }
   }'
@@ -77,8 +80,11 @@ comp_claude_code_configure() {
   settings="$claude_dir/settings.json"
 
   run_step mkdir -p "$claude_dir/agents" "$claude_dir/hooks"
-  run_step cp "$THOTH_HOME/templates/claude/pre-tool-use-guard.sh" "$THOTH_HOME/templates/claude/untrusted-browser-guard.sh" "$claude_dir/hooks/"
-  run_step chmod 755 "$claude_dir/hooks/pre-tool-use-guard.sh" "$claude_dir/hooks/untrusted-browser-guard.sh"
+  local hook
+  for hook in pre-tool-use-guard untrusted-browser-guard coordinator-delegate-guard; do
+    run_step cp "$THOTH_HOME/templates/claude/$hook.sh" "$claude_dir/hooks/"
+    run_step chmod 755 "$claude_dir/hooks/$hook.sh"
+  done
   claude_sync_agents "$claude_dir/agents"
   # Keep a CLAUDE.md the user already edited.
   [[ -f "$claude_dir/CLAUDE.md" ]] || run_step cp "$THOTH_HOME/templates/claude/CLAUDE.md" "$claude_dir/CLAUDE.md"

@@ -498,3 +498,42 @@ def test_copilot_access_reads_plan_limits_and_premium_models(thoth_dirs, monkeyp
     assert picked == ["fusion-standard"]  # numbers skip the blocked models
     assert "x     claude-opus-5.5  (needs Pro+, Max)" in out.getvalue()
     assert "$  1) claude-haiku-5.5  (uses premium requests x0.33)" in out.getvalue()
+
+
+def test_routing_order_per_alias_then_reset(admin, thoth_dirs, tmp_path, capsys):
+    admin("provider", "add", "oneprovider", "--name", "op", "--api-key-file", key_file(tmp_path), "--no-test")
+    admin("provider", "add", "anthropic-api", "--name", "anth", "--api-key-file", key_file(tmp_path), "--no-test")
+
+    def chain(alias):
+        routes = yaml.safe_load(thoth_dirs.routes_file.read_text())
+        return [t["provider"] for t in routes["aliases"][alias]["targets"]]
+
+    assert chain("opus") == ["op", "anth"]
+    admin("routing", "order", "opus", "anth,op")
+    assert chain("opus") == ["anth", "op"]
+    assert chain("sonnet")[:2] == ["op", "anth"]  # other aliases keep tier and weight
+    with pytest.raises(SystemExit):
+        admin("routing", "order", "opus", "nobody")
+    admin("routing", "reset", "opus")
+    assert chain("opus") == ["op", "anth"]
+    # Weight moves a provider within its tier for every alias without its own order.
+    admin("provider", "set", "anth", "--tier", "1")
+    assert chain("opus")[0] == "anth"
+
+
+def test_token_history_groups_and_buckets(tmp_path):
+    from thoth_router.admin import usage
+    from thoth_router.ledger import Ledger
+    ledger = Ledger(tmp_path / "ledger.db")
+    for alias, provider in (("thoth-single-file", "claude"), ("thoth-single-file", "claude"), ("thoth-coordinator", "ollama")):
+        ledger.record(client="claude-code", alias=alias, backend="x", provider=provider, model="m", status=200,
+                      outcome="ok", input_tokens=100, output_tokens=10, latency_ms=5, escalated=False)
+    by_provider = usage.history(tmp_path / "ledger.db", "provider", "24h")
+    claude = next(r for r in by_provider["rows"] if r["name"] == "claude")
+    assert claude["requests"] == 2 and claude["input_tokens"] == 200 and sum(claude["series"]) == 220
+    assert len(claude["series"]) == 24 and by_provider["bucket"] == "hour"
+    agents = usage.history(tmp_path / "ledger.db", "subagent", "7d", {"thoth-single-file": ["single-file-coder"]})
+    names = {r["name"] for r in agents["rows"]}
+    assert names == {"single-file-coder", "main session (coordinator)"} and len(agents["rows"][0]["series"]) == 7
+    with pytest.raises(ValueError):
+        usage.history(tmp_path / "ledger.db", "provider", "1y")

@@ -223,6 +223,35 @@ used). So thoth keeps prompt plus reply inside the context:
 The debug report lists replies that hit a limit under "Router requests that
 failed or were cut off", with their token counts.
 
+## Failover order, weights and token history
+
+- Each alias tries its providers in order; the first answer wins. By default
+  the order is tier (1 first), then weight (higher first), then the order
+  providers were added. Change a provider's tier and weight in the Hub
+  (Routing and usage, Provider priority) or with
+  `thoth provider set <name> --tier N --weight N`.
+- An alias can have its own order: Hub (Failover order, move up/down, Save)
+  or `thoth routing order <alias> <p1,p2,...>`; `thoth routing reset <alias>`
+  goes back to tier and weight; `thoth routing show` prints every chain.
+  Stored in `/etc/thoth/routing.yaml`.
+- Token history (Hub, Routing and usage): requests and tokens per provider,
+  per sub-agent, per model or per alias, over 24 hours, 7 days or 30 days,
+  from the router's ledger. Sub-agents are matched by the model alias they
+  use, so two agents on the same alias share a row.
+
+## Coordinator delegation and old tool output
+
+- The coordinator is told to hand file changes to sub-agents; a small local
+  model doesn't always listen. The `coordinator-delegate-guard.sh` hook
+  refuses Edit, Write and file-writing Bash commands (`sed -i`, `tee`, `> file`)
+  in the main session and tells the model which sub-agent to call. Sub-agents
+  are not affected, nor a main session on another model. Allow main-session
+  edits with `THOTH_COORDINATOR_MAY_EDIT=1` in the `env` of
+  `~/.claude/settings.json`.
+- Once a coordinator prompt passes half its context, the router replaces all
+  but the three newest tool results longer than 2000 characters with a short
+  note, so old file reads stop filling the context.
+
 ## Choosing the coordinator model
 
 `thoth ollama model` lists suggestions (smaller and larger than the default,

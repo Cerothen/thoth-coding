@@ -177,3 +177,22 @@ def test_a_turn_too_big_for_the_local_context_overflows_to_the_escalation_alias(
         "model": "thoth-coordinator", "max_tokens": 128000, "messages": [{"role": "user", "content": "hi"}]})
     assert local.called
     assert proxy.local_reply_room({"messages": [{"role": "user", "content": "y" * 35000}]}, 20000, 16384) < 16384
+
+
+def test_old_long_tool_results_are_trimmed_once_the_prompt_passes_half_the_context():
+    from thoth_router.proxy import TRIM_STUB, trim_old_tool_results
+
+    def turn(i, text):
+        return [{"role": "assistant", "content": [{"type": "tool_use", "id": f"t{i}", "name": "Read", "input": {}}]},
+                {"role": "user", "content": [{"type": "tool_result", "tool_use_id": f"t{i}", "content": text}]}]
+
+    messages = [m for i in range(5) for m in turn(i, f"file {i} " + "x" * 9000)]
+    messages[3]["content"][0]["content"] = "short"
+    body = {"messages": messages}
+    assert trim_old_tool_results(body, context=1_000_000) is body  # far from full: untouched
+    trimmed = trim_old_tool_results(body, context=20000)
+    results = [m["content"][0]["content"] for m in trimmed["messages"] if m["role"] == "user"]
+    assert results[0].startswith(TRIM_STUB.split("(")[0]) and "9007 characters" in results[0]
+    assert results[1] == "short"                        # short ones are kept
+    assert all(r.startswith("file") for r in results[2:])  # the newest three are kept
+    assert body["messages"][1]["content"][0]["content"].startswith("file 0")  # the original is not changed

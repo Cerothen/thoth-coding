@@ -109,7 +109,18 @@ def build_cliproxy_config(paths: Paths, providers: list[Provider], catalog: dict
     return config
 
 
-def build_routes(providers: list[Provider], catalog: dict[str, Any], aliases_spec: dict[str, Any]) -> dict[str, Any]:
+def load_routing_order(paths: Paths) -> dict[str, list[str]]:
+    """Failover order set per alias (`thoth routing order`): alias -> provider names."""
+    try:
+        data = yaml.safe_load(paths.routing_file.read_text()) or {}
+    except (OSError, yaml.YAMLError):
+        return {}
+    order = data.get("order") or {}
+    return {str(k): [str(n) for n in v] for k, v in order.items() if isinstance(v, list)}
+
+
+def build_routes(providers: list[Provider], catalog: dict[str, Any], aliases_spec: dict[str, Any],
+                 order: dict[str, list[str]] | None = None) -> dict[str, Any]:
     # Ties on tier and weight go to the provider added first (its place in
     # providers.yaml), so a newly added account never silently takes over.
     position = {p.name: index for index, p in enumerate(providers)}
@@ -118,10 +129,14 @@ def build_routes(providers: list[Provider], catalog: dict[str, Any], aliases_spe
     for alias_name, alias_spec in (aliases_spec.get("aliases") or {}).items():
         targets: list[dict[str, Any]] = []
         seen: set[str] = set()
+        # An order set for this alias wins; providers it doesn't name follow by tier and weight.
+        chosen = (order or {}).get(alias_name) or []
+        rank = {name: index for index, name in enumerate(chosen)}
+        alias_ordered = sorted(ordered, key=lambda p: rank.get(p.name, len(rank)))
         if alias_spec.get("local"):
             targets.append(dict(LOCAL_TARGET))
         else:
-            for provider in ordered:
+            for provider in alias_ordered:
                 spec = catalog[provider.type]
                 model = provider_offers(spec, provider).get(alias_name)
                 # Custom endpoints offer every alias their first model can serve only if listed.
@@ -137,6 +152,8 @@ def build_routes(providers: list[Provider], catalog: dict[str, Any], aliases_spe
             if alias_spec.get("local_fallback"):
                 targets.append(dict(LOCAL_TARGET))
         aliases[alias_name] = {"description": alias_spec.get("description", ""), "targets": targets}
+        if chosen:
+            aliases[alias_name]["order"] = chosen
         if alias_spec.get("escalate_to"):
             aliases[alias_name]["escalate_to"] = alias_spec["escalate_to"]
     return {
@@ -330,7 +347,7 @@ def render_all(paths: Paths, reload: bool = True) -> dict[str, bool]:
     cliproxy = build_cliproxy_config(paths, providers, catalog, secrets,
                                      host=listen_address(components, "cliproxyapi", "127.0.0.1"),
                                      behind_caddy="caddy" in components)
-    routes = build_routes(providers, catalog, aliases_spec)
+    routes = build_routes(providers, catalog, aliases_spec, load_routing_order(paths))
     gemini_env, gemini_active = build_gemini_env(paths, providers, secrets,
                                                  host=listen_address(components, "gemini-fastapi", "127.0.0.1"))
 

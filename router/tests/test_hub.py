@@ -986,3 +986,27 @@ def test_debug_window_defaults_to_the_shorter_of_15_minutes_and_the_last_clear(t
     assert debug.window_start(thoth_dirs, "6h", now)[0] == now - 6 * 3600
     with pytest.raises(ValueError):
         debug.window_start(thoth_dirs, "1y", now)
+
+
+def test_coordinator_delegate_guard_refuses_main_session_edits_only(tmp_path):
+    import subprocess
+    from pathlib import Path
+    hook = Path(__file__).resolve().parents[2] / "templates" / "claude" / "coordinator-delegate-guard.sh"
+
+    def decision(payload, **env):
+        result = subprocess.run(["bash", str(hook)], input=json.dumps(payload), capture_output=True, text=True,
+                                env={"PATH": os.environ["PATH"], "ANTHROPIC_MODEL": "thoth-coordinator", **env}, check=True)
+        return json.loads(result.stdout)["hookSpecificOutput"]["permissionDecision"] if result.stdout.strip() else None
+
+    edit = {"tool_name": "Edit", "tool_input": {"file_path": "a.py"}}
+    assert decision(edit) == "deny"
+    assert decision({**edit, "agent_id": "a1", "agent_type": "single-file-coder"}) is None
+    assert decision(edit, THOTH_COORDINATOR_MAY_EDIT="1") is None
+    assert decision(edit, ANTHROPIC_MODEL="claude-sonnet-5-5") is None
+
+    def bash(command):
+        return decision({"tool_name": "Bash", "tool_input": {"command": command}})
+    for writes in ("sed -i 's/a/b/' x.py", "echo hi > notes.md", "cat a >> b.txt", "ls | tee out.txt", "perl -pi -e 's/a/b/' f"):
+        assert bash(writes) == "deny", writes
+    for reads in ("git status", "pytest -q 2>&1 | tail", "ls > /dev/null", "grep -n foo src/x.py", "make test 2>/dev/null"):
+        assert bash(reads) is None, reads
