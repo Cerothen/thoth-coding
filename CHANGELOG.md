@@ -7,6 +7,14 @@ All user-facing changes are recorded here. Releases use `YY.MM.DDHHmm` (UTC) ver
 ### NEW
 
 ### IMPROVED
+
+### FIXED
+
+## [26.12.141732]
+
+### NEW
+
+### IMPROVED
 - Hub: every table shows 20 rows a page.
 - Hub, History, All requests: requests are grouped under the prompt that started them (the main session's requests and every sub-agent request it spawned), with a summary row (requests, sub-agents, failures, tokens, tools). Click it to unfold.
 - Router: a 400, 413 or 422 that is about the provider's own limits (prompt too long, context, unsupported feature) fails over to the next target, like a 429 does. Any other bad request goes straight back to the client.
