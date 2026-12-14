@@ -5,6 +5,14 @@ All user-facing changes are recorded here. Releases use `YY.MM.DDHHmm` (UTC) ver
 ## [Unreleased]
 
 ### NEW
+
+### IMPROVED
+
+### FIXED
+
+## [26.12.141526]
+
+### NEW
 - Web search without API keys: a local SearXNG (`thoth-searxng`, 127.0.0.1:8888, `https://<host>/searxng/`).
   - Claude Code gets the `searxng` MCP server (search and page reading); the coordinator and researcher are told to use it instead of WebSearch or Playwright.
   - Open WebUI gets the same MCP server, and its own web search is pointed at SearXNG unless another engine is already set.
