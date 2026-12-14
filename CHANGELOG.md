@@ -10,6 +10,8 @@ All user-facing changes are recorded here. Releases use `YY.MM.DDHHmm` (UTC) ver
 
 ### FIXED
 
+- Gemini browser sign-in no longer hits Google's "This browser or app may not be secure": the sign-in and the daily refresh now use a plain Chromium with no automation, and Playwright only reads the cookies from the profile after it closes. The Hub popup has an "I'm signed in" button and points to Re-auth (paste a Cookie header) as the fallback.
+
 ## [26.12.140009]
 
 ### NEW

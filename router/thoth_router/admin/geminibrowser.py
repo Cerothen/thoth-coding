@@ -1,11 +1,13 @@
 """Gemini Web cookies from a browser profile you signed in to once.
 
-`thoth provider browser-login <name>` opens Chromium on the Hub's virtual
-screen with a profile kept for that provider; you sign in to Google there and
-thoth takes the cookies. Gemini-FastAPI then renews the short-lived cookie
+`thoth provider browser-login <name>` opens a plain Chromium (no automation
+flags, no DevTools connection: Google refuses sign-in from automated browsers)
+on the Hub's virtual screen with a profile kept for that provider. You sign in
+to Google there and press Enter; the browser closes and Playwright reads the
+cookies from the profile offline, without loading any page. Gemini-FastAPI then renews the short-lived cookie
 itself every 10 minutes. When Google ends that session anyway (Gemini-FastAPI
 reports the cookies refused), `cookie-refresh` opens Gemini in the same profile
-once and takes fresh cookies: at most once a day per provider, so the account
+once, in the same plain browser, and takes fresh cookies: at most once a day per provider, so the account
 sees an ordinary browser visit, not a script.
 """
 

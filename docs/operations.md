@@ -155,7 +155,12 @@ MCP tab) is the one source of truth:
 - Browser sign-in (needs the browser-view component): Hub, Providers, Sign in with
   browser, or `thoth provider browser-login gemini-web`. Chromium opens on the
   virtual screen with a profile kept in `/var/lib/thoth/gemini-browser/<name>`
-  (dev user, 700); sign in there once.
+  (dev user, 700); sign in there once, then press I'm signed in (Enter in the CLI).
+- The browser is a plain Chromium with no automation flags, because Google refuses
+  sign-in ("This browser or app may not be secure") from automated browsers.
+  Playwright only reads the cookies from the profile after the browser closes.
+- If Google still refuses, use Re-auth and paste the whole Cookie header from a
+  browser where you are signed in (it must include `__Secure-1PSID`).
 - When Google refuses the cookies, `thoth-gemini-refresh` opens Gemini once in that
   profile and takes fresh cookies, at most once a day per provider (state in
   `/var/lib/thoth/credcheck/cookie-refresh.json`). Refresh cookies in the Hub, or

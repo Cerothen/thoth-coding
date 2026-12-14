@@ -1263,10 +1263,13 @@ async function watchBrowser() {
 async function browserSignIn(name) {
   let rfb = null, stopped = false, offset = 0, text = "";
   const modal = openModal(`Sign in to Gemini for ${name}`, `<div id="b-vnc" class="vnc"></div>
-    <p class="muted">A browser opens here in a few seconds. Sign in to the Google account of your Gemini plan; thoth takes the
-      cookies as soon as Gemini opens signed in, and later refreshes them from this browser by itself (at most once a day).</p>
+    <p class="muted">A plain browser opens here in a few seconds (no automation, so Google allows the sign-in). Sign in to the
+      Google account of your Gemini plan, wait until Gemini shows your chats, then press <b>I'm signed in</b>. thoth reads the
+      cookies after the browser closes, and later refreshes them from the same profile by itself (at most once a day).</p>
     ${TYPE_BOX}
-    <pre class="box" id="b-out"></pre><p class="muted" id="b-state">starting…</p>`,
+    <div class="inputrow"><button class="btn primary" id="b-done">I'm signed in</button></div>
+    <pre class="box" id="b-out"></pre><p class="muted" id="b-state">starting…</p>
+    <p class="muted">Still blocked? Close this and use <b>Re-auth</b> to paste a Cookie header copied from a browser where you are signed in.</p>`,
     {wide: true, onClose: () => {
       stopped = true;
       if (rfb) rfb.disconnect();
@@ -1279,12 +1282,18 @@ async function browserSignIn(name) {
   catch (e) { $("b-state").textContent = e.message; return; }
   rfb = await mountVnc($("b-vnc"), false);
   wireTypeBox(modal.element, () => rfb);
+  // The sign-in script waits for Enter on its input before it closes the browser and reads the cookies.
+  $("b-done").onclick = () => {
+    $("b-done").disabled = true;
+    $("b-state").textContent = "reading the cookies…";
+    api(`jobs/${job.id}/input`, {method: "POST", body: {text: ""}}).catch(e => { $("b-state").textContent = e.message; $("b-done").disabled = false; });
+  };
   while (!stopped) {
     try {
       const r = await api(`jobs/${job.id}?since=${offset}`);
       offset = r.offset; text += r.output || "";
       $("b-out").textContent = text.slice(-4000);
-      $("b-state").textContent = "waiting for the sign-in…";
+      if (!$("b-done").disabled) $("b-state").textContent = "waiting for the sign-in…";
       if (!r.running) {
         finished = true;
         $("b-state").innerHTML = r.exit_code === 0 ? `<span class="ok">Signed in. You can close this.</span>`
