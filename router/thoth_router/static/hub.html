@@ -577,19 +577,27 @@ async function showDebugReport() {
     <textarea class="report" id="r-text" readonly></textarea>
     <div class="actions"><button class="btn primary" id="r-copy" disabled>Copy</button>
       <button class="btn" id="r-copy-clear" disabled title="Copy, then start the next report from now so reports never overlap">Copy and clear recorded reports</button>
-      <select id="r-window" title="Which logs to download">
-        <option value="reset">Logs since the last reset</option>
-        <option value="15m">Logs from the last 15 minutes</option>
+      <select id="r-window" title="Time range for the report and the log download">
+        <option value="auto" selected>Last 15 minutes or since the last clear (shorter)</option>
+        <option value="15m">Last 15 minutes</option>
+        <option value="1h">Last hour</option>
+        <option value="6h">Last 6 hours</option>
+        <option value="24h">Last 24 hours</option>
+        <option value="reset">Since the last clear</option>
+        <option value="7d">Last 7 days</option>
       </select>
       <button class="btn" id="r-logs">Download full logs</button></div>
     <p class="muted" id="r-hint">Paste this to Claude. Keys, passwords, tokens and emails are redacted; skim it before sharing.</p>`, {wide: true});
   const $ = id => modal.element.querySelector("#" + id);
   let report = "";
   async function load(attach) {
-    const data = await api("debug" + (attach ? "?attach=" + encodeURIComponent(attach) : ""));
+    const query = new URLSearchParams({window: $("r-window").value});
+    if (attach) query.set("attach", attach);
+    $("r-state").textContent = "Collecting logs and status from every service…";
+    const data = await api("debug?" + query);
     report = data.report;
     $("r-text").value = report;
-    $("r-state").textContent = `Errors recorded since ${data.since ? new Date(data.since * 1000).toLocaleString() : "the start of the logs (last 7 days)"}.`;
+    $("r-state").textContent = `Covers ${data.described}, from ${new Date(data.since * 1000).toLocaleString()}.`;
     $("r-copy").disabled = false;
     $("r-copy-clear").disabled = false;
   }
@@ -611,6 +619,7 @@ async function showDebugReport() {
       toast("Copied; recorded errors cleared");
     } catch (e) { toast("Copied, but could not clear: " + e.message); }
   };
+  $("r-window").onchange = () => load("").catch(e => { $("r-state").innerHTML = `<span class="err">${esc(e.message)}</span>`; });
   // Full logs go in a file; the prompt then points to it instead of carrying log excerpts.
   $("r-logs").onclick = async () => {
     $("r-logs").disabled = true;

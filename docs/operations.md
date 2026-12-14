@@ -30,7 +30,9 @@ root@<lxc-ip>`) also still works.
 (status, config, secrets masked until revealed, live log), start/stop/restart
 it, add/test/re-auth/disable/remove providers, and build a redacted debug report
 (Debug button: click for the report, right-click or long-press to clear the
-recorded errors). The privileged work runs in `thoth-hub-agent` (root, Unix
+recorded errors; the report's time range defaults to the last 15 minutes or
+since the last clear, whichever is shorter, and can be widened up to 7 days;
+lines logged while systemd stops a service are left out). The privileged work runs in `thoth-hub-agent` (root, Unix
 socket only); the router itself stays unprivileged.
 
 Sign-in:
@@ -190,6 +192,13 @@ the gateway actually serves; fix a provider with
 The installer tries 64K context with a q8_0 KV cache and keeps it only if
 `ollama ps` shows 100% GPU, then falls back to 48K, q4_0 KV, and finally 32K.
 `thoth doctor` shows the result; `thoth update --models` re-runs the check.
+
+Output limits: the coordinator keeps its base model's own sampling settings
+(greedy decoding makes thinking models loop), and the router caps each Ollama
+reply at 16384 tokens (`THOTH_OLLAMA_MAX_OUTPUT_TOKENS` in the router's
+environment). Claude Code itself is capped at 32000 output tokens
+(`CLAUDE_CODE_MAX_OUTPUT_TOKENS` in `~/.claude/settings.json`), so a runaway
+reply stops early instead of running to 128K.
 
 ## Choosing the coordinator model
 

@@ -159,19 +159,47 @@ def _trim(entries: list[Entry]) -> list[Entry]:
     return entries[:half] + [gap] + entries[-half:]
 
 
+# A service that is being stopped often logs a SIGTERM traceback (asyncio
+# CancelledError, a killed start-up helper) that says nothing about a fault.
+_STOPPING = re.compile(r"^Stopping \S+")
+_STOPPED = re.compile(r"^Stopped \S+")
+STOP_SLACK_SECONDS = 1.0  # a service may log the signal just before systemd's "Stopping" line
+
+
+def stop_windows(entries: list[Entry]) -> set[int]:
+    """Indexes of the lines logged while systemd was stopping the service."""
+    windows: list[tuple[float, float]] = []
+    opened: float | None = None
+    for entry in entries:
+        if entry.source != "systemd":
+            continue
+        if _STOPPING.search(entry.message) and opened is None:
+            opened = entry.ts
+        elif _STOPPED.search(entry.message) and opened is not None:
+            windows.append((opened - STOP_SLACK_SECONDS, entry.ts))
+            opened = None
+    return {i for i, e in enumerate(entries)
+            if any(start <= e.ts <= stop for start, stop in windows)}
+
+
 def error_blocks(entries: list[Entry]) -> list[Block]:
     """Distinct error blocks, oldest first, each with how often it happened."""
+    stopping = stop_windows(entries)
+
+    def problem(i: int) -> bool:
+        return i not in stopping and _is_problem(entries[i])
+
     spans: list[list[int]] = []
     index = 0
     while index < len(entries):
-        if not _is_problem(entries[index]):
+        if not problem(index):
             index += 1
             continue
         end = index
         # Run on through the lines that belong to this error, and any problem
         # lines that follow straight on (the crash, then systemd's report of it).
-        while end + 1 < len(entries) and (
-            _CONTINUATION.search(entries[end + 1].message) or _is_problem(entries[end + 1])
+        while end + 1 < len(entries) and end + 1 not in stopping and (
+            _CONTINUATION.search(entries[end + 1].message) or problem(end + 1)
         ):
             end += 1
         start = max(0, index - CONTEXT_BEFORE)
@@ -213,10 +241,15 @@ def summarize(entries: list[Entry]) -> str:
     Errors come first; warnings follow in their own, smaller section."""
     blocks = error_blocks(entries)
     out = []
+    quiet = sum(1 for i in stop_windows(entries) if _is_problem(entries[i]))
+    if quiet:
+        out.append(f"({quiet} error or warning lines logged while systemd stopped the service are left out.)")
     for severity, title in (("error", "Errors"), ("warning", "Warnings")):
         group = [b for b in blocks if b.severity == severity]
         if group:
             total = sum(b.count for b in group)
             out.append(f"{title}: {len(group)} distinct, {total} in all")
             out += [_render(b) for b in group]
+    if not blocks:
+        return ""
     return "\n".join(out)

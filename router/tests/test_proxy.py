@@ -134,3 +134,19 @@ def test_models_and_count_tokens(client):
     assert {m["id"] for m in models["data"]} == {"thoth-coordinator", "sonnet"}
     count = client.post("/v1/messages/count_tokens", headers=AUTH, json={"messages": [{"role": "user", "content": "x" * 400}]})
     assert count.json()["input_tokens"] > 50
+
+
+@respx.mock
+def test_ollama_replies_are_capped_so_a_looping_model_stops_early(client):
+    from thoth_router.proxy import OLLAMA_MAX_OUTPUT_TOKENS, cap_output
+    route = respx.post("http://ollama.test/v1/messages").mock(
+        return_value=httpx.Response(200, json={"type": "message", "usage": {"input_tokens": 5, "output_tokens": 2}}))
+    client.post("/v1/messages", headers=AUTH, json={
+        "model": "thoth-coordinator", "max_tokens": 128000, "thinking": {"type": "enabled", "budget_tokens": 64000},
+        "messages": [{"role": "user", "content": "hi"}]})
+    sent = json.loads(route.calls[0].request.content)
+    assert sent["max_tokens"] == OLLAMA_MAX_OUTPUT_TOKENS
+    assert sent["thinking"]["budget_tokens"] < sent["max_tokens"]
+    assert cap_output("anthropic", {"max_tokens": 10})["max_tokens"] == 10  # smaller limits are kept
+    assert cap_output("openai", {}, 100) == {"max_tokens": 100}
+    assert cap_output("openai", {"max_completion_tokens": 500}, 100) == {"max_completion_tokens": 100}

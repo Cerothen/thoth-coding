@@ -77,3 +77,22 @@ def test_authalert_status_table_is_not_an_error():
         ("systemd", "Finished thoth-authalert.service - Thoth credential check.", 6),
     ))
     assert text == ""
+
+
+def test_tracebacks_logged_while_systemd_stops_the_service_are_left_out():
+    entries = journal(
+        ("systemd", "Stopping thoth-mcpo.service - bridge...", 6),
+        ("python", "ERROR:    Traceback (most recent call last):", 3),
+        ("python", '  File "/opt/mcpo/main.py", line 770, in lifespan', 6),
+        ("python", "asyncio.exceptions.CancelledError", 3),
+        ("systemd", "thoth-mcpo.service: Control process exited, code=killed, status=15/TERM", 4),
+        ("systemd", "thoth-mcpo.service: Failed with result 'signal'.", 4),
+        ("systemd", "Stopped thoth-mcpo.service - bridge.", 6),
+        ("systemd", "Starting thoth-mcpo.service - bridge...", 6),
+    )
+    assert logscan.error_blocks(entries) == []
+    assert logscan.summarize(entries) == ""
+    # A crash outside a stop is still reported, with the note about the left-out lines.
+    entries.append(logscan.Entry(entries[-1].ts + 60, "python", "OSError: [Errno 28] No space left on device", 3))
+    text = logscan.summarize(entries)
+    assert "No space left" in text and "left out" in text and "CancelledError" not in text

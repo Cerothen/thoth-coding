@@ -31,7 +31,8 @@ claude_router_settings() {
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
       ENABLE_TOOL_SEARCH: "true",
       CLAUDE_CODE_AUTO_MODE_SERVER: "0",
-      CLAUDE_CODE_AUTO_MODE_MODEL: "claude-sonnet-5-5"
+      CLAUDE_CODE_AUTO_MODE_MODEL: "claude-sonnet-5-5",
+      CLAUDE_CODE_MAX_OUTPUT_TOKENS: "32000"
     },
     hooks: {
       PreToolUse: [{

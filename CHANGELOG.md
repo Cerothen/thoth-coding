@@ -6,9 +6,17 @@ All user-facing changes are recorded here. Releases use `YY.MM.DDHHmm` (UTC) ver
 
 ### NEW
 
+- Debug report time range: pick the last 15 minutes, hour, 6 hours, 24 hours, 7 days or since the last clear. The default is the last 15 minutes or since the last clear, whichever is shorter; the log download uses the same range.
+
 ### IMPROVED
 
+- Debug report leaves out the tracebacks and signal exits that services log while systemd stops them (mcpo, x11vnc), and says how many lines it left out.
+
 ### FIXED
+
+- Claude Code could fail with "response exceeded the 128000 output token maximum" when the local coordinator looped. The coordinator no longer forces greedy decoding (temperature 0 makes thinking models such as Qwen repeat themselves), the router caps Ollama replies at 16384 tokens, and Claude Code's output limit is 32000.
+- Hub VNC relay no longer logs a WebSocketDisconnect traceback when the browser tab closes first.
+- x11vnc's exit code 2 on a normal stop no longer marks the service failed.
 
 ## [26.12.140048]
 

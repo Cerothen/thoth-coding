@@ -133,14 +133,37 @@ def _file(path: Path, limit: int = 6000) -> str:
 LOG_FILE_UNIT_LINES = 5000  # per service, newest kept
 
 
+# Time ranges the Hub offers for the report and the log download.
+WINDOW_SECONDS = {"15m": 15 * 60, "1h": 3600, "6h": 6 * 3600, "24h": 24 * 3600, "7d": 7 * 24 * 3600}
+WINDOWS = ("auto", "reset", *WINDOW_SECONDS)
+DEFAULT_WINDOW = "auto"
+
+
+def window_start(paths: Paths, window: str, now: float | None = None) -> tuple[float, str]:
+    """(start time, human description) for a report or log window.
+    auto: the last 15 minutes or since the last clear, whichever is shorter."""
+    now = time.time() if now is None else now
+    cleared = errors_since(paths)
+    if window == "reset":
+        if cleared:
+            return cleared, f"since the last clear ({_when(cleared)})"
+        return now - WINDOW_SECONDS["7d"], "the last 7 days (never cleared)"
+    if window == "auto":
+        quarter_hour = now - WINDOW_SECONDS["15m"]
+        if cleared > quarter_hour:
+            return cleared, f"since the last clear ({_when(cleared)})"
+        return quarter_hour, "the last 15 minutes"
+    seconds = WINDOW_SECONDS.get(window)
+    if seconds is None:
+        raise ValueError(f"window must be one of {', '.join(WINDOWS)}")
+    labels = {"15m": "15 minutes", "1h": "hour", "6h": "6 hours", "24h": "24 hours", "7d": "7 days"}
+    return now - seconds, f"the last {labels[window]}"
+
+
 def log_window(paths: Paths, window: str) -> tuple[str, str]:
     """(journalctl --since value, human description) for a log download."""
-    if window == "15m":
-        return "-15min", "the last 15 minutes"
-    since = errors_since(paths)
-    if since:
-        return f"@{int(since)}", f"since {_when(since)} (the last reset)"
-    return "-7d", "the last 7 days (no reset recorded)"
+    start, described = window_start(paths, window)
+    return f"@{int(start)}", described
 
 
 def build_log_file(paths: Paths, window: str) -> tuple[str, str]:
@@ -156,11 +179,13 @@ def build_log_file(paths: Paths, window: str) -> tuple[str, str]:
     return f"thoth-logs-{stamp}.txt", redact("\n".join(lines), _known_secrets(paths))
 
 
-def build_report(paths: Paths, failed_jobs: list[dict[str, Any]], attached_logs: str = "") -> str:
-    """The paste-ready report. With attached_logs (a file name from
-    build_log_file), service logs are left out and the prompt points to it."""
-    since = errors_since(paths)
-    since_arg = f"@{int(since)}" if since else "-7d"
+def build_report(paths: Paths, failed_jobs: list[dict[str, Any]], attached_logs: str = "",
+                 window: str = DEFAULT_WINDOW) -> str:
+    """The paste-ready report for a time window (see window_start). With
+    attached_logs (a file name from build_log_file), service logs are left
+    out and the prompt points to it."""
+    since, described = window_start(paths, window)
+    since_arg = f"@{int(since)}"
     lines: list[str] = []
     add = lines.append
 
@@ -170,7 +195,7 @@ def build_report(paths: Paths, failed_jobs: list[dict[str, Any]], attached_logs:
         add(f"The full service logs are in the attached file {attached_logs}; read them for the errors.")
     add("")
     add(f"# Thoth debug report, {_when(time.time())}")
-    add(f"Errors recorded since: {_when(since)}")
+    add(f"Time range: {described}, from {_when(since)}")
     add("")
     add("## System")
     os_release = dict(line.split("=", 1) for line in _file(Path("/etc/os-release")).splitlines() if "=" in line)

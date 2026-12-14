@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import time
 from collections.abc import AsyncIterator
@@ -55,6 +56,28 @@ class RouteContext:
     alias: Alias
     escalated: bool
     started: float
+
+
+# A local model that falls into a repetition loop would otherwise run until
+# the client's own limit (Claude Code allows 128K output tokens), which on a
+# 3060 is many minutes of wasted GPU before an error. The coordinator plans
+# and delegates; it never needs long outputs.
+OLLAMA_MAX_OUTPUT_TOKENS = int(os.environ.get("THOTH_OLLAMA_MAX_OUTPUT_TOKENS", "16384"))
+
+
+def cap_output(kind: str, body: dict[str, Any], limit: int = OLLAMA_MAX_OUTPUT_TOKENS) -> dict[str, Any]:
+    """Returns the body with its output-token limit at most `limit`."""
+    capped = dict(body)
+    if kind == "anthropic":
+        capped["max_tokens"] = min(int(body.get("max_tokens") or limit), limit)
+        thinking = body.get("thinking")
+        if isinstance(thinking, dict) and int(thinking.get("budget_tokens") or 0) >= capped["max_tokens"]:
+            # The budget must stay below max_tokens.
+            capped["thinking"] = dict(thinking, budget_tokens=max(1024, capped["max_tokens"] // 2))
+        return capped
+    key = "max_completion_tokens" if "max_completion_tokens" in body else "max_tokens"
+    capped[key] = min(int(body.get(key) or limit), limit)
+    return capped
 
 
 class Forwarder:
@@ -109,6 +132,8 @@ class Forwarder:
         if not base:
             return 502, f"unknown backend {target.backend}"
         payload = dict(body, model=target.model)
+        if target.backend == "ollama":
+            payload = cap_output(ctx.kind, payload)
         request = self.http.build_request("POST", base.rstrip("/") + PATHS[ctx.kind],
                                           json=payload, headers=self._upstream_headers(target, headers))
         try:

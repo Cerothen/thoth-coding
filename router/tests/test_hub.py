@@ -969,3 +969,20 @@ def test_untrusted_browser_guard_asks_for_hostnames_and_allows_ip_addresses(tmp_
     assert decision(insecure, "https://10.20.20.1.evil.example/") == "ask"
     assert decision("mcp__playwright-insecure__browser_tabs") is None  # no URL, no site opened
     assert decision("mcp__playwright__browser_navigate", "https://example.com") is None  # checks certificates
+
+
+def test_debug_window_defaults_to_the_shorter_of_15_minutes_and_the_last_clear(thoth_dirs):
+    from thoth_router.agent import debug
+    now = 1_800_000_000.0
+    start, described = debug.window_start(thoth_dirs, "auto", now)
+    assert start == now - 900 and described == "the last 15 minutes"  # never cleared
+    debug.marker_file(thoth_dirs).parent.mkdir(parents=True, exist_ok=True)
+    debug.marker_file(thoth_dirs).write_text(f"{now - 300}\n")
+    start, described = debug.window_start(thoth_dirs, "auto", now)
+    assert start == now - 300 and "last clear" in described
+    debug.marker_file(thoth_dirs).write_text(f"{now - 7200}\n")
+    assert debug.window_start(thoth_dirs, "auto", now)[0] == now - 900
+    assert debug.window_start(thoth_dirs, "reset", now)[0] == now - 7200
+    assert debug.window_start(thoth_dirs, "6h", now)[0] == now - 6 * 3600
+    with pytest.raises(ValueError):
+        debug.window_start(thoth_dirs, "1y", now)

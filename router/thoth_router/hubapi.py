@@ -14,7 +14,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 import httpx
-from fastapi import FastAPI, HTTPException, Request, WebSocket
+from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 
 from . import hub
@@ -202,16 +202,24 @@ def install(app: FastAPI, settings: Settings, authenticate=None) -> None:
             while data := await reader.read(65536):
                 await ws.send_bytes(data)
 
-        tasks = [asyncio.create_task(browser_to_vnc()), asyncio.create_task(vnc_to_browser())]
+        async def quietly(relay):
+            # Either side going away (tab closed, x11vnc restarted) ends the relay.
+            try:
+                await relay()
+            except (WebSocketDisconnect, ConnectionError, OSError, RuntimeError):
+                pass
+
+        tasks = [asyncio.create_task(quietly(browser_to_vnc)), asyncio.create_task(quietly(vnc_to_browser))]
         try:
             await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
         finally:
             for task in tasks:
                 task.cancel()
             writer.close()
+            # The browser may already be gone; closing a closed socket raises.
             try:
                 await ws.close()
-            except RuntimeError:
+            except (RuntimeError, WebSocketDisconnect):
                 pass
 
     @app.api_route("/hub/api/{path:path}", methods=["GET", "POST"])
