@@ -8,6 +8,14 @@ All user-facing changes are recorded here. Releases use `YY.MM.DDHHmm` (UTC) ver
 
 ### IMPROVED
 
+### FIXED
+
+## [26.12.140048]
+
+### NEW
+
+### IMPROVED
+
 - `playwright-insecure` (and Playwright preset instances that accept untrusted certificates) no longer ask before opening a site given by IP address; a hostname still asks first.
 
 ### FIXED
