@@ -5,6 +5,14 @@ All user-facing changes are recorded here. Releases use `YY.MM.DDHHmm` (UTC) ver
 ## [Unreleased]
 
 ### NEW
+
+### IMPROVED
+
+### FIXED
+
+## [26.12.141321]
+
+### NEW
 - Hub History tab: every Claude Code session as a tree (prompts, replies, tool calls with their output, and each sub-agent's own thread from when it was called to when its result merged back), with models, tokens and the providers that answered. Live sessions update every 3 seconds.
 - Request history for every router client (Open WebUI, Claude Code, CloudCLI…): the newest message, the reply, route, tokens and the tools each request called.
 - Stop buttons: a running model call, one sub-agent (it is told to report back), or a whole Claude Code turn (new `hub-stop-guard` hook).
