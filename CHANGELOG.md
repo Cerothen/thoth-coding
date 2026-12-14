@@ -7,6 +7,14 @@ All user-facing changes are recorded here. Releases use `YY.MM.DDHHmm` (UTC) ver
 ### NEW
 
 ### IMPROVED
+
+### FIXED
+
+## [26.12.141447]
+
+### NEW
+
+### IMPROVED
 - Debug report:
   - Caddy request errors are cut to one short line: level, message, method, path, status and error. Request headers, which held the forward_auth user's name and e-mail, are left out.
   - Log streams closed by the browser no longer show as warnings.
