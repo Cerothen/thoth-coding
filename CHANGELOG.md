@@ -10,6 +10,14 @@ All user-facing changes are recorded here. Releases use `YY.MM.DDHHmm` (UTC) ver
 
 ### FIXED
 
+## [26.12.141303]
+
+### NEW
+
+### IMPROVED
+
+### FIXED
+
 - Playwright screenshots asked for in Open WebUI now show in the chat. Playwright only returns the image when no file name is given, so the Open WebUI bridge runs it through a small relay that drops the file name.
 
 ## [26.12.141251]
