@@ -259,6 +259,11 @@ SERVICES = [
      "unit": "thoth-gemini-fastapi", "login": "Browser cookies: thoth provider add gemini-web",
      "credential_path": "/etc/thoth/credentials/<name>.cookies.json", "config": "/etc/thoth/env/gemini-fastapi.env",
      "probe": "http://127.0.0.1:8000/", "docs": "https://github.com/Nativu5/Gemini-FastAPI"},
+    {"name": "searxng", "component": "searxng", "title": "SearXNG web search", "port": 8888, "public": False,
+     "bind": "127.0.0.1", "purpose": "Private metasearch for Claude Code (searxng MCP server) and Open WebUI web search.",
+     "unit": "thoth-searxng", "login": "none (no accounts; keep it on loopback or behind Caddy)",
+     "config": "/etc/thoth/searxng/settings.yml", "probe": "http://127.0.0.1:8888/healthz",
+     "docs": "https://docs.searxng.org"},
     {"name": "code-server", "component": "code-server", "title": "code-server", "port": 8080, "public": True,
      "purpose": "VS Code in the browser with the Claude Code extension.", "unit": "thoth-code-server",
      "login": "Password", "credential_path": "~dev/.config/code-server/config.yaml",
@@ -299,6 +304,7 @@ CADDY_LINKS: dict[str, list[tuple[str, str]]] = {
     "code-server": [("Over HTTPS", "/code/")],
     "cliproxyapi": [("API over HTTPS", "/proxy/"), ("Management panel over HTTPS", "/proxyadmin")],
     "open-webui": [("Over HTTPS", "/")],
+    "searxng": [("Over HTTPS", "/searxng/")],
     "cloudcli": [("Over HTTPS", ":3443/")],
 }
 

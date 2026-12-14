@@ -268,7 +268,7 @@ cmd_doctor() {
 }
 
 # Services whose listen address can be switched, and their port.
-EXPOSABLE=(router:4000 ollama:11434 cliproxyapi:8317 gemini-fastapi:8000 code-server:8080 open-webui:3000 cloudcli:3001 caddy:443)
+EXPOSABLE=(router:4000 ollama:11434 cliproxyapi:8317 gemini-fastapi:8000 searxng:8888 code-server:8080 open-webui:3000 cloudcli:3001 caddy:443)
 
 cmd_expose() {
   local service="${1:-}" mode="${2:-}" entry port="" bind listen
@@ -302,7 +302,7 @@ cmd_expose() {
 # Local-only services default to loopback; the rest follow --bind.
 expose_default() {
   case "$1" in
-    ollama|cliproxyapi|gemini-fastapi) printf '127.0.0.1' ;;
+    ollama|cliproxyapi|gemini-fastapi|searxng) printf '127.0.0.1' ;;
     *) printf '%s' "$BIND_ADDR" ;;
   esac
 }

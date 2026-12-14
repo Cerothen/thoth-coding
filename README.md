@@ -12,11 +12,12 @@ lifting as sub-agents through one gateway.
 | CloudCLI | 3001 (LAN) | Claude Code sessions from a phone |
 | CLIProxyAPI | 8317 (local) | Single gateway to Claude, ChatGPT, Grok, GitHub Copilot, Antigravity, Gemini Web, OneProvider, API keys |
 | Gemini-FastAPI | 8000 (local) | Gemini Web (Plus) on cookies, behind CLIProxyAPI |
+| SearXNG | 8888 (local) | Private web search for Claude Code (MCP) and Open WebUI, no API keys |
 | Ollama | 11434 (local) | `thoth-coordinator` (qwen3.5:9b), pinned in VRAM |
 
 Everything installs natively (no Docker) as systemd services, one system user
 per service, versions side by side under `/opt/thoth/<service>/<version>`.
-Caddy serves every web UI over HTTPS on port 443 (self-signed; port 80 redirects): `/` Open WebUI, `/hub/`, `/code/`, `/proxyadmin`, CloudCLI on `:3443`. Each service also keeps its own port. See docs/operations.md.
+Caddy serves every web UI over HTTPS on port 443 (self-signed; port 80 redirects): `/` Open WebUI, `/hub/`, `/code/`, `/proxyadmin`, `/searxng/`, CloudCLI on `:3443`. Each service also keeps its own port. See docs/operations.md.
 Nothing ever runs on the Proxmox host.
 
 ## Install

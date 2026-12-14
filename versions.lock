@@ -9,6 +9,12 @@ CLIPROXYAPI_VERSION=8.1.24
 # Gemini-FastAPI publishes no tags; pin a commit SHA here once validated.
 GEMINI_FASTAPI_REF=f62facb4982350d7de28a5e4eb39fc1d67dda864
 GEMINI_FASTAPI_REPO=https://github.com/Nativu5/Gemini-FastAPI.git
+# SearXNG has no releases: pin a commit of the main branch.
+SEARXNG_REF=24d2ed53d4df3d2693700beae5c2db3a610e67e3
+SEARXNG_REPO=https://github.com/searxng/searxng.git
+SEARXNG_PYTHON=3.13
+# MCP server Claude Code (and Open WebUI, through the bridge) searches with.
+MCP_SEARXNG_VERSION=2.13.0
 CODE_SERVER_VERSION=4.150.0
 CLAUDE_CODE_VERSION=2.1.346
 OPEN_WEBUI_VERSION=0.14.0

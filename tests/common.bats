@@ -201,9 +201,11 @@ teardown() { teardown_thoth_env; }
   [[ "$output" == *"redir * /proxy/management.html"* ]]
   [[ "$output" == *"redir * /hub/ 302"* ]]        # no Open WebUI: the root goes to the Hub
   [[ "$output" != *":3443"* ]]                     # no CloudCLI, no CloudCLI port
-  installed="router open-webui cloudcli"
+  [[ "$output" != *"/searxng"* ]]
+  installed="router open-webui cloudcli searxng"
   run caddy_render_config
   [[ "$output" == *"reverse_proxy 127.0.0.1:3000"* ]]
+  [[ "$output" == *"header_up X-Script-Name /searxng"* ]]
   [[ "$output" == *"https://:3443"* ]]
   [[ "$output" != *"/code/"* ]]
 }

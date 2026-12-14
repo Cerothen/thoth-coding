@@ -12,7 +12,7 @@ UPDATE_HEALTH_TIMEOUT=60
 
 # Per-service downtime estimates shown by --dry-run.
 declare -A UPDATE_DOWNTIME=(
-  [ollama]="~20s plus model reload" [router]="~3s" [cliproxyapi]="~2s" [gemini-fastapi]="~5s"
+  [ollama]="~20s plus model reload" [router]="~3s" [cliproxyapi]="~2s" [gemini-fastapi]="~5s" [searxng]="~3s"
   [code-server]="~5s (open editors reconnect)" [claude-code]="none (new sessions only)"
   [open-webui]="~30-90s (DB migrations)" [cloudcli]="~5s"
 )

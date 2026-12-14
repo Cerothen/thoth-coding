@@ -102,6 +102,7 @@ Every service keeps its own port too; close one with `thoth expose <service> loc
 | `https://<host>/code/` | code-server (127.0.0.1:8080, `/code` stripped) |
 | `https://<host>/proxy/` | CLIProxyAPI (127.0.0.1:8317, `/proxy` stripped); `/v0/management` also goes there for its panel |
 | `https://<host>/proxyadmin` | redirect to `/proxy/management.html` |
+| `https://<host>/searxng/` | SearXNG (127.0.0.1:8888, prefix kept, `X-Script-Name: /searxng`) |
 | `https://<host>:3443/` | CloudCLI (127.0.0.1:3001); `/cloudcli` redirects there |
 
 - CloudCLI has its own port because it has no base-path setting: its pages load
@@ -173,6 +174,29 @@ Screenshots in Open WebUI need two things:
   through `templates/mcpo/inline_screenshots.py`, which drops that parameter.
 
 Claude Code's own Playwright is unchanged.
+
+## Web search (SearXNG)
+
+SearXNG (unit `thoth-searxng`, 127.0.0.1:8888) is a private metasearch engine:
+it asks DuckDuckGo, Brave, Bing, Google, Qwant, Startpage and Mojeek, and needs
+no API keys.
+
+- Claude Code: the baseline MCP server `searxng` (mcp-searxng) gives
+  `searxng_web_search` and `web_url_read`. The coordinator and the researcher
+  are told to use it: Claude Code's built-in WebSearch runs on Anthropic's
+  servers and fails through the local router, and search engines show
+  Playwright captchas.
+- Open WebUI: gets the same MCP server through the bridge, and its own web
+  search (the globe in the chat box) is pointed at SearXNG by `thoth mcp sync`,
+  unless you already picked another engine in Admin Settings, Web Search.
+- In a browser: `https://<host>/searxng/`.
+- Settings: `/etc/thoth/searxng/settings.yml` is written once and then yours
+  (engines, safe search); `systemctl restart thoth-searxng` after editing.
+  Address, port and secret key come from `/etc/thoth/env/searxng.env`.
+- Wikipedia, Wikidata and OpenStreetMap need `general.contact_url` (their API
+  rules), so they start off; set it and turn them on in the settings file.
+- SearXNG has no sign-in: it stays on loopback (`thoth expose searxng all`
+  opens port 8888 to the LAN).
 
 ## Gemini Web cookies
 

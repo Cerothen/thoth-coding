@@ -151,8 +151,12 @@ claude_install_mcp_baseline() {
     "chrome-devtools -- npx -y chrome-devtools-mcp@latest --headless --isolated"
     "serena -- uvx --from git+https://github.com/oraios/serena serena start-mcp-server --context claude-code"
   )
+  # Web search through the local SearXNG (components/searxng.sh); needs no key.
+  if [[ -n "$(state_get searxng version)" ]]; then
+    servers+=("searxng -e SEARXNG_URL=http://127.0.0.1:8888 -- npx -y mcp-searxng@${MCP_SEARXNG_VERSION}")
+  fi
   # Bump when the baseline changes: servers thoth added earlier are re-added.
-  local baseline_rev=4 refresh=0
+  local baseline_rev=5 refresh=0
   [[ "$(state_get claude-code mcp_baseline)" == "$baseline_rev" ]] || refresh=1
   local entry name
   for entry in "${servers[@]}"; do

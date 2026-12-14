@@ -1,0 +1,23 @@
+[Unit]
+Description=thoth: SearXNG web search
+After=network-online.target
+Wants=network-online.target
+Before=thoth-open-webui.service
+
+[Service]
+User=thoth-searxng
+Group=thoth-searxng
+EnvironmentFile=/etc/thoth/env/searxng.env
+# granian imports searx.webapp from the checkout.
+WorkingDirectory={{SEARXNG_DIR}}
+ExecStart={{SEARXNG_DIR}}/venv/bin/granian searx.webapp:app
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/thoth/searxng
+
+[Install]
+WantedBy=multi-user.target

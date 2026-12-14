@@ -227,6 +227,52 @@ def write_default_tools(db: Path, tool_ids: list[str]) -> bool:
         con.close()
 
 
+# Open WebUI's own web search (the globe in the chat box) uses the local
+# SearXNG (components/searxng.sh). Only an unset engine is claimed: a search
+# engine the user picked in Admin Settings, Web Search, is left alone.
+SEARXNG_QUERY_URL = "http://127.0.0.1:8888/search"
+
+
+def _read_config(con: sqlite3.Connection, key: str) -> Any:
+    row = con.execute("SELECT value FROM config WHERE key = ?", (key,)).fetchone()
+    if not row or row[0] is None:
+        return None
+    try:
+        return json.loads(row[0])
+    except ValueError:
+        return None
+
+
+def _write_config(con: sqlite3.Connection, key: str, value: Any) -> None:
+    now = int(time.time())
+    if con.execute("SELECT 1 FROM config WHERE key = ?", (key,)).fetchone():
+        con.execute("UPDATE config SET value = ?, updated_at = ? WHERE key = ?", (json.dumps(value), now, key))
+    else:
+        con.execute("INSERT INTO config (key, value, updated_at) VALUES (?, ?, ?)", (key, json.dumps(value), now))
+
+
+def write_web_search(db: Path, query_url: str = SEARXNG_QUERY_URL) -> bool:
+    """Points Open WebUI's web search at SearXNG unless another engine is set."""
+    con = sqlite3.connect(db, timeout=30)
+    try:
+        engine = _read_config(con, "web.search.engine") or ""
+        if engine not in ("", "searxng"):
+            return False
+        changed = False
+        if not engine:
+            # First time: switch web search on along with the engine.
+            _write_config(con, "web.search.engine", "searxng")
+            _write_config(con, "web.search.enable", True)
+            changed = True
+        if not _read_config(con, "web.search.searxng_query_url"):
+            _write_config(con, "web.search.searxng_query_url", query_url)
+            changed = True
+        con.commit()
+        return changed
+    finally:
+        con.close()
+
+
 # ---------- planning ----------
 
 # Playwright returns a screenshot's image only when no file name is given; this
@@ -388,6 +434,8 @@ def sync(paths: Paths, restart_bridge: bool = False) -> dict[str, Any]:
         tool_ids = ["server:mcp:" + entry["info"]["id"] for entry in desired]
         if write_default_tools(db, tool_ids):
             report["notes"].append("turned thoth's MCP servers on by default for every model")
+        if _unit_exists("thoth-searxng.service") and write_web_search(db):
+            report["notes"].append("pointed Open WebUI's web search at SearXNG")
         migrated = migrate_tool_ids(db)
         if migrated:
             report["notes"].append(f"pointed {migrated} model/automation tool selections at the MCP servers")

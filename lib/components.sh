@@ -14,12 +14,12 @@
 # Install order matters: the router venv provides thoth-admin, which renders
 # the CLIProxyAPI and Gemini-FastAPI configs.
 # caddy comes last: its routes follow the components installed before it.
-COMPONENT_ORDER=(base uv node ollama router cliproxyapi gemini-fastapi code-server browser-view claude-code mcpo open-webui cloudcli toolchains caddy)
-PROFILE_MINIMAL=(base uv node ollama router cliproxyapi code-server claude-code caddy)
+COMPONENT_ORDER=(base uv node ollama router cliproxyapi gemini-fastapi searxng code-server browser-view claude-code mcpo open-webui cloudcli toolchains caddy)
+PROFILE_MINIMAL=(base uv node ollama router cliproxyapi searxng code-server claude-code caddy)
 # Components a release added: `thoth update` installs them on hosts that
 # predate them instead of waiting for `thoth install --components <name>`.
 # shellcheck disable=SC2034  # read by lib/update.sh
-ADDED_BY_UPDATE=(caddy mcpo)
+ADDED_BY_UPDATE=(caddy mcpo searxng)
 PROFILE_FULL=("${COMPONENT_ORDER[@]}")
 
 # Listening ports and the unit allowed to hold each (checked in pre-flight).
@@ -29,6 +29,7 @@ THOTH_PORTS=(
   "4000:thoth-router"
   "8317:thoth-cliproxyapi"
   "8000:thoth-gemini-fastapi"
+  "8888:thoth-searxng"
   "8080:thoth-code-server"
   "3000:thoth-open-webui"
   "3001:thoth-cloudcli"

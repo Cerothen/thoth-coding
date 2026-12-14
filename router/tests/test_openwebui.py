@@ -163,3 +163,29 @@ def test_thoth_tools_are_on_by_default_for_every_model(tmp_path):
     con = sqlite3.connect(db)
     value = json.loads(con.execute("SELECT value FROM config WHERE key = 'models.default_metadata'").fetchone()[0])
     assert value == {"capabilities": {"vision": True}, "toolIds": ["server:mine"] + ids}
+
+
+def test_web_search_uses_searxng_unless_another_engine_is_set(tmp_path):
+    db = tmp_path / "webui.db"
+    make_db(db, [])
+    con = sqlite3.connect(db)
+    con.execute("INSERT INTO config VALUES ('web.search.engine', '\"\"', 0)")
+    con.execute("INSERT INTO config VALUES ('web.search.enable', 'false', 0)")
+    con.commit()
+    con.close()
+    assert openwebui.write_web_search(db) is True
+    assert openwebui.write_web_search(db) is False
+    con = sqlite3.connect(db)
+    values = dict(con.execute("SELECT key, value FROM config WHERE key LIKE 'web.search.%'").fetchall())
+    con.close()
+    assert json.loads(values["web.search.engine"]) == "searxng"
+    assert json.loads(values["web.search.enable"]) is True
+    assert json.loads(values["web.search.searxng_query_url"]) == "http://127.0.0.1:8888/search"
+
+    other = tmp_path / "other.db"
+    make_db(other, [])
+    con = sqlite3.connect(other)
+    con.execute("INSERT INTO config VALUES ('web.search.engine', '\"brave\"', 0)")
+    con.commit()
+    con.close()
+    assert openwebui.write_web_search(other) is False

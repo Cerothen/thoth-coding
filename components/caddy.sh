@@ -9,6 +9,7 @@
 #   https://<host>/code/        code-server       127.0.0.1:8080 (prefix stripped)
 #   https://<host>/proxy/       CLIProxyAPI       127.0.0.1:8317 (prefix stripped)
 #   https://<host>/proxyadmin   -> /proxy/management.html
+#   https://<host>/searxng/     SearXNG           127.0.0.1:8888 (X-Script-Name)
 #   https://<host>:3443/        CloudCLI          127.0.0.1:3001
 #
 # CloudCLI gets its own port because it has no base-path option: its pages
@@ -125,6 +126,19 @@ $(caddy_proxy 127.0.0.1:8317)
 EOF
   fi
 
+  if component_installed searxng; then
+    cat <<EOF
+
+	# SearXNG keeps the prefix and builds its links from X-Script-Name.
+	handle /searxng {
+		redir * /searxng/ 308
+	}
+	handle /searxng/* {
+$(caddy_proxy 127.0.0.1:8888 $'\t\t\theader_up X-Script-Name /searxng\n')
+	}
+EOF
+  fi
+
   if component_installed cloudcli; then
     cat <<EOF
 
@@ -218,6 +232,7 @@ cmd_caddy() {
   echo "  https://${host:-<host>}/hub/      Thoth Hub"
   echo "  https://${host:-<host>}/code/     code-server"
   echo "  https://${host:-<host>}/proxyadmin CLIProxyAPI management panel"
+  echo "  https://${host:-<host>}/searxng/  SearXNG web search"
   echo "  https://${host:-<host>}:$CADDY_CLOUDCLI_PORT/     CloudCLI"
   echo "Trust the certificate on each device: download it from the Hub (Caddy card) or copy the file above."
 }
