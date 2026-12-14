@@ -56,9 +56,14 @@ def load_catalog(paths: Paths) -> dict[str, dict[str, Any]]:
     return catalog
 
 
+# Stored in offers when every alias was taken off a provider by hand, so an
+# empty list does not fall back to the template's offers.
+NO_OFFERS = "__none__"
+
+
 def provider_offers(spec: dict[str, Any], provider: Provider) -> dict[str, str]:
     if provider.offers:
-        return provider.offers
+        return {alias: model for alias, model in provider.offers.items() if alias != NO_OFFERS}
     # Template offers can list candidates; take the first this provider has.
     from .discover import remap_offers
     return remap_offers(spec.get("offers") or {}, plan_models(spec, provider))
@@ -110,6 +115,15 @@ def backup(paths: Paths, reason: str) -> Path:
     for source in (paths.providers_file, paths.routes_file, paths.cliproxy_config, paths.gemini_env):
         if source.exists():
             shutil.copy2(source, target / source.name)
+    # Hand-set routing and alias changes: undo restores them, or removes them
+    # when they did not exist yet.
+    absent = []
+    for source in (paths.routing_file, paths.alias_changes_file):
+        if source.exists():
+            shutil.copy2(source, target / source.name)
+        else:
+            absent.append(source.name)
+    (target / "absent.txt").write_text("".join(f"{name}\n" for name in absent))
     return target
 
 

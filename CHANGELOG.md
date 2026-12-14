@@ -5,10 +5,22 @@ All user-facing changes are recorded here. Releases use `YY.MM.DDHHmm` (UTC) ver
 ## [Unreleased]
 
 ### NEW
+- Alias editor in the Hub (Routing tab). You can:
+  - add or remove an alias;
+  - change its purpose, whether it uses cloud models, the local model or both, and where it escalates;
+  - pick which provider and model serve it, in failover order (drag, or the ↑ ↓ arrows).
+- `thoth alias list|set|remove` does the same from the command line. Changes are kept in `/etc/thoth/aliases.local.yaml` on top of the shipped aliases, and `thoth provider undo` reverts them.
 
 ### IMPROVED
+- Hub tabs reordered: Overview, Services, Clients, Providers, Routing, Sub-agents, MCP, Usage, History, Application.
+  - The Thoth MCP settings moved into the MCP tab.
+  - The usage tables moved from Routing to a new Usage tab.
+  - "Updates and alerts" is now Application.
+  - Old links still open the right tab.
+- The Open WebUI MCP bridge is now mcp-proxy instead of mcpo. Every stdio server reaches Open WebUI as a native MCP server, so adding or removing a server no longer restarts Open WebUI.
 
 ### FIXED
+- Playwright screenshots now show in the Open WebUI chat. Before, they reached only the model, because Open WebUI shows tool images only from MCP servers, not from OpenAPI ones (mcpo).
 
 ## [26.12.141346]
 

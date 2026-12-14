@@ -1,7 +1,7 @@
-"""Sits between mcpo and the Playwright MCP server so screenshots reach Open WebUI.
+"""Sits between the MCP bridge and the Playwright MCP server so screenshots reach Open WebUI.
 
 Playwright only returns the image itself when browser_take_screenshot is
-called without a file name; with one, it saves the file next to mcpo and
+called without a file name; with one, it saves the file next to the bridge and
 returns a path that Open WebUI cannot open. Models usually pass a file name,
 so this relay removes the `filename` parameter from that tool (from its schema
 and from every call) and passes everything else through unchanged.

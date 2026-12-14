@@ -148,22 +148,29 @@ MCP tab) is the one source of truth:
   `claude` as the dev user, so they share it as is.
 - Open WebUI gets every server too, kept in step by `thoth-admin mcp-sync`
   (a path unit runs it whenever the list changes; `thoth mcp sync` runs it now):
-  - stdio and SSE servers run in mcpo (`thoth-mcpo`, 127.0.0.1:8811, keyed) and
-    show up as tool servers named after the server;
-  - Streamable HTTP servers (and the thoth server) are added as native MCP;
+  - stdio and SSE servers run in the MCP bridge (mcp-proxy, unit `thoth-mcpo`,
+    127.0.0.1:8811, keyed). Each one is a native MCP server at
+    `/servers/<name>/mcp`, named after the server;
+  - Streamable HTTP servers (and the thoth server) are added as native MCP directly;
   - OAuth servers are skipped (their tokens live in Claude Code's store): add
     them in Open WebUI, Admin Settings, and sign in there.
-- Open WebUI loads OpenAPI tool servers when it starts, so adding or removing a
-  stdio server restarts it (a few seconds).
+- Open WebUI reads MCP connections live, so adding or removing a server needs no
+  restart. (Until 26.12.14 the bridge was mcpo, whose OpenAPI tool servers
+  needed one; the first sync after the update restarts Open WebUI once.)
 - The servers are admin-only in Open WebUI, like any connection added there.
   Turn tools on per chat (the + menu), or per model in Workspace, Models.
 - The Hub's MCP tab shows how each server reaches Open WebUI.
 
-Screenshots in Open WebUI: Playwright returns a screenshot's image only when
-the model gives no file name, and models usually give one. For Open WebUI,
-mcpo runs Playwright through `templates/mcpo/inline_screenshots.py`, which
-drops that parameter so the image comes back and shows in the chat. Claude
-Code's own Playwright is unchanged.
+Screenshots in Open WebUI need two things:
+
+- **A native MCP server.** Open WebUI 0.14 shows a tool's image to you only when
+  the tool comes from an MCP server. Images from OpenAPI tool servers (the old
+  mcpo bridge) reach only the model.
+- **No file name in the call.** Playwright returns the image only when the model
+  gives no file name, and models usually give one. The bridge runs Playwright
+  through `templates/mcpo/inline_screenshots.py`, which drops that parameter.
+
+Claude Code's own Playwright is unchanged.
 
 ## Gemini Web cookies
 
@@ -244,6 +251,23 @@ failed or were cut off", with their token counts.
   per sub-agent, per model or per alias, over 24 hours, 7 days or 30 days,
   from the router's ledger. Sub-agents are matched by the model alias they
   use, so two agents on the same alias share a row.
+
+### Editing aliases
+
+You can add, change and remove aliases with **Edit** and **Add alias** on the Hub's Routing tab, or with `thoth alias`:
+
+```
+thoth alias list
+thoth alias set thoth-docs --description="Docs writer" --local-fallback --targets=claude=claude-sonnet-5-5,copilot-free=claude-sonnet-5.5
+thoth alias set opus --targets=copilot-free=claude-opus-5.5,claude=claude-opus-5-5   # reorder or swap models
+thoth alias remove thoth-docs
+```
+
+- `--targets` lists provider=model pairs in failover order. It also sets that alias's order.
+- A provider can serve an alias only with one of its chosen models (`thoth provider models <name> --choose`).
+- Changes live in `/etc/thoth/aliases.local.yaml`, on top of the shipped aliases, so updates still bring new ones.
+- `thoth provider undo` reverts the last change.
+- The default alias, and aliases that others escalate to, cannot be removed.
 
 ## Coordinator delegation and old tool output
 

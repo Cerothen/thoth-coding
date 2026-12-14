@@ -7,6 +7,7 @@ import argparse
 import getpass
 import json
 import os
+import re
 import secrets as pysecrets
 import select
 import shutil
@@ -23,8 +24,9 @@ import yaml
 from .. import hubconfig
 from . import credcheck, discover, notify
 from .paths import Paths, read_env_file, write_private
-from .render import build_routes, load_routing_order, render_all, upstream_model
-from .store import (AdminError, Provider, backup, find, latest_backup, load_catalog, load_providers,
+from .render import (ALIAS_FIELDS, build_routes, load_alias_changes, load_aliases, load_routing_order, render_all,
+                     upstream_model)
+from .store import (NO_OFFERS, AdminError, Provider, backup, find, latest_backup, load_catalog, load_providers,
                     plan_models, provider_offers, save_providers)
 
 CLIPROXY_BIN = "/opt/thoth/cliproxyapi/current/cli-proxy-api"
@@ -191,7 +193,7 @@ def _apply(paths: Paths, reason: str) -> None:
 def _orphaned_aliases(paths: Paths, providers: list[Provider]) -> list[str]:
     """Aliases that had targets before and would have none after the change."""
     catalog = load_catalog(paths)
-    aliases_spec = yaml.safe_load(paths.aliases_file.read_text()) or {}
+    aliases_spec = load_aliases(paths)
     before = build_routes(load_providers(paths), catalog, aliases_spec)["aliases"]
     after = build_routes(providers, catalog, aliases_spec)["aliases"]
     return [name for name, spec in after.items() if not spec["targets"] and before[name]["targets"]]
@@ -202,7 +204,7 @@ def _orphaned_aliases(paths: Paths, providers: list[Provider]) -> list[str]:
 def routing_view(paths: Paths) -> list[dict[str, Any]]:
     """Each alias with its failover chain as it is now, and the order set for it (if any)."""
     catalog = load_catalog(paths)
-    aliases_spec = yaml.safe_load(paths.aliases_file.read_text()) or {}
+    aliases_spec = load_aliases(paths)
     order = load_routing_order(paths)
     routes = build_routes(load_providers(paths), catalog, aliases_spec, order)["aliases"]
     view = []
@@ -212,6 +214,136 @@ def routing_view(paths: Paths) -> list[dict[str, Any]]:
                      "chain": chain, "order": order.get(name, []),
                      "local": all(t["backend"] == "ollama" for t in spec["targets"]) and bool(chain)})
     return view
+
+
+NAME_PATTERN = re.compile(r"^[a-z0-9][a-z0-9.-]{0,39}$")
+
+
+def alias_view(paths: Paths) -> dict[str, Any]:
+    """Everything the Hub's alias editor needs: each alias's settings and its
+    ordered targets (provider and model), and every provider's models."""
+    catalog = load_catalog(paths)
+    providers = load_providers(paths)
+    spec = load_aliases(paths)
+    shipped = set(((yaml.safe_load(paths.aliases_file.read_text()) or {}).get("aliases") or {}).keys())
+    routes = build_routes(providers, catalog, spec, load_routing_order(paths))["aliases"]
+    by_name = {p.name: p for p in providers}
+    aliases = []
+    for name, fields in (spec.get("aliases") or {}).items():
+        targets = []
+        for target in routes[name]["targets"]:
+            if target["backend"] == "ollama":
+                continue
+            provider = by_name[target["provider"]]
+            targets.append({"provider": provider.name,
+                            "model": provider_offers(catalog[provider.type], provider).get(name, "")})
+        aliases.append({"name": name, "description": fields.get("description", ""),
+                        "local": bool(fields.get("local")), "local_fallback": bool(fields.get("local_fallback")),
+                        "escalate_to": fields.get("escalate_to") or "", "shipped": name in shipped,
+                        "default": name == spec.get("default_alias"), "targets": targets})
+    return {"aliases": aliases, "providers": [
+        {"name": p.name, "type": p.type, "enabled": p.enabled, "models": plan_models(catalog[p.type], p)}
+        for p in providers]}
+
+
+def _save_alias_changes(paths: Paths, changes: dict[str, Any]) -> None:
+    text = ("# Aliases added or changed with `thoth alias` or the Hub, on top of the shipped ones.\n"
+            + yaml.safe_dump(changes, sort_keys=True))
+    write_private(paths.alias_changes_file, text, 0o644)
+
+
+def _set_alias_targets(paths: Paths, providers: list[Provider], alias: str, targets: list[tuple[str, str]]) -> None:
+    """Makes exactly these providers offer `alias`, with these models, in this order."""
+    catalog = load_catalog(paths)
+    wanted = dict(targets)
+    for provider in providers:
+        if provider.name not in wanted and alias not in provider_offers(catalog[provider.type], provider):
+            continue
+        offers = provider_offers(catalog[provider.type], provider)
+        if provider.name in wanted:
+            model = wanted[provider.name]
+            if model not in plan_models(catalog[provider.type], provider):
+                raise AdminError(f"{model} is not one of {provider.name}'s models",
+                                 f"add it first: thoth provider models {provider.name} --choose")
+            offers[alias] = model
+        else:
+            offers.pop(alias, None)
+        provider.offers = offers or {NO_OFFERS: ""}
+    unknown = set(wanted) - {p.name for p in providers}
+    if unknown:
+        raise AdminError(f"no provider named {', '.join(sorted(unknown))}", "see: thoth provider list")
+    order = load_routing_order(paths)
+    if targets:
+        order[alias] = [name for name, _ in targets]
+    else:
+        order.pop(alias, None)
+    _save_routing_order(paths, order)
+
+
+def cmd_alias(paths: Paths, args) -> None:
+    spec = load_aliases(paths)
+    existing = spec.get("aliases") or {}
+    if args.alias_cmd == "list":
+        for row in alias_view(paths)["aliases"]:
+            chain = " -> ".join(f"{t['provider']}:{t['model']}" for t in row["targets"])
+            local = "ollama" if row["local"] else chain + (" -> ollama" if row["local_fallback"] else "")
+            print(f"{row['name']:<20} {local or '(no targets)'}")
+        return
+
+    name = args.alias
+    if not NAME_PATTERN.match(name):
+        raise AdminError("alias names use lowercase letters, digits, dots and dashes")
+    changes = load_alias_changes(paths)
+    providers = load_providers(paths)
+    if args.alias_cmd == "remove":
+        if name not in existing:
+            raise AdminError(f"unknown alias {name}", "see: thoth alias list")
+        if name == spec.get("default_alias"):
+            raise AdminError(f"{name} is the default alias and cannot be removed")
+        users = [a for a, f in existing.items() if (f or {}).get("escalate_to") == name]
+        if users:
+            raise AdminError(f"{', '.join(users)} escalate to {name}", "change their escalation first")
+        backup(paths, f"alias-remove-{name}")
+        _set_alias_targets(paths, providers, name, [])
+        changes["aliases"].pop(name, None)
+        if name not in changes["removed"]:
+            changes["removed"].append(name)
+        save_providers(paths, providers)
+        _save_alias_changes(paths, changes)
+        _apply(paths, f"removed alias {name}")
+        return
+
+    # set: creates the alias if needed; only the options given change.
+    fields = dict(changes["aliases"].get(name) or {})
+    if name in changes["removed"]:
+        changes["removed"].remove(name)
+    if name not in existing and args.description is None:
+        raise AdminError("a new alias needs --description")
+    if args.description is not None:
+        fields["description"] = args.description
+    if args.local is not None:
+        fields["local"] = args.local
+    if args.local_fallback is not None:
+        fields["local_fallback"] = args.local_fallback
+    if args.escalate_to is not None:
+        if args.escalate_to and (args.escalate_to == name or args.escalate_to not in existing):
+            raise AdminError(f"cannot escalate to {args.escalate_to}", "name another existing alias")
+        fields["escalate_to"] = args.escalate_to or None
+    changes["aliases"][name] = {k: fields.get(k) for k in ALIAS_FIELDS if k in fields}
+    backup(paths, f"alias-{name}")
+    if args.targets is not None:
+        pairs = []
+        for item in [t.strip() for t in args.targets.split(",") if t.strip()]:
+            provider, sep, model = item.partition("=")
+            if not sep or not provider or not model:
+                raise AdminError(f"--targets needs provider=model pairs, got '{item}'")
+            pairs.append((provider, model))
+        if len({p for p, _ in pairs}) != len(pairs):
+            raise AdminError("a provider can appear only once in --targets")
+        _set_alias_targets(paths, providers, name, pairs)
+        save_providers(paths, providers)
+    _save_alias_changes(paths, changes)
+    _apply(paths, f"updated alias {name}")
 
 
 def _save_routing_order(paths: Paths, order: dict[str, list[str]]) -> None:
@@ -545,6 +677,12 @@ def cmd_undo(paths: Paths, args) -> None:
     else:
         # The backup was taken before any provider existed.
         paths.providers_file.unlink(missing_ok=True)
+    absent = (last / "absent.txt").read_text().split() if (last / "absent.txt").exists() else []
+    for current in (paths.routing_file, paths.alias_changes_file):
+        if (last / current.name).exists():
+            shutil.copy2(last / current.name, current)
+        elif current.name in absent:
+            current.unlink(missing_ok=True)
     shutil.rmtree(last)
     _apply(paths, f"restored {last.name}")
 
@@ -890,6 +1028,21 @@ def build_parser() -> argparse.ArgumentParser:
     rres = rsub.add_parser("reset", help="back to tier, then weight")
     rres.add_argument("alias")
 
+    al = sub.add_parser("alias", help="router aliases: add, change, remove, and which models serve them")
+    asub = al.add_subparsers(dest="alias_cmd", required=True)
+    asub.add_parser("list")
+    aset = asub.add_parser("set", help="add or change an alias (only the options given change)")
+    aset.add_argument("alias")
+    aset.add_argument("--description")
+    aset.add_argument("--local", action=argparse.BooleanOptionalAction, default=None,
+                      help="served by the local Ollama model only")
+    aset.add_argument("--local-fallback", action=argparse.BooleanOptionalAction, default=None,
+                      help="try Ollama after every cloud target")
+    aset.add_argument("--escalate-to", help="alias for turns stuck on repeated tool failures ('' for none)")
+    aset.add_argument("--targets", help="provider=model,... in failover order ('' for none)")
+    arm = asub.add_parser("remove")
+    arm.add_argument("alias")
+
     no = sub.add_parser("notify", help="webhook alerts")
     nsub = no.add_subparsers(dest="notify_cmd", required=True)
     ns = nsub.add_parser("set")
@@ -977,6 +1130,8 @@ def main(argv: list[str] | None = None) -> None:
             handlers[args.provider_cmd](paths, args)
         elif args.cmd in ("openwebui-mcp", "mcp-sync"):
             cmd_mcp_sync(paths, restart_bridge=getattr(args, "restart_bridge", False))
+        elif args.cmd == "alias":
+            cmd_alias(paths, args)
         elif args.cmd == "routing":
             cmd_routing(paths, args)
         elif args.cmd == "notify":

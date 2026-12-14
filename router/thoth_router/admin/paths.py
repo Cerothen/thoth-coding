@@ -30,6 +30,8 @@ class Paths:
         override = self.etc / "aliases.yaml"
         return override if override.exists() else self.home / "templates" / "aliases.yaml"
     @property
+    def alias_changes_file(self) -> Path: return self.etc / "aliases.local.yaml"
+    @property
     def routing_file(self) -> Path: return self.etc / "routing.yaml"
     @property
     def catalog_dir(self) -> Path: return self.home / "providers.d"

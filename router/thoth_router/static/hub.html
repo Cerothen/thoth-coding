@@ -27,6 +27,12 @@
   .info:hover { color:var(--accent); border-color:var(--accent); }
   .muted { color:var(--muted); }
   ol.order li { margin:4px 0; }
+  #ollama-model { margin-bottom:26px; }
+  ol.targets { list-style:none; padding:0; margin:8px 0; }
+  ol.targets li { display:flex; gap:8px; align-items:center; padding:6px 8px; margin:4px 0; border:1px solid var(--line); border-radius:8px; background:var(--bg); cursor:grab; }
+  ol.targets li.dragging { opacity:.5; } ol.targets li.over { border-color:var(--accent); }
+  ol.targets li .name { min-width:150px; font-weight:600; }
+  ol.targets li select { flex:1; }
   ol.order .btn { padding:0 8px; margin-left:4px; }
   .dot { width:9px; height:9px; border-radius:50%; display:inline-block; background:var(--off); flex:none; }
   .dot.ok, .dot.active { background:var(--ok); } .dot.expiring, .dot.activating, .dot.deactivating { background:var(--warn); }
@@ -137,15 +143,15 @@
 <main>
   <nav class="tabs" id="tabs">
     <button data-tab="overview">Overview</button>
-    <button data-tab="providers">Providers</button>
     <button data-tab="services">Services</button>
-    <button data-tab="routing">Routing and usage</button>
-    <button data-tab="history">History</button>
+    <button data-tab="clients">Clients</button>
+    <button data-tab="providers">Providers</button>
+    <button data-tab="routing">Routing</button>
     <button data-tab="agents">Sub-agents</button>
     <button data-tab="mcp">MCP</button>
-    <button data-tab="thoth-mcp">Thoth MCP</button>
-    <button data-tab="clients">Clients</button>
-    <button data-tab="updates">Updates and alerts</button>
+    <button data-tab="usage">Usage</button>
+    <button data-tab="history">History</button>
+    <button data-tab="application">Application</button>
   </nav>
 
   <section class="tab" data-tab="overview">
@@ -155,7 +161,14 @@
     <h2>Open</h2>
     <div class="strip" id="quick-links"></div>
   </section>
-
+  <section class="tab" data-tab="services">
+  <h2>Services</h2>
+  <div class="grid" id="services"></div>
+  </section>
+  <section class="tab" data-tab="clients">
+  <h2>Connect a client <button class="btn" id="manage-keys">Manage keys</button></h2>
+  <div class="grid" id="setup"></div>
+  </section>
   <section class="tab" data-tab="providers">
   <h2>Providers <button class="btn primary" id="add-provider">Add provider</button></h2>
   <div class="strip" id="cred-counts"></div>
@@ -168,24 +181,46 @@
   <p class="muted" id="usage-checked"></p>
   <div class="grid" id="usage"><p class="muted">loading…</p></div>
   </section>
-
-  <section class="tab" data-tab="services">
-  <h2>Services</h2>
-  <div class="grid" id="services"></div>
-  </section>
-
   <section class="tab" data-tab="routing">
   <h2>Models and routing</h2>
   <p class="muted" id="gpu"></p>
   <div class="card" id="ollama-model"><h3>Coordinator model (Ollama)</h3><p class="muted">loading…</p></div>
-  <table><thead><tr><th>Alias</th><th>Target chain (first answer wins)</th><th>Purpose</th></tr></thead>
+
+  <h2>Aliases <button class="btn primary" id="alias-add">Add alias</button></h2>
+  <p class="muted">Clients ask for an alias; the router tries its targets top to bottom and the first answer wins.
+    Edit an alias to change its models and their failover order.</p>
+  <table><thead><tr><th>Alias</th><th>Target chain (first answer wins)</th><th>Purpose</th><th></th></tr></thead>
   <tbody id="aliases"></tbody></table>
 
-  <h2>Failover order</h2>
-  <p class="muted">Each alias tries its providers top to bottom; the first answer wins. Set an order per alias here,
-    or change a provider's tier (1 first) and weight (higher first within a tier), which every alias follows unless it has its own order.</p>
+  <h2>Provider priority</h2>
+  <p class="muted">Aliases without their own order try providers by tier (1 first), then weight (higher first).</p>
   <div class="grid" id="routing-edit"><p class="muted">loading…</p></div>
 
+  </section>
+  <section class="tab" data-tab="agents">
+  <h2>Sub-agents (Claude Code) <button class="btn primary" id="agent-add">Add sub-agent</button></h2>
+  <p class="muted">The coordinator hands work to these. Each one's model is a router alias, so it follows your providers.</p>
+  <table><thead><tr><th>Agent</th><th>Model</th><th>Tools</th><th>State</th><th>Actions</th></tr></thead>
+  <tbody id="agents"><tr><td colspan="5" class="muted">loading…</td></tr></tbody></table>
+  </section>
+  <section class="tab" data-tab="mcp">
+  <h2>MCP servers (Claude Code)
+    <button class="btn" id="mcp-check">Check health</button>
+    <button class="btn primary" id="mcp-add">Add MCP server</button>
+    <button class="btn" id="browser-view" hidden>Watch the browser</button></h2>
+  <p class="muted" id="mcp-note">Started by each Claude Code session for itself; health is Claude Code's own check.</p>
+  <table><thead><tr><th>Server</th><th>Type</th><th>Status</th><th>Runs</th><th>Actions</th></tr></thead>
+  <tbody id="mcp"><tr><td colspan="5" class="muted">loading…</td></tr></tbody></table>
+  <h2>Thoth MCP server (this install, for every client)</h2>
+  <p class="muted">Gives Claude Code (and any router client) facts about this install: services, providers and usage,
+    routing, sub-agents and MCP servers. Registered for Claude Code as <code>thoth</code> at
+    <code>http://127.0.0.1:4000/mcp</code>; another client adds it with its own router key as
+    <code>Authorization: Bearer &lt;key&gt;</code>. Each client is known by its router key (MCP calls don't say which
+    model is asking, so give a tool its own key under Clients to set it apart). <b>off</b> hides the area,
+    <b>read</b> lists it, <b>write</b> also allows the changes listed under it.</p>
+  <div id="tmcp"><p class="muted">loading…</p></div>
+  </section>
+  <section class="tab" data-tab="usage">
   <h2>Usage, last 24 h</h2>
   <table><thead><tr><th>Alias</th><th>Provider</th><th>Requests</th><th>Tokens in / out</th><th>Errors</th><th>Avg latency</th><th>Escalations</th></tr></thead>
   <tbody id="usage-24h"></tbody></table>
@@ -198,7 +233,6 @@
   <tbody id="token-history"></tbody></table>
   <p class="muted" id="th-note"></p>
   </section>
-
   <section class="tab" data-tab="history">
   <h2>Running now</h2>
   <table><thead><tr><th>#</th><th>Client</th><th>From</th><th>Going to</th><th>Time</th><th>Reply so far</th><th></th></tr></thead>
@@ -226,41 +260,7 @@
   <tbody id="hist-requests"></tbody></table>
   <div class="actions"><button class="btn" id="hist-more">Older requests</button></div>
   </section>
-
-  <section class="tab" data-tab="agents">
-  <h2>Sub-agents (Claude Code) <button class="btn primary" id="agent-add">Add sub-agent</button></h2>
-  <p class="muted">The coordinator hands work to these. Each one's model is a router alias, so it follows your providers.</p>
-  <table><thead><tr><th>Agent</th><th>Model</th><th>Tools</th><th>State</th><th>Actions</th></tr></thead>
-  <tbody id="agents"><tr><td colspan="5" class="muted">loading…</td></tr></tbody></table>
-  </section>
-
-  <section class="tab" data-tab="thoth-mcp">
-  <h2>Thoth MCP server</h2>
-  <p class="muted">Gives Claude Code (and any router client) facts about this install: services, providers and usage,
-    routing, sub-agents and MCP servers. Registered for Claude Code as <code>thoth</code> at
-    <code>http://127.0.0.1:4000/mcp</code>; another client adds it with its own router key as
-    <code>Authorization: Bearer &lt;key&gt;</code>. Each client is known by its router key (MCP calls don't say which
-    model is asking, so give a tool its own key under Clients to set it apart). <b>off</b> hides the area,
-    <b>read</b> lists it, <b>write</b> also allows the changes listed under it.</p>
-  <div id="tmcp"><p class="muted">loading…</p></div>
-  </section>
-
-  <section class="tab" data-tab="mcp">
-  <h2>MCP servers (Claude Code)
-    <button class="btn" id="mcp-check">Check health</button>
-    <button class="btn primary" id="mcp-add">Add MCP server</button>
-    <button class="btn" id="browser-view" hidden>Watch the browser</button></h2>
-  <p class="muted" id="mcp-note">Started by each Claude Code session for itself; health is Claude Code's own check.</p>
-  <table><thead><tr><th>Server</th><th>Type</th><th>Status</th><th>Runs</th><th>Actions</th></tr></thead>
-  <tbody id="mcp"><tr><td colspan="5" class="muted">loading…</td></tr></tbody></table>
-  </section>
-
-  <section class="tab" data-tab="clients">
-  <h2>Connect a client <button class="btn" id="manage-keys">Manage keys</button></h2>
-  <div class="grid" id="setup"></div>
-  </section>
-
-  <section class="tab" data-tab="updates">
+  <section class="tab" data-tab="application">
   <h2>Updates and alerts</h2>
   <div class="grid" id="ops"></div>
   </section>
@@ -1433,7 +1433,8 @@ function render(d) {
       <td>${code(a.name)}</td>
       <td>${a.targets.length ? a.targets.map(esc).join(" → ") : '<span class="err">no targets: add a provider that offers it</span>'}
           ${a.escalate_to ? `<div class="muted">escalates to ${esc(a.escalate_to)} after 2 identical tool failures</div>` : ""}</td>
-      <td class="muted">${esc(a.description)}</td></tr>`).join("");
+      <td class="muted">${esc(a.description)}</td>
+      <td><button class="btn" data-alias-edit="${esc(a.name)}">Edit</button></td></tr>`).join("");
 
   document.getElementById("usage-24h").innerHTML = d.usage.rows.map(r => `<tr>
       <td>${esc(r.alias)}</td><td>${esc(r.provider)}</td><td>${r.requests}</td>
@@ -1468,6 +1469,102 @@ function render(d) {
       <dt>Last delivery</dt><dd>${esc(n.last_delivery || "none")} ${n.last_error ? `<span class="err">${esc(n.last_error)}</span>` : ""}</dd>
       <dt>Set up</dt><dd>${code("thoth notify set --url <webhook>")}</dd></dl></div>`;
 }
+
+// ---------- alias editor ----------
+async function editAlias(name) {
+  if (!routingState) await loadRouting();
+  const ed = routingState.editor;
+  const alias = ed.aliases.find(a => a.name === name) ||
+    {name: "", description: "", local: false, local_fallback: true, escalate_to: "", shipped: false, default: false, targets: []};
+  const isNew = !name;
+  const providers = Object.fromEntries(ed.providers.map(p => [p.name, p]));
+  const mode = alias.local ? "local" : alias.local_fallback ? "fallback" : "cloud";
+  const modal = openModal(isNew ? "Add an alias" : `Alias ${name}`, `<div class="form">
+    ${isNew ? `<label for="al-name">Name</label><input id="al-name" placeholder="e.g. thoth-docs" pattern="[a-z0-9][a-z0-9.-]*">` : ""}
+    <label for="al-desc">Purpose</label><input id="al-desc" value="${esc(alias.description)}">
+    <label for="al-mode">Served by</label>
+    <select id="al-mode"><option value="fallback">Cloud models below, then the local model as a last resort</option>
+      <option value="cloud">Cloud models below only</option><option value="local">The local model (Ollama) only</option></select>
+    <label for="al-esc">After 2 identical tool failures, send the turn to</label>
+    <select id="al-esc"><option value="">(stay on this alias)</option>${ed.aliases.filter(a => a.name !== name).map(a =>
+      `<option ${a.name === alias.escalate_to ? "selected" : ""}>${esc(a.name)}</option>`).join("")}</select>
+    <div id="al-cloud"><label>Models, first tried at the top (drag, or use the arrows)</label>
+      <ol class="targets" id="al-targets"></ol>
+      <div class="inputrow"><select id="al-add-provider"></select><button class="btn" id="al-add">Add provider</button></div></div>
+    <div class="actions"><button class="btn primary" id="al-save">Save</button>
+      ${!isNew && !alias.default ? '<button class="btn danger" id="al-remove">Remove alias</button>' : ""}</div>
+    ${alias.default ? '<p class="muted">This is the default alias (used when a client names no known model); it cannot be removed.</p>' : ""}</div>`, {wide: true});
+  const $ = id => modal.element.querySelector("#" + id);
+  $("al-mode").value = mode;
+  const list = $("al-targets");
+  function row(provider, model) {
+    const p = providers[provider];
+    const li = document.createElement("li");
+    li.draggable = true;
+    li.dataset.provider = provider;
+    li.innerHTML = `<button class="btn" data-up title="Earlier">↑</button><button class="btn" data-down title="Later">↓</button>
+      <span class="name">${esc(provider)}${p && !p.enabled ? ' <span class="muted">(disabled)</span>' : ""}</span>
+      <select>${(p ? p.models : [model]).map(m => `<option ${m === model ? "selected" : ""}>${esc(m)}</option>`).join("")}</select>
+      <button class="btn danger" data-drop title="Take this provider off the alias">✕</button>`;
+    return li;
+  }
+  function syncAdd() {
+    const used = new Set([...list.children].map(li => li.dataset.provider));
+    const free = ed.providers.filter(p => !used.has(p.name) && p.models.length);
+    $("al-add-provider").innerHTML = free.map(p => `<option value="${esc(p.name)}">${esc(p.name)} (${esc(p.type)})</option>`).join("");
+    $("al-add").disabled = !free.length;
+    $("al-cloud").hidden = $("al-mode").value === "local";
+  }
+  alias.targets.forEach(t => list.appendChild(row(t.provider, t.model)));
+  syncAdd();
+  $("al-mode").onchange = syncAdd;
+  $("al-add").onclick = () => {
+    const provider = $("al-add-provider").value;
+    if (provider) { list.appendChild(row(provider, providers[provider].models[0])); syncAdd(); }
+  };
+  list.addEventListener("click", e => {
+    const li = e.target.closest("li");
+    if (!li) return;
+    if (e.target.closest("[data-up]") && li.previousElementSibling) list.insertBefore(li, li.previousElementSibling);
+    if (e.target.closest("[data-down]") && li.nextElementSibling) list.insertBefore(li.nextElementSibling, li);
+    if (e.target.closest("[data-drop]")) { li.remove(); syncAdd(); }
+  });
+  // Drag to reorder: the dragged row moves above the row it is dropped on (below when dropped on its lower half).
+  let dragged = null;
+  list.addEventListener("dragstart", e => { dragged = e.target.closest("li"); dragged.classList.add("dragging"); e.dataTransfer.effectAllowed = "move"; });
+  list.addEventListener("dragend", () => { if (dragged) dragged.classList.remove("dragging"); list.querySelectorAll(".over").forEach(li => li.classList.remove("over")); dragged = null; });
+  list.addEventListener("dragover", e => {
+    const over = e.target.closest("li");
+    if (!dragged || !over || over === dragged) return;
+    e.preventDefault();
+    list.querySelectorAll(".over").forEach(li => li.classList.remove("over"));
+    over.classList.add("over");
+  });
+  list.addEventListener("drop", e => {
+    const over = e.target.closest("li");
+    if (!dragged || !over || over === dragged) return;
+    e.preventDefault();
+    const box = over.getBoundingClientRect();
+    list.insertBefore(dragged, e.clientY > box.top + box.height / 2 ? over.nextElementSibling : over);
+  });
+  $("al-save").onclick = async () => {
+    const aliasName = isNew ? $("al-name").value.trim() : name;
+    if (!/^[a-z0-9][a-z0-9.-]*$/.test(aliasName)) { alert("Name: lowercase letters, digits, dots and dashes."); return; }
+    const chosen = $("al-mode").value;
+    const targets = chosen === "local" ? [] : [...list.children].map(li => ({provider: li.dataset.provider, model: li.querySelector("select").value}));
+    const body = {action: "alias-set", alias: aliasName, description: $("al-desc").value.trim() || aliasName,
+                  local: chosen === "local", local_fallback: chosen === "fallback", escalate_to: $("al-esc").value, targets};
+    try { const job = await api("jobs", {method: "POST", body}); modal.close(); showJob(job, () => { routingState = null; loadRouting(); refresh(); }); }
+    catch (e) { alert(e.message); }
+  };
+  const remove = $("al-remove");
+  if (remove) remove.onclick = async () => {
+    if (!confirm(`Remove alias ${name}? Clients that ask for it get the default alias instead.`)) return;
+    try { const job = await api("jobs", {method: "POST", body: {action: "alias-remove", alias: name}}); modal.close(); showJob(job, () => { routingState = null; loadRouting(); refresh(); }); }
+    catch (e) { alert(e.message); }
+  };
+}
+document.getElementById("alias-add").onclick = () => editAlias("");
 
 // ---------- updating from the Hub ----------
 // The update restarts the router and the Hub's agent, so it runs on its own and
@@ -1515,7 +1612,8 @@ function watchUpdate() {
 document.addEventListener("click", event => {
   const b = event.target.closest("button");
   if (!b) return;
-  if (b.id === "update-check") checkUpdates();
+  if (b.dataset.aliasEdit) editAlias(b.dataset.aliasEdit);
+  else if (b.id === "update-check") checkUpdates();
   else if (b.id === "update-run") runUpdate();
   else if (b.dataset.info) cheatsheet(b.dataset.info);
   else if (b.dataset.details) openDetails(b.dataset.details);
@@ -1644,7 +1742,6 @@ async function loadRouting() {
   try { routingState = await api("routing"); }
   catch (e) { box.innerHTML = `<p class="err">${esc(e.message)}</p>`; return; }
   const d = routingState;
-  const editable = d.aliases.filter(a => !a.local && a.chain.length > 1);
   box.innerHTML = `<div class="card"><h3>Provider priority</h3>
       <table><thead><tr><th>Provider</th><th>Tier</th><th>Weight</th><th></th></tr></thead><tbody>
       ${d.providers.map(p => `<tr><td>${esc(p.name)} <span class="muted">${esc(p.type)}${p.enabled ? "" : ", disabled"}</span></td>
@@ -1652,37 +1749,13 @@ async function loadRouting() {
         <td><input type="number" style="width:6em" data-weight="${esc(p.name)}" value="${esc(p.weight)}"></td>
         <td><button class="btn" data-priority="${esc(p.name)}">Save</button></td></tr>`).join("")}
       </tbody></table></div>
-    ${editable.map(a => `<div class="card" data-alias="${esc(a.alias)}"><h3>${code(a.alias)} ${a.order.length ? '<span class="muted">(own order)</span>' : ""}</h3>
-      <p class="muted">${esc(a.description)}</p>
-      <ol class="order">${a.chain.map(n => `<li data-name="${esc(n)}">${esc(n)}
-        <button class="btn" data-move="-1" title="Earlier">↑</button><button class="btn" data-move="1" title="Later">↓</button></li>`).join("")}</ol>
-      <div class="actions"><button class="btn primary" data-save-order>Save order</button>
-        ${a.order.length ? `<button class="btn" data-reset-order>Back to tier and weight</button>` : ""}</div></div>`).join("")}
-    ${editable.length ? "" : '<p class="muted">No alias has more than one provider yet, so there is no order to set.</p>'}`;
+    `;
   box.querySelectorAll("[data-priority]").forEach(button => button.onclick = async () => {
     const name = button.dataset.priority;
     const tier = box.querySelector(`[data-tier="${CSS.escape(name)}"]`).value;
     const weight = box.querySelector(`[data-weight="${CSS.escape(name)}"]`).value;
     try { showJob(await api("jobs", {method: "POST", body: {action: "priority", name, tier, weight}}), () => { loadRouting(); refresh(); }); }
     catch (e) { alert(e.message); }
-  });
-  box.querySelectorAll("[data-alias]").forEach(card => {
-    const alias = card.dataset.alias, list = card.querySelector("ol");
-    card.querySelectorAll("[data-move]").forEach(button => button.onclick = () => {
-      const item = button.closest("li"), step = Number(button.dataset.move);
-      const sibling = step < 0 ? item.previousElementSibling : item.nextElementSibling;
-      if (sibling) step < 0 ? list.insertBefore(item, sibling) : list.insertBefore(sibling, item);
-    });
-    card.querySelector("[data-save-order]").onclick = async () => {
-      const providers = [...list.children].map(li => li.dataset.name).filter(n => n !== "ollama");
-      try { showJob(await api("jobs", {method: "POST", body: {action: "routing-order", alias, providers}}), () => { loadRouting(); refresh(); }); }
-      catch (e) { alert(e.message); }
-    };
-    const reset = card.querySelector("[data-reset-order]");
-    if (reset) reset.onclick = async () => {
-      try { showJob(await api("jobs", {method: "POST", body: {action: "routing-reset", alias}}), () => { loadRouting(); refresh(); }); }
-      catch (e) { alert(e.message); }
-    };
   });
 }
 
@@ -1950,9 +2023,15 @@ async function openSession(id) {
   draw();
 }
 
-const TAB_LOADERS = {history: openHistoryTab, "thoth-mcp": () => tmcpState || loadThothMcp(), routing: () => { if (!routingState) loadRouting(); if (!historyState) loadTokenHistory(); return ollamaModelState || loadOllamaModel(); }, agents: () => agentState || loadAgents(), mcp: () => mcpState || loadMcp(),
+const TAB_LOADERS = {history: openHistoryTab, usage: () => historyState || loadTokenHistory(),
+                     routing: () => { if (!routingState) loadRouting(); return ollamaModelState || loadOllamaModel(); },
+                     agents: () => agentState || loadAgents(),
+                     mcp: () => { if (!tmcpState) loadThothMcp(); return mcpState || loadMcp(); },
                      providers: () => usageCheckedAt && Date.now() - new Date(usageCheckedAt).getTime() < 300000 ? renderUsage(document.getElementById("usage")) : loadUsage()};
+// Old tab names in saved links.
+const TAB_RENAMES = {updates: "application", "thoth-mcp": "mcp"};
 function showTab(name) {
+  name = TAB_RENAMES[name] || name;
   const tabs = [...document.querySelectorAll("section.tab")].map(t => t.dataset.tab);
   if (!tabs.includes(name)) name = "overview";
   document.querySelectorAll("section.tab").forEach(t => { t.hidden = t.dataset.tab !== name; });
@@ -1995,14 +2074,14 @@ function renderOverview() {
     stat("services", "Services", `${services.length - down.length} / ${services.length}`, "running and answering", down.length),
     stat("providers", "Providers", `${providers.length - badProviders.length} / ${providers.length}`,
          providers.length ? "credentials OK" : "none yet: Ollama only", badProviders.length),
-    stat("routing", "Requests, 24 h", totals.requests, `${totals.errors} errors · ${totals.tokens.toLocaleString()} tokens`,
+    stat("usage", "Requests, 24 h", totals.requests, `${totals.errors} errors · ${totals.tokens.toLocaleString()} tokens`,
          totals.requests && totals.errors / totals.requests > 0.2),
     stat("routing", "GPU", g ? `${Math.round(g.memory_used_mb / 1024 * 10) / 10} / ${Math.round(g.memory_total_mb / 1024)} GiB` : "n/a",
          (d.health.ollama_loaded || []).length ? "model loaded: " + d.health.ollama_loaded.map(m => esc(m.name)).join(", ") : "no model loaded", false),
     stat("agents", "Sub-agents", agentState ? agentState.agents.filter(a => !a.removed).length : "…", "for Claude Code", false),
     stat("mcp", "MCP servers", mcpState && mcpState.servers ? `${mcpState.servers.length - mcpBad.length} / ${mcpState.servers.length}` : "…",
          "healthy at last check", mcpBad.length),
-    stat("updates", "Release", esc(d.versions.app || "from source"),
+    stat("application", "Release", esc(d.versions.app || "from source"),
          d.updates && d.updates.last_run ? `last update ${esc(d.updates.last_run)} ${esc(d.updates.last_outcome || "")}` : "no update run yet", false),
   ].join("");
 

@@ -37,13 +37,14 @@ def test_registers_thoth_and_keeps_the_users_own_servers(tmp_path):
     assert [r["info"]["id"] for r in stored(db)] == ["mine", "thoth"] and stored(db)[1]["key"] == "thk-new"
 
 
-def test_bridged_servers_come_and_go_and_flag_a_restart(tmp_path):
+def test_bridged_servers_come_and_go_as_native_mcp_without_restarts(tmp_path):
     db = tmp_path / "webui.db"
     make_db(db)
     first = [openwebui.thoth_connection("k"), openwebui.bridged_connection("memory", "mk")]
-    assert openwebui.write_connections(db, first) == (True, True)
+    assert openwebui.write_connections(db, first) == (True, False)  # MCP connections are read live
     rows = stored(db)
-    assert rows[1]["type"] == "openapi" and rows[1]["url"] == "http://127.0.0.1:8811/memory"
+    assert rows[1]["type"] == "mcp" and rows[1]["url"] == "http://127.0.0.1:8811/servers/memory/mcp"
+    assert rows[1]["auth_type"] == "bearer" and rows[1]["key"] == "mk"
     # Switched off by the user in Open WebUI: stays off after the next sync.
     rows[1]["config"]["enable"] = False
     con = sqlite3.connect(db)
@@ -52,9 +53,18 @@ def test_bridged_servers_come_and_go_and_flag_a_restart(tmp_path):
     con.close()
     assert openwebui.write_connections(db, first) == (False, False)
     assert stored(db)[1]["config"]["enable"] is False
-    # Removed from Claude Code: removed from Open WebUI, which then needs a restart.
-    assert openwebui.write_connections(db, first[:1]) == (True, True)
+    # Removed from Claude Code: removed from Open WebUI.
+    assert openwebui.write_connections(db, first[:1]) == (True, False)
     assert [r["info"]["id"] for r in stored(db)] == ["thoth"]
+
+
+def test_moving_off_the_old_openapi_bridge_restarts_open_webui_once(tmp_path):
+    db = tmp_path / "webui.db"
+    old = {"type": "openapi", "url": "http://127.0.0.1:8811/memory", "path": "openapi.json",
+           "config": {"enable": True}, "info": {"id": "thoth-mcp-memory", "name": "memory"}}
+    make_db(db, [old])
+    assert openwebui.write_connections(db, [openwebui.bridged_connection("memory", "mk")]) == (True, True)
+    assert stored(db)[0]["type"] == "mcp"
 
 
 def test_plan_splits_servers_by_transport():
@@ -69,7 +79,7 @@ def test_plan_splits_servers_by_transport():
     })
     assert sorted(config["mcpServers"]) == ["events", "legacy", "memory"]
     assert config["mcpServers"]["memory"] == {"command": "npx", "args": ["-y", "m"], "env": {"A": "1"}}
-    assert config["mcpServers"]["events"]["type"] == "sse"
+    assert config["mcpServers"]["events"] == {"command": openwebui.BRIDGE_PROXY, "args": ["https://example.test/sse"]}
     assert [name for name, _ in native] == ["linear"]
     assert via["thoth"].startswith("native") and via["slack"].startswith("skipped")
     assert via["playwright-insecure"].startswith("skipped")  # Open WebUI cannot ask before each site
@@ -91,8 +101,8 @@ def test_sync_writes_bridge_config_and_registers(thoth_dirs, monkeypatch):
     assert json.loads((thoth_dirs.etc / "mcpo" / "config.json").read_text())["mcpServers"]["memory"]["command"] == "npx"
     assert ("restart", "thoth-mcpo") in calls
     ids = [r["info"]["id"] for r in stored(thoth_dirs.var / "open-webui" / "webui.db")]
-    assert ids == ["thoth", "thoth-mcp-memory"] and report["servers"]["memory"] == "bridge (mcpo)"
-    assert json.loads(openwebui.status_file(thoth_dirs).read_text())["servers"]["memory"] == "bridge (mcpo)"
+    assert ids == ["thoth", "thoth-mcp-memory"] and report["servers"]["memory"] == "bridge"
+    assert json.loads(openwebui.status_file(thoth_dirs).read_text())["servers"]["memory"] == "bridge"
 
 
 def test_sync_before_open_webui_started(thoth_dirs, monkeypatch):

@@ -537,3 +537,40 @@ def test_token_history_groups_and_buckets(tmp_path):
     assert names == {"single-file-coder", "main session (coordinator)"} and len(agents["rows"][0]["series"]) == 7
     with pytest.raises(ValueError):
         usage.history(tmp_path / "ledger.db", "provider", "1y")
+
+
+def test_alias_add_edit_targets_and_remove(admin, thoth_dirs, tmp_path):
+    from thoth_router.admin.cli import alias_view
+    admin("provider", "add", "oneprovider", "--name", "op", "--api-key-file", key_file(tmp_path), "--no-test")
+    admin("provider", "add", "anthropic-api", "--name", "anth", "--api-key-file", key_file(tmp_path), "--no-test")
+    routes = lambda: yaml.safe_load(thoth_dirs.routes_file.read_text())["aliases"]
+    view = {a["name"]: a for a in alias_view(thoth_dirs)["aliases"]}
+    models = {p["name"]: p["models"] for p in alias_view(thoth_dirs)["providers"]}
+    op_model, anth_model = models["op"][0], models["anth"][-1]
+
+    # A new alias, served by two providers in the order given, then Ollama.
+    admin("alias", "set", "thoth-docs", "--description=Docs writer", "--local-fallback",
+          f"--targets=anth={anth_model},op={op_model}")
+    chain = routes()["thoth-docs"]["targets"]
+    assert [t["provider"] for t in chain] == ["anth", "op", "ollama"]
+    assert chain[0]["model"].endswith(anth_model)
+    # Reorder and drop a provider; the shipped template is untouched.
+    admin("alias", "set", "thoth-docs", f"--targets=op={op_model}", "--no-local-fallback")
+    assert [t["provider"] for t in routes()["thoth-docs"]["targets"]] == ["op"]
+    assert "thoth-docs" not in (thoth_dirs.home / "templates" / "aliases.yaml").read_text()
+    # Changing a shipped alias keeps it shipped; taking every provider off works too.
+    assert view["opus"]["shipped"]
+    admin("alias", "set", "opus", "--targets=")
+    assert routes()["opus"]["targets"] == []
+    with pytest.raises(SystemExit):
+        admin("alias", "set", "thoth-docs", "--targets=op=not-a-model")
+    with pytest.raises(SystemExit):
+        admin("alias", "remove", "thoth-coordinator")  # the default alias
+    with pytest.raises(SystemExit):
+        admin("alias", "remove", "sonnet")  # thoth-coordinator escalates to it
+    admin("alias", "remove", "thoth-docs")
+    assert "thoth-docs" not in routes()
+    admin("alias", "remove", "opus")
+    assert "opus" not in routes()
+    admin("provider", "undo")  # brings opus back with its targets cleared, as before the removal
+    assert "opus" in routes() and routes()["opus"]["targets"] == []

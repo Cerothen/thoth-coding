@@ -5,8 +5,10 @@ the code-server extension and CloudCLI run the same claude and already see it.
 Open WebUI gets every server too:
 
 - the thoth server and other Streamable HTTP servers as native MCP connections;
-- stdio and SSE servers through mcpo (components/mcpo.sh), which serves each
-  one as an OpenAPI tool server at http://127.0.0.1:8811/<name>;
+- stdio and SSE servers through the MCP bridge (mcp-proxy, components/mcpo.sh),
+  which serves each one as a native MCP server at
+  http://127.0.0.1:8811/servers/<name>/mcp. Native rather than OpenAPI because
+  Open WebUI shows tool images to the user only for MCP servers;
 - servers that sign in with OAuth are skipped: their tokens live in Claude
   Code's own store, so they have to be signed in to in Open WebUI itself.
 
@@ -35,7 +37,7 @@ from .paths import Paths, read_env_file
 CONFIG_KEY = "tool_server.connections"
 THOTH_ID = "thoth"
 MANAGED_PREFIX = "thoth-mcp-"
-MCPO_URL = "http://127.0.0.1:8811"
+BRIDGE_URL = "http://127.0.0.1:8811"
 
 
 # ---------- Open WebUI connection entries ----------
@@ -57,14 +59,14 @@ def thoth_connection(key: str, url: str = "http://127.0.0.1:4000/mcp") -> dict[s
 
 def bridged_connection(name: str, key: str) -> dict[str, Any]:
     return {
-        "type": "openapi",
-        "url": f"{MCPO_URL}/{name}",
-        "path": "openapi.json",
+        "type": "mcp",
+        "url": f"{BRIDGE_URL}/servers/{name}/mcp",
+        "path": "",
         "auth_type": "bearer",
         "key": key,
         "config": {"enable": True, "access_grants": []},
         "info": {"id": MANAGED_PREFIX + name, "name": name,
-                 "description": f"Claude Code MCP server {name} (via the thoth mcpo bridge)"},
+                 "description": f"Claude Code MCP server {name} (via the thoth MCP bridge)"},
     }
 
 
@@ -144,8 +146,9 @@ def write_connections(db: Path, desired: list[dict[str, Any]]) -> tuple[bool, bo
 # ---------- planning ----------
 
 # Playwright returns a screenshot's image only when no file name is given; this
-# relay (run with mcpo's Python) drops the file name so Open WebUI gets the image.
-MCPO_PYTHON = "/opt/thoth/mcpo/current/venv/bin/python"
+# relay (run with the bridge's Python) drops the file name so Open WebUI gets the image.
+BRIDGE_PYTHON = "/opt/thoth/mcpo/current/venv/bin/python"
+BRIDGE_PROXY = "/opt/thoth/mcpo/current/venv/bin/mcp-proxy"
 SCREENSHOT_RELAY = "/opt/thoth/app/current/templates/mcpo/inline_screenshots.py"
 
 
@@ -153,10 +156,11 @@ def _is_playwright(entry: dict[str, Any]) -> bool:
     return any("@playwright/mcp" in str(a) for a in [entry.get("command", ""), *entry.get("args", [])])
 
 
-def plan(servers: dict[str, Any], screenshot_relay: list[str] | None = None
+def plan(servers: dict[str, Any], screenshot_relay: list[str] | None = None, proxy: str = BRIDGE_PROXY
          ) -> tuple[dict[str, Any], list[tuple[str, dict[str, Any]]], dict[str, str]]:
-    """Splits Claude Code's servers into (mcpo config, native HTTP servers, how each one is shared).
-    screenshot_relay: argv prefix that wraps Playwright servers (see inline_screenshots.py)."""
+    """Splits Claude Code's servers into (bridge config, native HTTP servers, how each one is shared).
+    screenshot_relay: argv prefix that wraps Playwright servers (see inline_screenshots.py).
+    proxy: mcp-proxy, which also turns an SSE server into a stdio one for the bridge."""
     bridged: dict[str, Any] = {}
     native: list[tuple[str, dict[str, Any]]] = []
     via: dict[str, str] = {}
@@ -175,21 +179,24 @@ def plan(servers: dict[str, Any], screenshot_relay: list[str] | None = None
         elif kind == "stdio" and server.get("command"):
             entry = {"command": server["command"], "args": list(server.get("args") or [])}
             if server.get("env"):
-                entry["env"] = dict(server["env"])
-            if server.get("cwd"):
-                entry["cwd"] = server["cwd"]
+                entry["env"] = {str(k): str(v) for k, v in server["env"].items()}
+            # mcp-proxy starts every server in its own working directory (the dev user's home).
             if screenshot_relay and _is_playwright(entry):
                 entry["args"] = [*screenshot_relay[1:], entry["command"], *entry["args"]]
                 entry["command"] = screenshot_relay[0]
             bridged[name] = entry
-            via[name] = "bridge (mcpo)"
+            via[name] = "bridge"
         elif kind == "http" and server.get("url"):
             native.append((name, server))
             via[name] = "native"
         elif kind == "sse" and server.get("url"):
-            # Open WebUI's MCP client speaks Streamable HTTP only.
-            bridged[name] = {"type": "sse", "url": server["url"], "headers": dict(server.get("headers") or {})}
-            via[name] = "bridge (mcpo)"
+            # Open WebUI's MCP client speaks Streamable HTTP only: mcp-proxy in
+            # client mode turns the SSE server into a stdio one the bridge serves.
+            args = [server["url"]]
+            for header, value in (server.get("headers") or {}).items():
+                args += ["--headers", str(header), str(value)]
+            bridged[name] = {"command": proxy, "args": args}
+            via[name] = "bridge"
         else:
             via[name] = f"skipped: unsupported server type {kind}"
     return {"mcpServers": bridged}, native, via
@@ -235,19 +242,17 @@ def _write_bridge_config(path: Path, config: dict[str, Any], user: str) -> bool:
 
 
 def _wait_for_bridge(names: list[str], key: str, timeout: float = 120) -> list[str]:
-    """Waits until mcpo serves each server's spec; returns the ones that never came up."""
+    """Waits until the bridge lists each server as running; returns the ones that never came up."""
     pending = list(names)
     deadline = time.monotonic() + timeout
     while pending and time.monotonic() < deadline:
-        for name in list(pending):
-            request = urllib.request.Request(f"{MCPO_URL}/{name}/openapi.json",
-                                             headers={"Authorization": f"Bearer {key}"})
-            try:
-                with urllib.request.urlopen(request, timeout=5) as response:
-                    if response.status == 200:
-                        pending.remove(name)
-            except (urllib.error.URLError, OSError):
-                pass
+        request = urllib.request.Request(f"{BRIDGE_URL}/status", headers={"Authorization": f"Bearer {key}"})
+        try:
+            with urllib.request.urlopen(request, timeout=5) as response:
+                instances = json.loads(response.read()).get("server_instances") or {}
+            pending = [name for name in pending if instances.get(name) != "configured"]
+        except (urllib.error.URLError, OSError, ValueError):
+            pass
         if pending:
             time.sleep(2)
     return pending
@@ -260,7 +265,7 @@ def status_file(paths: Paths) -> Path:
 def sync(paths: Paths, restart_bridge: bool = False) -> dict[str, Any]:
     user = _dev_user(paths)
     secrets = read_env_file(paths.secrets_file)
-    relay = [MCPO_PYTHON, SCREENSHOT_RELAY] if Path(MCPO_PYTHON).exists() and Path(SCREENSHOT_RELAY).exists() else None
+    relay = [BRIDGE_PYTHON, SCREENSHOT_RELAY] if Path(BRIDGE_PYTHON).exists() and Path(SCREENSHOT_RELAY).exists() else None
     bridge_config, native, via = plan(_claude_servers(user), relay)
     bridged = sorted(bridge_config["mcpServers"])
     report: dict[str, Any] = {"at": time.time(), "servers": via, "notes": []}
@@ -269,7 +274,7 @@ def sync(paths: Paths, restart_bridge: bool = False) -> dict[str, Any]:
     mcpo_key = secrets.get("MCPO_API_KEY", "")
     if not bridge_installed and bridged:
         for name in bridged:
-            via[name] = "skipped: the mcpo bridge is not installed (thoth install --components mcpo)"
+            via[name] = "skipped: the MCP bridge is not installed (thoth install --components mcpo)"
         bridged = []
     if bridge_installed:
         changed = _write_bridge_config(paths.etc / "mcpo" / "config.json", bridge_config, user)
@@ -277,7 +282,7 @@ def sync(paths: Paths, restart_bridge: bool = False) -> dict[str, Any]:
             _systemctl("reset-failed", "thoth-mcpo")
             _systemctl("restart", "thoth-mcpo")
             for name in _wait_for_bridge(bridged, mcpo_key):
-                via[name] = "bridge (mcpo): not answering yet, see journalctl -u thoth-mcpo"
+                via[name] = "bridge: not answering yet, see journalctl -u thoth-mcpo"
         elif not bridged:
             _systemctl("stop", "thoth-mcpo")
 
@@ -295,7 +300,8 @@ def sync(paths: Paths, restart_bridge: bool = False) -> dict[str, Any]:
         changed, openapi_changed = write_connections(db, desired)
         report["openwebui_changed"] = changed
         if openapi_changed and _systemctl("is-active", "--quiet", "thoth-open-webui") == 0:
-            # Open WebUI reads OpenAPI tool servers once at start.
+            # Open WebUI reads OpenAPI tool servers once at start (only the
+            # move off the old mcpo bridge changes those now).
             _systemctl("restart", "thoth-open-webui")
             report["notes"].append("restarted Open WebUI to load the changed tool servers")
     try:

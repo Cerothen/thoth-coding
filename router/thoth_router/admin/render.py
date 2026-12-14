@@ -18,6 +18,30 @@ from .paths import Paths, read_env_file, write_private
 from .store import Provider, load_catalog, load_providers, plan_models, provider_offers
 
 LOCAL_TARGET = {"backend": "ollama", "model": "thoth-coordinator", "provider": "ollama", "tier": 0, "privacy_ok": True}
+ALIAS_FIELDS = ("description", "local", "local_fallback", "escalate_to")
+
+
+def load_alias_changes(paths: Paths) -> dict[str, Any]:
+    """Aliases added or changed in the Hub (or `thoth alias`), and removed ones."""
+    if not paths.alias_changes_file.exists():
+        return {"aliases": {}, "removed": []}
+    data = yaml.safe_load(paths.alias_changes_file.read_text()) or {}
+    return {"aliases": data.get("aliases") or {}, "removed": list(data.get("removed") or [])}
+
+
+def load_aliases(paths: Paths) -> dict[str, Any]:
+    """The shipped aliases (or /etc/thoth/aliases.yaml) with the changes on top.
+    Changes are kept apart so a thoth update still brings new shipped aliases."""
+    spec = yaml.safe_load(paths.aliases_file.read_text()) or {}
+    changes = load_alias_changes(paths)
+    aliases = dict(spec.get("aliases") or {})
+    for name in changes["removed"]:
+        aliases.pop(name, None)
+    for name, fields in changes["aliases"].items():
+        aliases[name] = {**aliases.get(name, {}), **(fields or {})}
+        # A cleared escalation or flag is stored as null.
+        aliases[name] = {k: v for k, v in aliases[name].items() if v is not None}
+    return {**spec, "aliases": aliases}
 
 # Kinds whose models get a "<provider>/<model>" alias in CLIProxyAPI so the
 # router can aim at one provider even when model names collide.
@@ -253,11 +277,11 @@ SERVICES = [
      "purpose": "Resume Claude Code sessions from a phone.", "unit": "thoth-cloudcli",
      "login": "Account created on first visit", "config": "/etc/thoth/env/cloudcli.env",
      "probe": "http://127.0.0.1:3001/", "docs": "https://github.com/siteboon/claudecodeui"},
-    {"name": "mcpo", "component": "mcpo", "title": "MCP bridge (mcpo)", "port": 8811, "public": False,
+    {"name": "mcpo", "component": "mcpo", "title": "MCP bridge (mcp-proxy)", "port": 8811, "public": False,
      "bind": "127.0.0.1", "purpose": "Gives Open WebUI the stdio MCP servers Claude Code has (thoth mcp sync).",
      "unit": "thoth-mcpo", "login": "API key (MCPO_API_KEY), used by Open WebUI",
-     "config": "/etc/thoth/mcpo/config.json", "probe": "http://127.0.0.1:8811/docs",
-     "docs": "https://github.com/open-webui/mcpo"},
+     "config": "/etc/thoth/mcpo/config.json", "probe": "http://127.0.0.1:8811/status",
+     "docs": "https://github.com/sparfenyuk/mcp-proxy"},
     {"name": "caddy", "component": "caddy", "title": "HTTPS front door (Caddy)", "port": 443, "public": True,
      "scheme": "https", "purpose": "One HTTPS address for every web UI; port 80 redirects here.",
      "unit": "thoth-caddy", "login": "none (each app keeps its own sign-in)",
@@ -339,7 +363,7 @@ def render_all(paths: Paths, reload: bool = True) -> dict[str, bool]:
     providers = load_providers(paths)
     secrets = read_env_file(paths.secrets_file)
     thoth_env = read_env_file(paths.thoth_env)
-    aliases_spec = yaml.safe_load(paths.aliases_file.read_text()) or {}
+    aliases_spec = load_aliases(paths)
 
     state_file = paths.etc / "state.json"
     components = (json.loads(state_file.read_text()).get("components") or {}) if state_file.exists() else {}

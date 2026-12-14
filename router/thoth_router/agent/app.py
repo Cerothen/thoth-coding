@@ -278,6 +278,28 @@ def create_app(paths: Paths | None = None, password_check=check_password) -> Fas
                 raise HTTPException(status_code=400, detail="providers must be existing provider names")
             return f"Failover order for {alias}", [_thoth_cli(), "routing", "order", alias, ",".join(names)]
 
+        if action in ("alias-set", "alias-remove"):
+            from ..admin.cli import NAME_PATTERN
+            alias = str(body.get("alias", ""))
+            if not NAME_PATTERN.match(alias):
+                raise HTTPException(status_code=400, detail="alias names use lowercase letters, digits, dots and dashes")
+            if action == "alias-remove":
+                return f"Remove alias {alias}", [_thoth_cli(), "alias", "remove", alias]
+            argv = [_thoth_cli(), "alias", "set", alias,
+                    # --opt=value: a value that starts with "-" stays a value.
+                    "--description=" + str(body.get("description", "")).replace("\n", " ")[:200],
+                    "--local" if body.get("local") else "--no-local",
+                    "--local-fallback" if body.get("local_fallback") else "--no-local-fallback",
+                    "--escalate-to=" + str(body.get("escalate_to") or "")]
+            pairs = []
+            for target in body.get("targets") or []:
+                provider, model = str(target.get("provider", "")), str(target.get("model", ""))
+                if not NAME_RE.match(provider) or not model or "," in model or "=" in model:
+                    raise HTTPException(status_code=400, detail="each target needs a provider and one of its models")
+                pairs.append(f"{provider}={model}")
+            argv.append("--targets=" + ",".join(pairs))
+            return f"Alias {alias}", argv
+
         if action == "update-check":
             return "Check for thoth updates", [_thoth_cli(), "update", "--check"]
 
@@ -406,10 +428,11 @@ def create_app(paths: Paths | None = None, password_check=check_password) -> Fas
     @app.get("/routing")
     async def routing(request: Request):
         whoami(request)
-        from ..admin.cli import routing_view
+        from ..admin.cli import alias_view, routing_view
         providers = [{"name": p.name, "type": p.type, "tier": p.tier, "weight": p.weight, "enabled": p.enabled}
                      for p in load_providers(paths)]
-        return {"aliases": await run_in_threadpool(routing_view, paths), "providers": providers}
+        return {"aliases": await run_in_threadpool(routing_view, paths), "providers": providers,
+                "editor": await run_in_threadpool(alias_view, paths)}
 
     @app.get("/ollama/model")
     async def ollama_model(request: Request):
