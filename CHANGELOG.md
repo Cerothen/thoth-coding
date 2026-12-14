@@ -5,6 +5,14 @@ All user-facing changes are recorded here. Releases use `YY.MM.DDHHmm` (UTC) ver
 ## [Unreleased]
 
 ### NEW
+
+### IMPROVED
+
+### FIXED
+
+## [26.12.141426]
+
+### NEW
 - Alias editor in the Hub (Routing tab). You can:
   - add or remove an alias;
   - change its purpose, whether it uses cloud models, the local model or both, and where it escalates;
