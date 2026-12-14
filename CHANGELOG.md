@@ -6,6 +6,14 @@ All user-facing changes are recorded here. Releases use `YY.MM.DDHHmm` (UTC) ver
 
 ### NEW
 
+### IMPROVED
+
+### FIXED
+
+## [26.12.140009]
+
+### NEW
+
 - The Hub's browser windows (Sign in with browser, Playwright browser) have a hidden text box that types its contents into the browser as key presses, for credentials that are hard to type. It is cleared after sending and nothing is logged or stored.
 
 ### IMPROVED
