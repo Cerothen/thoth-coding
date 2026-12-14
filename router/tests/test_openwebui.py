@@ -65,12 +65,14 @@ def test_plan_splits_servers_by_transport():
         "linear": {"type": "http", "url": "https://mcp.linear.app/mcp", "headers": {"Authorization": "Bearer t"}},
         "events": {"type": "sse", "url": "https://example.test/sse"},
         "slack": {"type": "http", "url": "https://mcp.slack.com/mcp", "oauth": {"clientId": "x"}},
+        "playwright-insecure": {"type": "stdio", "command": "npx", "args": ["@playwright/mcp", "--ignore-https-errors"]},
     })
     assert sorted(config["mcpServers"]) == ["events", "legacy", "memory"]
     assert config["mcpServers"]["memory"] == {"command": "npx", "args": ["-y", "m"], "env": {"A": "1"}}
     assert config["mcpServers"]["events"]["type"] == "sse"
     assert [name for name, _ in native] == ["linear"]
     assert via["thoth"].startswith("native") and via["slack"].startswith("skipped")
+    assert via["playwright-insecure"].startswith("skipped")  # Open WebUI cannot ask before each site
     entry = openwebui.native_connection("linear", dict(native)["linear"])
     assert entry["headers"] == {"Authorization": "Bearer t"} and entry["type"] == "mcp"
 

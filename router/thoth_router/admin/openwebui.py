@@ -155,7 +155,10 @@ def plan(servers: dict[str, Any]) -> tuple[dict[str, Any], list[tuple[str, dict[
             via[name] = "native (thoth)"
             continue
         kind = server.get("type") or ("stdio" if server.get("command") else "sse")
-        if server.get("oauth") or server.get("headersHelper"):
+        if "--ignore-https-errors" in [str(a) for a in server.get("args") or []]:
+            # Claude Code asks before this browser opens a site; Open WebUI could not ask.
+            via[name] = "skipped: accepts untrusted certificates, so only Claude Code (which asks first) gets it"
+        elif server.get("oauth") or server.get("headersHelper"):
             via[name] = "skipped: signs in with OAuth; add it in Open WebUI (Admin, Connectors) and sign in there"
         elif kind == "stdio" and server.get("command"):
             entry = {"command": server["command"], "args": list(server.get("args") or [])}

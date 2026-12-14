@@ -918,3 +918,29 @@ def test_thoth_mcp_registration_status_and_register(hub, monkeypatch, tmp_path):
     done = hub.post("/hub/api/thoth-mcp/register", headers=CSRF, json={}).json()
     assert done["registered"] and done["key_ok"] and done["url"] == "http://127.0.0.1:4000/mcp"
     assert calls[-1][:6] == ["mcp", "add", "--scope", "user", "--transport", "http"]
+
+
+def test_playwright_untrusted_certs_option_makes_claude_code_ask(thoth_dirs, tmp_path, monkeypatch):
+    import pwd as pwd_module
+    import subprocess
+    from thoth_router.agent import mcp
+    home = tmp_path / "devhome"
+    home.mkdir()
+    monkeypatch.setattr(mcp, "dev_user", lambda paths: pwd_module.getpwuid(os.getuid()).pw_name)
+    monkeypatch.setattr(mcp, "_home", lambda user: home)
+    strict = mcp.preset_job(thoth_dirs, "playwright", "pw", {})
+    assert "permissions.ask" not in strict[-1]
+    loose = mcp.preset_job(thoth_dirs, "playwright", "pw-lab", {"ignore_https_errors": "true"})
+    assert "permissions.ask" in loose[-1]
+    config = mcp.render_preset(mcp.load_presets(thoth_dirs)["playwright"], {"ignore_https_errors": "true"}, home)
+    assert mcp.accepts_untrusted_certs(config)
+    # The step itself keeps the user's own rules and adds ours once.
+    claude_dir = home / ".claude"
+    claude_dir.mkdir()
+    (claude_dir / "settings.json").write_text(json.dumps({"permissions": {"ask": ["Bash(git push *)"]}, "model": "m"}))
+    for _ in range(2):
+        subprocess.run(["bash", "-c", mcp._ask_rules_step("pw-lab")], env={"HOME": str(home), "PATH": os.environ["PATH"]},
+                       check=True, capture_output=True)
+    settings = json.loads((claude_dir / "settings.json").read_text())
+    assert settings["model"] == "m"
+    assert sorted(settings["permissions"]["ask"]) == sorted(["Bash(git push *)", *mcp.untrusted_ask_rules("pw-lab")])

@@ -367,6 +367,29 @@ def _private_file(user: str, content: str, suffix: str = ".json") -> Path:
     return pending
 
 
+# Tools of a browser that accepts untrusted certificates that can open a site;
+# Claude Code asks before each call (same list as components/claude-code.sh).
+UNTRUSTED_ASK_TOOLS = ("browser_navigate", "browser_tabs", "browser_evaluate", "browser_run_code")
+IGNORE_CERTS_FLAG = "--ignore-https-errors"
+
+
+def accepts_untrusted_certs(config: dict[str, Any]) -> bool:
+    return IGNORE_CERTS_FLAG in [str(a) for a in config.get("args") or []]
+
+
+def untrusted_ask_rules(name: str) -> list[str]:
+    return [f"mcp__{name}__{tool}" for tool in UNTRUSTED_ASK_TOOLS]
+
+
+def _ask_rules_step(name: str) -> str:
+    """Shell step (run as the dev user) that adds the ask rules to ~/.claude/settings.json."""
+    rules = shlex.quote(json.dumps(untrusted_ask_rules(name)))
+    return ('s="$HOME/.claude/settings.json"; mkdir -p "$HOME/.claude"; [ -f "$s" ] || echo "{}" > "$s"; '
+            f'jq --argjson r {rules} \'.permissions.ask = (((.permissions.ask // []) + $r) | unique)\' "$s" > "$s.tmp" '
+            '&& chmod 600 "$s.tmp" && mv -f "$s.tmp" "$s"; '
+            f'echo "{name} accepts untrusted certificates: Claude Code will ask before it opens a site."')
+
+
 def add_job(paths: Paths, name: str, config: dict[str, Any], install: str = "",
             files: list[tuple[str, str]] | None = None, client_secret: str = "", replace: bool = False) -> list[str]:
     """argv for a Hub job (or the CLI) that installs what the server needs and
@@ -402,6 +425,8 @@ def add_job(paths: Paths, name: str, config: dict[str, Any], install: str = "",
     if secret_file:
         add = f'MCP_CLIENT_SECRET="$(cat {shlex.quote(secret_file)})" claude mcp add-json {name} - --scope user --client-secret < {shlex.quote(str(pending))}'
     steps.append(add)
+    if accepts_untrusted_certs(config):
+        steps.append(_ask_rules_step(name))
     if config.get("type") in ("http", "sse") and "Authorization" not in (config.get("headers") or {}):
         steps.append(f'echo "Added {name}. It signs in with OAuth: use Sign in on the Hub\'s MCP tab, or run: thoth mcp login {name}"')
     else:

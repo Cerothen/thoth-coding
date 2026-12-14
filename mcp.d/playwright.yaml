@@ -8,10 +8,12 @@ purpose: End-to-end UI tests, scraping, form automation and visual checks.
 risk_level: high
 risks: Prompt injection from the pages it visits, and actions on any site where the browser is signed in.
 access: Runs a local browser process with network access (and that profile's cookies).
-safe_defaults: Headless and isolated (a fresh profile each session, nothing saved), so it carries no sign-ins. Limit where it may go with the origin list.
+safe_defaults: Headless and isolated (a fresh profile each session, nothing saved), so it carries no sign-ins. Certificate checks stay on; turning them off makes Claude Code ask before every site it opens. Limit where it may go with the origin list.
 docs: https://github.com/microsoft/playwright-mcp
 fields:
   - {key: isolated, label: Isolated profile (no saved cookies), type: bool, default: true}
+  - {key: ignore_https_errors, label: Accept untrusted (self-signed) certificates, type: bool, default: false,
+     help: "Claude Code then asks you before this browser opens any site. Not shared with Open WebUI."}
   - {key: allowed_origins, label: Allowed origins (optional), type: text, placeholder: "https://example.com;https://localhost:3000",
      help: "Semicolon-separated. Empty allows any site."}
 config:
@@ -24,5 +26,6 @@ config:
     - "--headless"
     - "--no-sandbox"
     - {if: isolated, then: ["--isolated"]}
+    - {if: ignore_https_errors, then: ["--ignore-https-errors"]}
     - "--allowed-origins"
     - "{{allowed_origins}}"

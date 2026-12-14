@@ -113,18 +113,24 @@ claude_install_mcp_baseline() {
   is_dry_run || [[ -x "$claude_bin" ]] || return 0
   # With browser-view installed, Playwright's browser runs headed on the
   # virtual screen so the Hub can show it; otherwise headless.
-  local playwright="playwright -- npx -y @playwright/mcp@${PLAYWRIGHT_MCP_VERSION} --browser chromium --no-sandbox --headless"
+  local browser_args="--browser chromium --no-sandbox --headless" display_env=""
   if [[ -n "$(state_get browser-view version)" ]]; then
-    playwright="playwright -e DISPLAY=:99 -- npx -y @playwright/mcp@${PLAYWRIGHT_MCP_VERSION} --browser chromium --no-sandbox"
+    browser_args="--browser chromium --no-sandbox"
+    display_env="-e DISPLAY=:99"
   fi
+  local playwright_mcp="npx -y @playwright/mcp@${PLAYWRIGHT_MCP_VERSION}"
+  # playwright-insecure accepts untrusted (self-signed) certificates. Its own
+  # fresh profile keeps it off the main browser's sign-ins, and ask rules make
+  # Claude Code ask before it opens a site (see claude_ask_before_untrusted).
   local -a servers=(
     "context7 -- npx -y @upstash/context7-mcp"
-    "$playwright"
+    "playwright $display_env -- $playwright_mcp $browser_args"
+    "playwright-insecure $display_env -- $playwright_mcp $browser_args --isolated --ignore-https-errors"
     "chrome-devtools -- npx -y chrome-devtools-mcp@latest --headless --isolated"
     "serena -- uvx --from git+https://github.com/oraios/serena serena start-mcp-server --context claude-code"
   )
   # Bump when the baseline changes: servers thoth added earlier are re-added.
-  local baseline_rev=3 refresh=0
+  local baseline_rev=4 refresh=0
   [[ "$(state_get claude-code mcp_baseline)" == "$baseline_rev" ]] || refresh=1
   local entry name
   for entry in "${servers[@]}"; do
@@ -142,8 +148,23 @@ claude_install_mcp_baseline() {
       || log_warn "[claude-code] MCP server $name not added"
   done
   claude_install_thoth_mcp "$claude_bin" "$refresh"
+  claude_ask_before_untrusted playwright-insecure
   state_set claude-code mcp_baseline "$baseline_rev"
   claude_migrate_mcp_args
+}
+
+# Tools of a browser that accepts untrusted certificates that can open a site.
+# Ask rules prompt in every permission mode (auto and bypass too), so Claude
+# Code always asks before such a browser goes anywhere. Keep in sync with
+# UNTRUSTED_ASK_TOOLS in router/thoth_router/agent/mcp.py.
+claude_ask_before_untrusted() {
+  local name="$1" settings rules
+  settings="$(user_home "$DEV_USER")/.claude/settings.json"
+  is_dry_run && return 0
+  [[ -f "$settings" ]] || return 0
+  rules="$(jq -n --arg n "$name" '["browser_navigate", "browser_tabs", "browser_evaluate", "browser_run_code"] | map("mcp__\($n)__\(.)")')"
+  write_if_changed "$settings" "$(jq --argjson rules "$rules" \
+    '.permissions.ask = (((.permissions.ask // []) + $rules) | unique)' "$settings")" 600 || true
 }
 
 # Serena renamed its 'ide-assistant' context to 'claude-code' and warns on

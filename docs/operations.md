@@ -71,6 +71,16 @@ Browser view: with the `browser-view` component (full profile), Playwright's
 Chromium runs headed on Xvfb `:99`; x11vnc serves it on 127.0.0.1:5900 and the
 Hub's "Watch the browser" button relays it (view-only by default).
 
+Untrusted certificates: `playwright` keeps certificate checks on. A second
+server, `playwright-insecure`, accepts self-signed and private-CA certificates
+(`--ignore-https-errors`) with its own fresh profile each session. Ask rules in
+`~/.claude/settings.json` (`permissions.ask`: its `browser_navigate`,
+`browser_tabs`, `browser_evaluate`, `browser_run_code`) make Claude Code ask
+before it opens a site, in every permission mode. Clicking a link on a page
+you already approved does not ask again. It is not shared with Open WebUI,
+which cannot ask. The Playwright preset's "Accept untrusted certificates"
+option adds the same rules for an extra instance.
+
 Root terminal (xterm.js) in the Hub: off by default, `thoth hub terminal on`.
 Settings live in `/etc/thoth/hub.yaml`; `thoth hub show` prints them.
 
