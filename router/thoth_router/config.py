@@ -27,6 +27,10 @@ class Settings:
         "THOTH_HUB_STATIC", "/opt/thoth/router/current/static")))
 
     @property
+    def requests_file(self) -> Path:
+        return self.ledger_file.parent / "requests.db"
+
+    @property
     def hub_dir(self) -> Path:
         return self.var_dir / "hub"
 

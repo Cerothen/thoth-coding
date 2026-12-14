@@ -58,6 +58,8 @@ class Paths:
     @property
     def ledger_file(self) -> Path: return self.var / "router" / "ledger.db"
     @property
+    def requests_file(self) -> Path: return self.var / "router" / "requests.db"
+    @property
     def router_keys_file(self) -> Path: return self.etc / "router-keys"
     @property
     def thoth_env(self) -> Path: return self.etc / "thoth.env"

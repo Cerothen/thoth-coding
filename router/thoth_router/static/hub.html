@@ -45,6 +45,17 @@
   .meter { height:8px; border-radius:4px; background:var(--line); overflow:hidden; margin:4px 0 2px; }
   .meter > span { display:block; height:100%; background:var(--ok); }
   .meter > span.warn { background:var(--warn); } .meter > span.bad { background:var(--bad); }
+  .tree { margin:6px 0 0; padding-left:14px; border-left:2px solid var(--line); }
+  .ev { margin:6px 0; }
+  .ev .meta { color:var(--muted); font-size:12px; }
+  .ev.prompt > .txt { border-left:3px solid var(--accent); padding:4px 8px; background:rgba(127,127,127,.08); border-radius:4px; }
+  .ev .txt { white-space:pre-wrap; overflow-wrap:anywhere; }
+  .ev details > summary { cursor:pointer; }
+  .ev.agent > details > summary { font-weight:600; }
+  .ev.agent { border:1px solid var(--line); border-radius:8px; padding:6px 10px; }
+  .ev.agent.live { border-color:var(--accent); }
+  pre.small { white-space:pre-wrap; overflow-wrap:anywhere; max-height:260px; overflow:auto; margin:4px 0; font-size:12px; background:var(--bg); border:1px solid var(--line); border-radius:6px; padding:6px 8px; }
+  tr.clickable { cursor:pointer; } tr.clickable:hover td { background:rgba(127,127,127,.07); }
   .preset-card { cursor:pointer; } .preset-card:hover { border-color:var(--accent); }
   .preset-facts dt { color:var(--muted); font-size:12px; margin-top:8px; } .preset-facts dd { margin:2px 0 0; }
   pre.setup { white-space:pre-wrap; background:var(--bg); border:1px solid var(--line); border-radius:8px; padding:8px 10px; font-size:12.5px; }
@@ -129,6 +140,7 @@
     <button data-tab="providers">Providers</button>
     <button data-tab="services">Services</button>
     <button data-tab="routing">Routing and usage</button>
+    <button data-tab="history">History</button>
     <button data-tab="agents">Sub-agents</button>
     <button data-tab="mcp">MCP</button>
     <button data-tab="thoth-mcp">Thoth MCP</button>
@@ -185,6 +197,34 @@
   <table><thead><tr><th>Name</th><th>Requests</th><th>Tokens in</th><th>Tokens out</th><th>Errors / cut off</th><th>Tokens over time</th></tr></thead>
   <tbody id="token-history"></tbody></table>
   <p class="muted" id="th-note"></p>
+  </section>
+
+  <section class="tab" data-tab="history">
+  <h2>Running now</h2>
+  <table><thead><tr><th>#</th><th>Client</th><th>From</th><th>Going to</th><th>Time</th><th>Reply so far</th><th></th></tr></thead>
+  <tbody id="hist-live"><tr><td colspan="7" class="muted">loading…</td></tr></tbody></table>
+
+  <h2>Claude Code sessions</h2>
+  <p class="muted">Each session as a tree: prompts, replies, tool calls and every sub-agent with its own thread, from when it
+    was called to when its result came back. Click one to open it; a live session updates on its own.</p>
+  <table><thead><tr><th>Session</th><th>Started</th><th>Last activity</th><th>Sub-agents</th><th>Size</th></tr></thead>
+  <tbody id="hist-sessions"><tr><td colspan="5" class="muted">loading…</td></tr></tbody></table>
+
+  <h2>Tool and MCP usage
+    <select id="tu-group"><option value="tool">per tool</option><option value="server">per MCP server</option></select>
+    <select id="tu-range"><option value="24h">last 24 hours</option><option value="7d" selected>last 7 days</option><option value="30d">last 30 days</option></select></h2>
+  <p class="muted">Tool calls the models asked for, through the router. MCP tools are grouped by their server; failures and result sizes
+    are known for Claude Code, whose tool results say whether they failed.</p>
+  <table><thead><tr><th>Name</th><th>From</th><th>Calls</th><th>Failed</th><th>Avg result</th><th>Clients</th><th>Last used</th></tr></thead>
+  <tbody id="tool-usage"></tbody></table>
+
+  <h2>All requests
+    <select id="hist-client"><option value="">every client</option></select></h2>
+  <p class="muted">Every request through the router, from any client (Open WebUI, Claude Code, CloudCLI…): the newest message and
+    the reply, cut to a few KB. Text older than 7 days is compressed; everything older than 31 days is deleted.</p>
+  <table><thead><tr><th>#</th><th>When</th><th>Client</th><th>From</th><th>Alias → provider/model</th><th>Result</th><th>Tokens in / out</th><th>Time</th><th>Tools called</th><th>Message</th></tr></thead>
+  <tbody id="hist-requests"></tbody></table>
+  <div class="actions"><button class="btn" id="hist-more">Older requests</button></div>
   </section>
 
   <section class="tab" data-tab="agents">
@@ -1673,7 +1713,198 @@ async function loadThothMcp() {
   };
 }
 
-const TAB_LOADERS = {"thoth-mcp": () => tmcpState || loadThothMcp(), routing: () => { if (!routingState) loadRouting(); if (!historyState) loadTokenHistory(); return ollamaModelState || loadOllamaModel(); }, agents: () => agentState || loadAgents(), mcp: () => mcpState || loadMcp(),
+// ---------- request history ----------
+let historyTab = {rows: [], timer: null, clients: new Set()};
+const tokens = n => n == null ? "–" : n >= 10000 ? `${Math.round(n / 1000)}K` : String(n);
+const clock = ts => ts ? new Date(ts * 1000).toLocaleString() : "";
+const span = (a, b) => a && b ? `${Math.max(0, b - a).toFixed(b - a < 10 ? 1 : 0)} s` : "";
+function fromLabel(r) {
+  if (!r.session) return "";
+  const who = r.agent ? (r.agent_type || "sub-agent") : (r.request_class === "main" || !r.request_class ? "main session" : r.request_class);
+  return `${esc(who)} <span class="muted">${esc((r.session || "").slice(0, 8))}</span>`;
+}
+async function stopRequests(body, label) {
+  try {
+    const result = await api("requests/stop", {method: "POST", body});
+    toast(result.stopped.length ? `Stopped ${label}` : `Nothing of ${label} was running in the router`);
+  } catch (e) { toast(`Stop failed: ${e.message}`); }
+}
+async function loadHistory(more = false) {
+  const client = document.getElementById("hist-client").value;
+  const before = more && historyTab.rows.length ? historyTab.rows[historyTab.rows.length - 1].id : "";
+  const data = await api(`requests?limit=100${client ? "&client=" + encodeURIComponent(client) : ""}${before ? "&before=" + before : ""}`);
+  historyTab.rows = more ? historyTab.rows.concat(data.rows) : data.rows;
+  renderLive(data.live);
+  for (const r of data.rows) historyTab.clients.add(r.client);
+  const select = document.getElementById("hist-client");
+  const known = new Set([...select.options].map(o => o.value));
+  for (const c of historyTab.clients) if (c && !known.has(c)) select.add(new Option(c, c));
+  document.getElementById("hist-requests").innerHTML = historyTab.rows.map(r => `<tr class="clickable" data-req="${r.id}">
+    <td>${r.id}</td><td>${esc(clock(r.ts))}</td><td>${esc(r.client)}</td><td>${fromLabel(r)}</td>
+    <td>${esc(r.alias)} → ${esc(r.provider || "")}/${esc(r.model || "")}${r.escalated ? ' <span class="risk high">escalated</span>' : ""}</td>
+    <td>${r.outcome === "ok" ? esc(r.status) : `<span class="err">${esc(r.outcome)} ${esc(r.status ?? "")}</span>`}</td>
+    <td>${tokens(r.input_tokens)} / ${tokens(r.output_tokens)}</td><td>${span(r.ts, r.end_ts)}</td>
+    <td>${toolList(r.tools)}</td>
+    <td class="muted">${esc((r.preview || "").slice(0, 120))}</td></tr>`).join("") || `<tr><td colspan="10" class="muted">No requests yet.</td></tr>`;
+  document.getElementById("hist-more").hidden = data.rows.length < 100;
+}
+// "a,b,a" -> "a ×2, b"; MCP tools shown as server: tool.
+function toolList(tools) {
+  if (!tools) return '<span class="muted">–</span>';
+  const counts = {};
+  for (const t of tools.split(",")) counts[t] = (counts[t] || 0) + 1;
+  return Object.entries(counts).map(([t, n]) => code(t.replace(/^mcp__([^_]+(?:_[^_]+)*)__/, "$1: ")) + (n > 1 ? ` ×${n}` : "")).join(" ");
+}
+function toolCounts(tools) {
+  const list = Object.entries(tools || {});
+  if (!list.length) return "none";
+  return list.sort((a, b) => b[1].calls - a[1].calls).map(([t, c]) => code(t.replace(/^mcp__([^_]+(?:_[^_]+)*)__/, "$1: ")) +
+    ` ×${c.calls}${c.failed ? ` <span class="err">(${c.failed} failed)</span>` : ""}`).join(" ");
+}
+async function loadToolUsage() {
+  const group = document.getElementById("tu-group").value, range = document.getElementById("tu-range").value;
+  const body = document.getElementById("tool-usage");
+  try {
+    const data = await api(`requests/tools?group=${group}&range=${range}`);
+    body.innerHTML = data.rows.map(r => `<tr><td>${code(r.name)}</td><td>${esc(group === "server" ? "" : r.server)}</td><td>${r.calls}</td>
+      <td>${r.with_result ? (r.failed ? `<span class="err">${r.failed}</span>` : "0") + ` of ${r.with_result}` : '<span class="muted">unknown</span>'}</td>
+      <td>${r.avg_result_bytes != null ? `${Math.round(r.avg_result_bytes / 102.4) / 10} KB` : "–"}</td>
+      <td>${esc(r.clients.join(", "))}</td><td>${esc(clock(r.last_used))}</td></tr>`).join("")
+      || `<tr><td colspan="7" class="muted">No tool calls in this range.</td></tr>`;
+  } catch (e) { body.innerHTML = `<tr><td colspan="7" class="err">${esc(e.message)}</td></tr>`; }
+}
+document.getElementById("tu-group").onchange = loadToolUsage;
+document.getElementById("tu-range").onchange = loadToolUsage;
+function renderLive(live) {
+  document.getElementById("hist-live").innerHTML = live.map(r => `<tr>
+    <td>${r.id}</td><td>${esc(r.client)}</td><td>${fromLabel(r)}</td><td>${esc(r.target || r.alias)}</td><td>${r.seconds} s</td>
+    <td><pre class="small">${esc(r.reply || "(waiting for the first words)")}</pre></td>
+    <td>${r.stopping ? "stopping…" : `<button class="btn danger" data-stop-req="${r.id}">Stop</button>`}</td></tr>`).join("")
+    || `<tr><td colspan="7" class="muted">Nothing running.</td></tr>`;
+  setBadge("history", live.length);
+}
+async function loadSessions() {
+  const body = document.getElementById("hist-sessions");
+  try {
+    const {sessions} = await api("sessions");
+    body.innerHTML = sessions.map(s => `<tr class="clickable" data-session="${esc(s.id)}">
+      <td><span class="dot ${s.live ? "ok" : ""}"></span> ${esc(s.title || "(no prompt)")} <span class="muted">${esc(s.id.slice(0, 8))}${s.compressed ? ", compressed" : ""}</span></td>
+      <td>${esc(clock(s.started))}</td><td>${esc(clock(s.updated))}</td><td>${s.subagents}</td><td>${Math.round(s.size / 1024)} KB</td></tr>`).join("")
+      || `<tr><td colspan="5" class="muted">No Claude Code sessions yet.</td></tr>`;
+  } catch (e) { body.innerHTML = `<tr><td colspan="5" class="err">${esc(e.message)}</td></tr>`; }
+}
+async function refreshHistoryTab() {
+  if (document.querySelector('section.tab[data-tab="history"]').hidden) { clearInterval(historyTab.timer); historyTab.timer = null; return; }
+  try { renderLive((await api("requests?limit=1")).live); } catch (e) { /* next tick */ }
+}
+function openHistoryTab() {
+  loadHistory().catch(e => toast(e.message));
+  loadSessions();
+  loadToolUsage();
+  if (!historyTab.timer) historyTab.timer = setInterval(refreshHistoryTab, 2000);
+}
+document.getElementById("hist-client").onchange = () => loadHistory();
+document.getElementById("hist-more").onclick = () => loadHistory(true);
+document.querySelector('section.tab[data-tab="history"]').addEventListener("click", async e => {
+  const stop = e.target.closest("[data-stop-req]");
+  if (stop) { stop.disabled = true; return stopRequests({id: Number(stop.dataset.stopReq)}, `request ${stop.dataset.stopReq}`); }
+  const row = e.target.closest("tr[data-req]");
+  if (row) return openRequest(Number(row.dataset.req));
+  const session = e.target.closest("tr[data-session]");
+  if (session) return openSession(session.dataset.session);
+});
+async function openRequest(id) {
+  try {
+    const r = await api(`requests/${id}`);
+    openModal(`Request ${id}`, `<dl>
+      <dt>When</dt><dd>${esc(clock(r.ts))}${r.end_ts ? ` (${span(r.ts, r.end_ts)})` : " (running)"}</dd>
+      <dt>Client</dt><dd>${esc(r.client)} ${fromLabel(r)}</dd>
+      <dt>Route</dt><dd>${esc(r.alias)} → ${esc(r.provider || r.target || "")}${r.model ? "/" + esc(r.model) : ""}</dd>
+      <dt>Result</dt><dd>${esc(r.outcome ?? "running")} ${esc(r.status ?? "")}</dd>
+      <dt>Tokens</dt><dd>${tokens(r.input_tokens)} in, ${tokens(r.output_tokens)} out</dd>
+      <dt>Tools called</dt><dd>${toolList(r.tools)}</dd></dl>
+      <h4>Newest message</h4><pre class="small">${esc(r.prompt || "(none)")}</pre>
+      <h4>Reply</h4><pre class="small">${esc(r.reply || "(none)")}</pre>`, {wide: true});
+  } catch (e) { toast(e.message); }
+}
+function providerLine(router) {
+  const list = Object.entries(router.providers || {});
+  if (!list.length) return '<span class="muted">no router record</span>';
+  return list.map(([name, p]) => `${esc(name)}: ${p.requests} req, ${tokens(p.input)} in / ${tokens(p.output)} out${p.failed ? `, <span class="err">${p.failed} failed</span>` : ""}`).join("; ");
+}
+function renderEvents(events, open) {
+  return events.map(ev => {
+    const when = `<span class="meta">${esc(clock(ev.ts))}</span>`;
+    if (ev.kind === "prompt") return `<div class="ev prompt">${when}<div class="txt">${esc(ev.text)}</div></div>`;
+    if (ev.kind === "text") return `<div class="ev">${when} <span class="meta">${esc(ev.model || "")}</span><div class="txt">${esc(ev.text)}</div></div>`;
+    if (ev.kind === "tool") {
+      const state = ev.done ? (ev.error ? '<span class="err">failed</span>' : `done in ${span(ev.ts, ev.done)}`) : "running…";
+      return `<div class="ev"><details data-key="${esc(ev.id)}" ${open.has(ev.id) ? "open" : ""}><summary>${when} 🔧 ${esc(ev.name)} <span class="meta">${state}</span></summary>
+        <pre class="small">${esc(ev.input)}</pre>${ev.output != null ? `<pre class="small">${esc(ev.output)}</pre>` : ""}</details></div>`;
+    }
+    const running = !ev.done;
+    const key = "agent-" + ev.id;
+    return `<div class="ev agent ${ev.live ? "live" : ""}"><details data-key="${esc(key)}" ${open.has(key) || (running && !open.has("closed-" + key)) ? "open" : ""}>
+      <summary>${when} 🤖 ${esc(ev.subagent_type)}: ${esc(ev.description)}
+        <span class="meta">${running ? (ev.stop_requested ? "stop requested…" : "working…") : `merged back ${esc(clock(ev.done))} after ${span(ev.ts, ev.done)}`}${ev.error ? ' <span class="err">failed</span>' : ""}</span></summary>
+      <dl><dt>Models</dt><dd>${esc((ev.models || []).join(", ") || "–")}</dd>
+        <dt>Tokens</dt><dd>${tokens(ev.tokens.input)} in, ${tokens(ev.tokens.output)} out${ev.totalToolUseCount != null ? `, ${ev.totalToolUseCount} tool calls` : ""}</dd>
+        <dt>Providers</dt><dd>${providerLine(ev.router)}</dd>
+        <dt>Tools used</dt><dd>${toolCounts(ev.tools)}</dd></dl>
+      ${running && ev.agent_id ? `<div class="actions"><button class="btn danger" data-stop-agent="${esc(ev.agent_id)}">Stop this sub-agent</button></div>` : ""}
+      <h4>Task</h4><pre class="small">${esc(ev.prompt)}</pre>
+      <div class="tree">${renderEvents(ev.events || [], open)}</div>
+      ${ev.output != null ? `<h4>Result sent back</h4><pre class="small">${esc(ev.output)}</pre>` : ""}</details></div>`;
+  }).join("");
+}
+async function openSession(id) {
+  let timer = null;
+  const modal = openModal(`Session ${id.slice(0, 8)}`, `<p class="muted">loading…</p>`, {wide: true, onClose: () => clearInterval(timer)});
+  const open = new Set();
+  async function draw() {
+    let t;
+    try { t = await api(`sessions/${encodeURIComponent(id)}`); } catch (e) { modal.element.innerHTML = `<p class="err">${esc(e.message)}</p>`; return; }
+    modal.element.querySelectorAll("details[data-key]").forEach(d => {
+      if (d.open) { open.add(d.dataset.key); open.delete("closed-" + d.dataset.key); }
+      else { open.delete(d.dataset.key); open.add("closed-" + d.dataset.key); }
+    });
+    const scroll = modal.element.closest(".backdrop").scrollTop;
+    modal.element.innerHTML = `<dl>
+      <dt>State</dt><dd>${t.live ? '<span class="dot ok"></span> live (updates every 3 s)' : "idle"}${t.stop_requested ? " · stop requested" : ""}${t.compressed ? " · compressed" : ""}</dd>
+      <dt>Main session</dt><dd>${esc(t.models.join(", ") || "–")}: ${tokens(t.tokens.input)} in, ${tokens(t.tokens.output)} out</dd>
+      <dt>Providers</dt><dd>${providerLine(t.router)}</dd>
+      <dt>Tools used</dt><dd>${toolCounts(t.tools)}</dd>
+      ${Object.keys(t.other_agents).length ? `<dt>Other agents</dt><dd>${Object.entries(t.other_agents).map(([a, r]) => `${esc(a.slice(0, 8))}: ${providerLine(r)}`).join("<br>")}</dd>` : ""}</dl>
+      <div class="actions"><button class="btn danger" data-stop-session>Stop the session's turn</button>
+        ${t.stop_requested ? '<button class="btn" data-resume>Clear stop</button>' : ""}</div>
+      <div class="tree">${renderEvents(t.events, open)}</div>`;
+    modal.element.closest(".backdrop").scrollTop = scroll;
+    clearInterval(timer);
+    timer = t.live ? setInterval(() => { if (document.body.contains(modal.element)) draw(); else clearInterval(timer); }, 3000) : null;
+  }
+  modal.element.addEventListener("click", async e => {
+    const agentButton = e.target.closest("[data-stop-agent]");
+    if (agentButton) {
+      agentButton.disabled = true;
+      const agent = agentButton.dataset.stopAgent;
+      await api(`sessions/${encodeURIComponent(id)}/stop`, {method: "POST", body: {agent}}).catch(err => toast(err.message));
+      await stopRequests({session: id, agent}, "the sub-agent's model call");
+      return draw();
+    }
+    if (e.target.closest("[data-stop-session]")) {
+      await api(`sessions/${encodeURIComponent(id)}/stop`, {method: "POST", body: {}}).catch(err => toast(err.message));
+      await stopRequests({session: id}, "the session's model calls");
+      return draw();
+    }
+    if (e.target.closest("[data-resume]")) {
+      await api(`sessions/${encodeURIComponent(id)}/resume`, {method: "POST", body: {}}).catch(err => toast(err.message));
+      return draw();
+    }
+  });
+  draw();
+}
+
+const TAB_LOADERS = {history: openHistoryTab, "thoth-mcp": () => tmcpState || loadThothMcp(), routing: () => { if (!routingState) loadRouting(); if (!historyState) loadTokenHistory(); return ollamaModelState || loadOllamaModel(); }, agents: () => agentState || loadAgents(), mcp: () => mcpState || loadMcp(),
                      providers: () => usageCheckedAt && Date.now() - new Date(usageCheckedAt).getTime() < 300000 ? renderUsage(document.getElementById("usage")) : loadUsage()};
 function showTab(name) {
   const tabs = [...document.querySelectorAll("section.tab")].map(t => t.dataset.tab);

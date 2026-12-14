@@ -222,6 +222,61 @@ def install(app: FastAPI, settings: Settings, authenticate=None) -> None:
             except (RuntimeError, WebSocketDisconnect):
                 pass
 
+    # Request history lives in the router itself (it sees every request and
+    # holds the running ones), so these are answered here, not by the agent.
+    def requestlog(request: Request):
+        return request.app.state.router.requestlog
+
+    def require_csrf(request: Request) -> None:
+        if request.headers.get(CSRF_HEADER) != "1":
+            raise HTTPException(status_code=403, detail=f"missing {CSRF_HEADER} header")
+
+    @app.get("/hub/api/requests")
+    async def hub_requests(request: Request):
+        await require_identity(request)
+        q = request.query_params
+        try:
+            limit = int(q.get("limit", "100"))
+            before = int(q["before"]) if q.get("before") else None
+            since = float(q["since"]) if q.get("since") else None
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="limit, before and since are numbers") from exc
+        log_ = requestlog(request)
+        rows = await asyncio.to_thread(log_.list, limit=limit, before=before, client=q.get("client") or None,
+                                       session=q.get("session") or None, since=since)
+        return {"live": log_.live(), "rows": rows}
+
+    @app.get("/hub/api/requests/tools")
+    async def hub_tool_usage(request: Request):
+        await require_identity(request)
+        from .requestlog import TOOL_RANGES
+        group, range_name = request.query_params.get("group", "tool"), request.query_params.get("range", "7d")
+        if group not in ("tool", "server") or range_name not in TOOL_RANGES:
+            raise HTTPException(status_code=400, detail="group: tool|server; range: 24h|7d|30d")
+        return await asyncio.to_thread(requestlog(request).tool_usage, group, range_name)
+
+    @app.get("/hub/api/requests/{row_id}")
+    async def hub_request(row_id: int, request: Request):
+        await require_identity(request)
+        item = await asyncio.to_thread(requestlog(request).get, row_id)
+        if not item:
+            raise HTTPException(status_code=404, detail="no such request (older than 31 days?)")
+        return item
+
+    @app.post("/hub/api/requests/stop")
+    async def hub_request_stop(request: Request):
+        require_csrf(request)
+        who = await require_identity(request)
+        body = await request.json() if await request.body() else {}
+        row_id = body.get("id")
+        session, agent = body.get("session") or None, body.get("agent") or None
+        if row_id is None and not session:
+            raise HTTPException(status_code=400, detail="give id, or session (and optionally agent)")
+        stopped = requestlog(request).cancel(int(row_id) if row_id is not None else None, session, agent,
+                                             by=str(who.get("user", "")))
+        log.warning("hub: %s stopped requests %s", who.get("user", "?"), stopped)
+        return {"stopped": stopped}
+
     @app.api_route("/hub/api/{path:path}", methods=["GET", "POST"])
     async def hub_api(path: str, request: Request):
         # A custom header can't be sent cross-site without CORS, which the

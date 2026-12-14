@@ -36,8 +36,15 @@ claude_router_settings() {
       CLAUDE_CODE_AUTO_MODE_MODEL: "claude-sonnet-5-5",
       CLAUDE_CODE_MAX_CONTEXT_TOKENS: $window
     },
+    cleanupPeriodDays: 31,
     hooks: {
+      UserPromptSubmit: [{
+        hooks: [{type: "command", command: "~/.claude/hooks/hub-stop-guard.sh"}]
+      }],
       PreToolUse: [{
+        matcher: "*",
+        hooks: [{type: "command", command: "~/.claude/hooks/hub-stop-guard.sh"}]
+      }, {
         matcher: "Bash",
         hooks: [{type: "command", command: "~/.claude/hooks/pre-tool-use-guard.sh"}]
       }, {
@@ -81,7 +88,7 @@ comp_claude_code_configure() {
 
   run_step mkdir -p "$claude_dir/agents" "$claude_dir/hooks"
   local hook
-  for hook in pre-tool-use-guard untrusted-browser-guard coordinator-delegate-guard; do
+  for hook in pre-tool-use-guard untrusted-browser-guard coordinator-delegate-guard hub-stop-guard; do
     run_step cp "$THOTH_HOME/templates/claude/$hook.sh" "$claude_dir/hooks/"
     run_step chmod 755 "$claude_dir/hooks/$hook.sh"
   done

@@ -258,6 +258,38 @@ failed or were cut off", with their token counts.
   but the three newest tool results longer than 2000 characters with a short
   note, so old file reads stop filling the context.
 
+## Request history, tool usage and stopping work
+
+The Hub's History tab has four parts:
+
+- **Running now**: model calls in flight with the reply so far, each with a Stop button.
+- **Claude Code sessions**: read from the dev user's transcripts (`~/.claude/projects/`). Open one for its tree:
+  prompts, replies, tool calls and outputs, and each sub-agent nested where it was called, with when it was called,
+  when its result merged back, its models, tokens, tools and providers. Live sessions refresh every 3 seconds.
+- **Tool and MCP usage**: calls per tool or per MCP server (`mcp__<server>__<tool>`), with failures (known for Claude
+  Code), average result size, clients and last use.
+- **All requests**: every router request from any client, with the newest message, the reply (a few KB each) and the
+  tools it called.
+
+The router keeps its history in `/var/lib/thoth/router/requests.db`. Providers and tokens are matched to sessions and
+sub-agents through Claude Code's `x-claude-code-session-id` and `x-claude-code-agent-id` headers.
+
+Stopping:
+
+- **Stop** on a running call ends that model call. The client gets "Stopped from the Thoth Hub" (status 499, which
+  clients do not retry).
+- **Stop this sub-agent** ends its running call, and the `hub-stop-guard` hook refuses its next tool call and tells it
+  to report back.
+- **Stop the session's turn** ends every running call of the session, and the hook ends the turn.
+- A stop counts until the next prompt in that session. **Clear stop** lifts it sooner.
+- Flags live in `/var/lib/thoth/claude-stop`.
+
+Retention, hourly:
+
+- Router history text is compressed after 7 days and deleted after 31 days.
+- Claude Code transcripts untouched for 7 days are gzipped. The Hub still shows them, but `claude --resume` no longer
+  lists them. They are deleted after 31 days (`cleanupPeriodDays: 31`).
+
 ## Choosing the coordinator model
 
 `thoth ollama model` lists suggestions (smaller and larger than the default,

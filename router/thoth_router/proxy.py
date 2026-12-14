@@ -7,6 +7,7 @@ cooldown), 401/403 and 5xx, as long as nothing has been streamed yet."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
@@ -21,6 +22,7 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 from starlette.background import BackgroundTask
 
 from .ledger import Ledger
+from .requestlog import RequestLog, Running
 from .routing import (Alias, Cooldowns, RouteTable, Target, candidate_targets, contains_sensitive,
                       retry_after_seconds, should_escalate)
 
@@ -70,6 +72,40 @@ class RouteContext:
     alias: Alias
     escalated: bool
     started: float
+    running: Running | None = None
+
+
+STOPPED_MESSAGE = "Stopped from the Thoth Hub"
+# Not retried by Anthropic or OpenAI clients (they retry 408, 409, 429 and 5xx).
+STOPPED_STATUS = 499
+
+
+async def until_stopped(awaitable, stop: asyncio.Event | None):
+    """Awaits `awaitable` unless `stop` is set first; returns (result, stopped)."""
+    if stop is None:
+        return await awaitable, False
+    work = asyncio.ensure_future(awaitable)
+    waiter = asyncio.ensure_future(stop.wait())
+    try:
+        await asyncio.wait({work, waiter}, return_when=asyncio.FIRST_COMPLETED)
+    except asyncio.CancelledError:
+        work.cancel()
+        raise
+    finally:
+        waiter.cancel()
+    if work.done():
+        return work.result(), False
+    work.cancel()
+    return None, True
+
+
+def stopped_event(kind: str) -> bytes:
+    """The stream's last event after a stop, in the client's own format."""
+    if kind == "anthropic":
+        error = {"type": "error", "error": {"type": "invalid_request_error", "message": STOPPED_MESSAGE}}
+        return b"event: error\ndata: " + json.dumps(error).encode() + b"\n\n"
+    error = {"error": {"message": STOPPED_MESSAGE, "type": "thoth_router_stopped", "code": STOPPED_STATUS}}
+    return b"data: " + json.dumps(error).encode() + b"\n\ndata: [DONE]\n\n"
 
 
 # A local model that falls into a repetition loop would otherwise run until
@@ -150,13 +186,15 @@ def cap_output(kind: str, body: dict[str, Any], limit: int = OLLAMA_MAX_OUTPUT_T
 
 class Forwarder:
     def __init__(self, table: RouteTable, cooldowns: Cooldowns, ledger: Ledger,
-                 cliproxy_key: str, http: httpx.AsyncClient, on_auth_alert=None):
+                 cliproxy_key: str, http: httpx.AsyncClient, on_auth_alert=None,
+                 requestlog: RequestLog | None = None):
         self.table = table
         self.cooldowns = cooldowns
         self.ledger = ledger
         self.cliproxy_key = cliproxy_key
         self.http = http
         self.on_auth_alert = on_auth_alert
+        self.requestlog = requestlog
 
     def _upstream_headers(self, target: Target, incoming: dict[str, str]) -> dict[str, str]:
         headers = {k: v for k, v in incoming.items() if k.lower() in _PASS_HEADERS}
@@ -189,11 +227,16 @@ class Forwarder:
     async def forward(self, kind: str, body: dict[str, Any], headers: dict[str, str], client: str) -> Response:
         alias, escalated = self.pick_alias(kind, body)
         ctx = RouteContext(kind, client, alias, escalated, time.monotonic())
+        if self.requestlog is not None:
+            try:
+                ctx.running = self.requestlog.start(kind, client, body, headers)
+            except Exception:  # the history must never break a request
+                log.exception("request history write failed")
         sensitive = contains_sensitive(body)
         targets = candidate_targets(alias, self.cooldowns, sensitive)
         if not targets:
             reason = "all targets cooling down or excluded by the privacy filter" if alias.targets else "alias has no targets"
-            return self._error(kind, 503, f"thoth-router: no target for '{alias.name}': {reason}")
+            return self._fail(ctx, None, 503, f"thoth-router: no target for '{alias.name}': {reason}")
 
         last_status, last_detail = 503, "no target answered"
         for target in targets:
@@ -201,8 +244,27 @@ class Forwarder:
             if isinstance(response, Response):
                 return response
             last_status, last_detail = response
-        return self._error(kind, last_status if last_status >= 400 else 502,
-                           f"thoth-router: every target for '{alias.name}' failed (last: {last_detail})")
+            if last_status == STOPPED_STATUS:
+                return self._fail(ctx, target, STOPPED_STATUS, STOPPED_MESSAGE)
+        return self._fail(ctx, None, last_status if last_status >= 400 else 502,
+                          f"thoth-router: every target for '{alias.name}' failed (last: {last_detail})")
+
+    def _fail(self, ctx: RouteContext, target: Target | None, status: int, message: str) -> JSONResponse:
+        if ctx.running is not None:
+            ctx.running.reply.feed_json(json.dumps({"error": {"message": message}}).encode())
+        self._history(ctx, target, status, "stopped" if status == STOPPED_STATUS else "error", None, None)
+        return self._error(ctx.kind, status, message)
+
+    def _history(self, ctx: RouteContext, target: Target | None, status: int, outcome: str,
+                 input_tokens: int | None, output_tokens: int | None) -> None:
+        if ctx.running is None or self.requestlog is None:
+            return
+        try:
+            self.requestlog.finish(ctx.running, alias=ctx.alias.name, provider=target.provider if target else "",
+                                   model=target.model if target else "", status=status, outcome=outcome,
+                                   input_tokens=input_tokens, output_tokens=output_tokens, escalated=ctx.escalated)
+        except Exception:
+            log.exception("request history write failed")
 
     async def _try_target(self, ctx: RouteContext, target: Target, body: dict[str, Any],
                           headers: dict[str, str]) -> Response | tuple[int, str]:
@@ -217,8 +279,14 @@ class Forwarder:
             payload = cap_output(ctx.kind, payload, max(MIN_REPLY_TOKENS, local_reply_room(payload)))
         request = self.http.build_request("POST", base.rstrip("/") + PATHS[ctx.kind],
                                           json=payload, headers=self._upstream_headers(target, headers))
+        stop = ctx.running.cancelled if ctx.running else None
+        if ctx.running is not None:
+            ctx.running.target = f"{target.provider}/{target.model}"
         try:
-            upstream = await self.http.send(request, stream=True)
+            upstream, stopped = await until_stopped(self.http.send(request, stream=True), stop)
+            if stopped:
+                self._record(ctx, target, STOPPED_STATUS, "stopped", None, None)
+                return STOPPED_STATUS, STOPPED_MESSAGE
         except httpx.HTTPError as exc:
             self._record(ctx, target, 0, f"connect: {type(exc).__name__}", None, None)
             return 502, f"{target.provider}: {type(exc).__name__}"
@@ -240,29 +308,52 @@ class Forwarder:
             self.ledger.auth_ok(target.provider)
         streaming = bool(body.get("stream"))
         if not streaming:
-            content = await upstream.aread()
+            content, stopped = await until_stopped(upstream.aread(), stop)
             await upstream.aclose()
+            if stopped:
+                self._record(ctx, target, STOPPED_STATUS, "stopped", None, None)
+                return STOPPED_STATUS, STOPPED_MESSAGE
             text = content[-4096:].decode("utf-8", "replace")
             input_tokens, output_tokens = _usage_from_text(text)
-            self._record(ctx, target, status, outcome_from_text(status, text), input_tokens, output_tokens)
+            outcome = outcome_from_text(status, text)
+            self._record(ctx, target, status, outcome, input_tokens, output_tokens)
+            if ctx.running is not None:
+                ctx.running.reply.feed_json(content)
+            self._history(ctx, target, status, outcome, input_tokens, output_tokens)
             return Response(content, status_code=status,
                             media_type=upstream.headers.get("content-type", "application/json"),
                             headers=self._route_headers(target, ctx))
 
         tail = bytearray()
+        collector = ctx.running.reply if ctx.running else None
+        stopped_midway = False
 
         async def relay() -> AsyncIterator[bytes]:
+            nonlocal stopped_midway
             # Decoded bytes: CLIProxyAPI gzips streams, and the content-encoding
             # header is not passed on, so raw bytes would reach clients as garbage.
-            async for chunk in upstream.aiter_bytes():
+            chunks = upstream.aiter_bytes().__aiter__()
+            while True:
+                try:
+                    chunk, stopped = await until_stopped(chunks.__anext__(), stop)
+                except StopAsyncIteration:
+                    return
+                if stopped:
+                    stopped_midway = True
+                    yield stopped_event(ctx.kind)
+                    return
                 tail.extend(chunk)
                 del tail[:-4096]
+                if collector is not None:
+                    collector.feed(chunk)
                 yield chunk
 
         def finish() -> None:
             text = tail.decode("utf-8", "replace")
             input_tokens, output_tokens = _usage_from_text(text)
-            self._record(ctx, target, status, outcome_from_text(status, text), input_tokens, output_tokens)
+            outcome = "stopped" if stopped_midway else outcome_from_text(status, text)
+            self._record(ctx, target, status, outcome, input_tokens, output_tokens)
+            self._history(ctx, target, status, outcome, input_tokens, output_tokens)
 
         async def close_and_finish() -> None:
             await upstream.aclose()
@@ -276,6 +367,11 @@ class Forwarder:
     @staticmethod
     def _route_headers(target: Target, ctx: RouteContext) -> dict[str, str]:
         headers = {"x-thoth-alias": ctx.alias.name, "x-thoth-target": f"{target.provider}/{target.model}"}
+        if ctx.running is not None:
+            # Clients that record the request id (Claude Code's transcripts do)
+            # can then be matched to the Hub's request history.
+            headers["request-id"] = f"thoth-{ctx.running.id}"
+            headers["x-thoth-request"] = str(ctx.running.id)
         if ctx.escalated:
             headers["x-thoth-escalated"] = "1"
         return headers

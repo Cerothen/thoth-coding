@@ -20,6 +20,7 @@ from . import hubapi
 from .config import Settings, load_keys
 from .ledger import Ledger
 from .proxy import Forwarder, estimate_tokens
+from .requestlog import RequestLog
 from .routing import Cooldowns, RouteTable
 
 log = logging.getLogger("thoth.router")
@@ -32,6 +33,7 @@ class RouterState:
         self.settings = settings
         self.cooldowns = Cooldowns()
         self.ledger = Ledger(settings.ledger_file)
+        self.requestlog = RequestLog(settings.requests_file)
         self.http = httpx.AsyncClient(timeout=httpx.Timeout(connect=5, read=600, write=60, pool=10))
         self.table: RouteTable
         self.keys: dict[str, str]
@@ -43,7 +45,7 @@ class RouterState:
         self.table = RouteTable.load(s.routes_file, s.ollama_url, s.cliproxy_url)
         self.keys = load_keys(s.keys_file)
         self.forwarder = Forwarder(self.table, self.cooldowns, self.ledger, s.cliproxy_key, self.http,
-                                   on_auth_alert=self.flag_auth_alert)
+                                   on_auth_alert=self.flag_auth_alert, requestlog=self.requestlog)
         log.info("loaded %d aliases and %d client keys", len(self.table.aliases), len(self.keys))
 
     def flag_auth_alert(self, provider: str, status: int) -> None:

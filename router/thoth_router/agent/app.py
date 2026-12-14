@@ -14,6 +14,7 @@ import logging
 import os
 import re
 import shlex
+from contextlib import asynccontextmanager
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -24,7 +25,7 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 from .. import hubconfig
 from ..admin.paths import Paths, read_env_file
 from ..admin.store import load_catalog, load_providers
-from . import chat, debug, mcp, pty, services, subagents, thoth_mcp
+from . import chat, debug, mcp, pty, services, sessions as claude_sessions, subagents, thoth_mcp
 from .auth import LoginLimiter, Sessions, check_password
 
 log = logging.getLogger("thoth.hub")
@@ -84,7 +85,23 @@ def create_app(paths: Paths | None = None, password_check=check_password) -> Fas
     sessions = Sessions()
     limiter = LoginLimiter()
     jobs: dict[str, pty.Job] = {}
-    app = FastAPI(title="thoth-hub-agent", docs_url=None, redoc_url=None, openapi_url=None)
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        # Claude Code transcripts: gzip after 7 days, delete after 31 (hourly).
+        async def tidy_hourly():
+            while True:
+                try:
+                    counts = await run_in_threadpool(claude_sessions.housekeeping, paths)
+                    if any(counts.values()):
+                        log.info("session transcripts: %s", counts)
+                except Exception:
+                    log.exception("session transcript housekeeping failed")
+                await asyncio.sleep(3600)
+        task = asyncio.create_task(tidy_hourly())
+        yield
+        task.cancel()
+
+    app = FastAPI(title="thoth-hub-agent", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
 
     def config() -> dict[str, Any]:
         return hubconfig.load(hub_file)
@@ -648,6 +665,40 @@ def create_app(paths: Paths | None = None, password_check=check_password) -> Fas
             chat.stream(paths, model, system + [m for m in messages if m["role"] != "system"],
                         url=chat.ROUTER_CHAT_URL, key=chat.router_admin_key(paths)),
             media_type="text/event-stream", headers={"cache-control": "no-store", "x-accel-buffering": "no"})
+
+    # ---------- Claude Code sessions (request history tree) ----------
+
+    def session_call(fn, *args):
+        try:
+            return fn(paths, *args)
+        except claude_sessions.SessionError as exc:
+            raise HTTPException(status_code=exc.status, detail=exc.message) from exc
+        except mcp.McpError as exc:
+            raise HTTPException(status_code=exc.status, detail=exc.message) from exc
+
+    @app.get("/sessions")
+    async def sessions_list(request: Request):
+        whoami(request)
+        return {"sessions": await run_in_threadpool(session_call, claude_sessions.list_sessions)}
+
+    @app.get("/sessions/{session}")
+    async def session_tree(session: str, request: Request):
+        whoami(request)
+        return await run_in_threadpool(session_call, claude_sessions.tree, session)
+
+    @app.post("/sessions/{session}/{action}")
+    async def session_stop(session: str, action: str, request: Request):
+        user = whoami(request)
+        body = await request.json() if await request.body() else {}
+        agent = body.get("agent") or None
+        if action == "stop":
+            await run_in_threadpool(session_call, claude_sessions.request_stop, session, agent)
+        elif action == "resume":
+            await run_in_threadpool(session_call, claude_sessions.clear_stop, session, agent)
+        else:
+            raise HTTPException(status_code=404, detail="action must be stop or resume")
+        audit(user, request, f"{action} Claude Code session {session}" + (f" sub-agent {agent}" if agent else ""))
+        return {"ok": True}
 
     # ---------- Debug button ----------
 
