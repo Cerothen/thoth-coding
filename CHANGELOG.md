@@ -6,6 +6,14 @@ All user-facing changes are recorded here. Releases use `YY.MM.DDHHmm` (UTC) ver
 
 ### NEW
 
+### IMPROVED
+
+### FIXED
+
+## [26.12.140249]
+
+### NEW
+
 - Debug report time range: pick the last 15 minutes, hour, 6 hours, 24 hours, 7 days or since the last clear. The default is the last 15 minutes or since the last clear, whichever is shorter; the log download uses the same range.
 
 ### IMPROVED
