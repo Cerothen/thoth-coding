@@ -37,6 +37,9 @@ claude_router_settings() {
       PreToolUse: [{
         matcher: "Bash",
         hooks: [{type: "command", command: "~/.claude/hooks/pre-tool-use-guard.sh"}]
+      }, {
+        matcher: "mcp__.*__browser_(navigate|tabs)",
+        hooks: [{type: "command", command: "~/.claude/hooks/untrusted-browser-guard.sh"}]
       }]
     }
   }'
@@ -71,8 +74,8 @@ comp_claude_code_configure() {
   settings="$claude_dir/settings.json"
 
   run_step mkdir -p "$claude_dir/agents" "$claude_dir/hooks"
-  run_step cp "$THOTH_HOME/templates/claude/pre-tool-use-guard.sh" "$claude_dir/hooks/"
-  run_step chmod 755 "$claude_dir/hooks/pre-tool-use-guard.sh"
+  run_step cp "$THOTH_HOME/templates/claude/pre-tool-use-guard.sh" "$THOTH_HOME/templates/claude/untrusted-browser-guard.sh" "$claude_dir/hooks/"
+  run_step chmod 755 "$claude_dir/hooks/pre-tool-use-guard.sh" "$claude_dir/hooks/untrusted-browser-guard.sh"
   claude_sync_agents "$claude_dir/agents"
   # Keep a CLAUDE.md the user already edited.
   [[ -f "$claude_dir/CLAUDE.md" ]] || run_step cp "$THOTH_HOME/templates/claude/CLAUDE.md" "$claude_dir/CLAUDE.md"
@@ -153,18 +156,22 @@ claude_install_mcp_baseline() {
   claude_migrate_mcp_args
 }
 
-# Tools of a browser that accepts untrusted certificates that can open a site.
-# Ask rules prompt in every permission mode (auto and bypass too), so Claude
-# Code always asks before such a browser goes anywhere. Keep in sync with
-# UNTRUSTED_ASK_TOOLS in router/thoth_router/agent/mcp.py.
+# A browser that accepts untrusted certificates can open any site, so Claude
+# Code asks before it does. Navigations go through the untrusted-browser-guard
+# hook (asks for hostnames, allows IP addresses); these ask rules cover the
+# tools that run page JavaScript, which can go anywhere. Ask rules prompt in
+# every permission mode. Keep in sync with UNTRUSTED_ASK_TOOLS in
+# router/thoth_router/agent/mcp.py.
 claude_ask_before_untrusted() {
-  local name="$1" settings rules
+  local name="$1" settings rules dropped
   settings="$(user_home "$DEV_USER")/.claude/settings.json"
   is_dry_run && return 0
   [[ -f "$settings" ]] || return 0
-  rules="$(jq -n --arg n "$name" '["browser_navigate", "browser_tabs", "browser_evaluate", "browser_run_code"] | map("mcp__\($n)__\(.)")')"
-  write_if_changed "$settings" "$(jq --argjson rules "$rules" \
-    '.permissions.ask = (((.permissions.ask // []) + $rules) | unique)' "$settings")" 600 || true
+  rules="$(jq -n --arg n "$name" '["browser_evaluate", "browser_run_code"] | map("mcp__\($n)__\(.)")')"
+  # 26.12.140044 asked for every navigation; the hook decides those now.
+  dropped="$(jq -n --arg n "$name" '["browser_navigate", "browser_tabs"] | map("mcp__\($n)__\(.)")')"
+  write_if_changed "$settings" "$(jq --argjson rules "$rules" --argjson dropped "$dropped" \
+    '.permissions.ask = (((.permissions.ask // []) - $dropped + $rules) | unique)' "$settings")" 600 || true
 }
 
 # Serena renamed its 'ide-assistant' context to 'claude-code' and warns on

@@ -944,3 +944,28 @@ def test_playwright_untrusted_certs_option_makes_claude_code_ask(thoth_dirs, tmp
     settings = json.loads((claude_dir / "settings.json").read_text())
     assert settings["model"] == "m"
     assert sorted(settings["permissions"]["ask"]) == sorted(["Bash(git push *)", *mcp.untrusted_ask_rules("pw-lab")])
+
+
+def test_untrusted_browser_guard_asks_for_hostnames_and_allows_ip_addresses(tmp_path):
+    import subprocess
+    from pathlib import Path
+    hook = Path(__file__).resolve().parents[2] / "templates" / "claude" / "untrusted-browser-guard.sh"
+    (tmp_path / ".claude.json").write_text(json.dumps({"mcpServers": {
+        "playwright": {"command": "npx", "args": ["@playwright/mcp"]},
+        "playwright-insecure": {"command": "npx", "args": ["@playwright/mcp", "--ignore-https-errors"]},
+    }}))
+
+    def decision(tool, url=None):
+        payload = {"tool_name": tool, "tool_input": {"url": url} if url else {"action": "list"}}
+        result = subprocess.run(["bash", str(hook)], input=json.dumps(payload), capture_output=True, text=True,
+                                env={"HOME": str(tmp_path), "PATH": os.environ["PATH"]}, check=True)
+        return json.loads(result.stdout)["hookSpecificOutput"]["permissionDecision"] if result.stdout.strip() else None
+
+    insecure = "mcp__playwright-insecure__browser_navigate"
+    assert decision(insecure, "https://10.20.20.1:8443/login") == "allow"
+    assert decision(insecure, "https://admin:pw@192.168.1.1/") == "allow"
+    assert decision(insecure, "https://[fd00::1]:8443/") == "allow"
+    assert decision(insecure, "https://router.lan:8443/") == "ask"
+    assert decision(insecure, "https://10.20.20.1.evil.example/") == "ask"
+    assert decision("mcp__playwright-insecure__browser_tabs") is None  # no URL, no site opened
+    assert decision("mcp__playwright__browser_navigate", "https://example.com") is None  # checks certificates

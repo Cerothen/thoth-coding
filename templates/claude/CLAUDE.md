@@ -28,7 +28,7 @@ If the same command fails twice with the same error, stop, summarise the cause i
 
 ## Browsers
 The `playwright` MCP server checks HTTPS certificates. For a site with a self-signed or private-CA certificate
-(`ERR_CERT_AUTHORITY_INVALID`), use the `playwright-insecure` server instead; Claude Code asks the user before it opens each site.
+(`ERR_CERT_AUTHORITY_INVALID`), use the `playwright-insecure` server instead; Claude Code asks the user before it opens a site by hostname (IP addresses open without asking).
 
 ## Git
 Work on `dev` (or a branch off it). Never push to `main`. Never commit secrets.

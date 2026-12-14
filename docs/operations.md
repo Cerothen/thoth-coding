@@ -73,12 +73,14 @@ Hub's "Watch the browser" button relays it (view-only by default).
 
 Untrusted certificates: `playwright` keeps certificate checks on. A second
 server, `playwright-insecure`, accepts self-signed and private-CA certificates
-(`--ignore-https-errors`) with its own fresh profile each session. Ask rules in
-`~/.claude/settings.json` (`permissions.ask`: its `browser_navigate`,
-`browser_tabs`, `browser_evaluate`, `browser_run_code`) make Claude Code ask
-before it opens a site, in every permission mode. Clicking a link on a page
-you already approved does not ask again. It is not shared with Open WebUI,
-which cannot ask. The Playwright preset's "Accept untrusted certificates"
+(`--ignore-https-errors`) with its own fresh profile each session. The
+`untrusted-browser-guard.sh` hook makes Claude Code ask before such a browser
+opens a site by hostname; a site given by IP address (lab gear, self-signed by
+nature) opens without asking. Ask rules (`permissions.ask` in
+`~/.claude/settings.json`) also cover its `browser_evaluate` and
+`browser_run_code`, which run page JavaScript. Clicking a link on a page does
+not ask. It is not shared with Open WebUI, which cannot ask. The Playwright
+preset's "Accept untrusted certificates"
 option adds the same rules for an extra instance.
 
 Root terminal (xterm.js) in the Hub: off by default, `thoth hub terminal on`.

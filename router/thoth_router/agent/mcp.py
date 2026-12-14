@@ -367,9 +367,11 @@ def _private_file(user: str, content: str, suffix: str = ".json") -> Path:
     return pending
 
 
-# Tools of a browser that accepts untrusted certificates that can open a site;
-# Claude Code asks before each call (same list as components/claude-code.sh).
-UNTRUSTED_ASK_TOOLS = ("browser_navigate", "browser_tabs", "browser_evaluate", "browser_run_code")
+# Tools of a browser that accepts untrusted certificates that run page JavaScript
+# (which can go anywhere): Claude Code asks before each call. Navigations go
+# through the untrusted-browser-guard hook instead, which allows IP addresses
+# (same list as components/claude-code.sh).
+UNTRUSTED_ASK_TOOLS = ("browser_evaluate", "browser_run_code")
 IGNORE_CERTS_FLAG = "--ignore-https-errors"
 
 
@@ -387,7 +389,7 @@ def _ask_rules_step(name: str) -> str:
     return ('s="$HOME/.claude/settings.json"; mkdir -p "$HOME/.claude"; [ -f "$s" ] || echo "{}" > "$s"; '
             f'jq --argjson r {rules} \'.permissions.ask = (((.permissions.ask // []) + $r) | unique)\' "$s" > "$s.tmp" '
             '&& chmod 600 "$s.tmp" && mv -f "$s.tmp" "$s"; '
-            f'echo "{name} accepts untrusted certificates: Claude Code will ask before it opens a site."')
+            f'echo "{name} accepts untrusted certificates: Claude Code asks before it opens a site by hostname."')
 
 
 def add_job(paths: Paths, name: str, config: dict[str, Any], install: str = "",
