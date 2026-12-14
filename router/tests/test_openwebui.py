@@ -104,3 +104,15 @@ def test_sync_before_open_webui_started(thoth_dirs, monkeypatch):
 def test_cliproxy_management_is_remote_behind_caddy(thoth_dirs):
     assert build_cliproxy_config(thoth_dirs, [], {}, {}, behind_caddy=True)["management"]["allow-remote"] is True
     assert build_cliproxy_config(thoth_dirs, [], {}, {})["management"]["allow-remote"] is False
+
+
+def test_playwright_is_bridged_through_the_screenshot_relay():
+    config, _, _ = openwebui.plan({
+        "playwright": {"type": "stdio", "command": "npx", "args": ["-y", "@playwright/mcp@0.0.87", "--headless"]},
+        "memory": {"type": "stdio", "command": "npx", "args": ["-y", "m"]},
+    }, ["/py", "/relay.py"])
+    pw = config["mcpServers"]["playwright"]
+    assert pw["command"] == "/py" and pw["args"] == ["/relay.py", "npx", "-y", "@playwright/mcp@0.0.87", "--headless"]
+    assert config["mcpServers"]["memory"]["command"] == "npx"
+    unwrapped, _, _ = openwebui.plan({"playwright": {"type": "stdio", "command": "npx", "args": ["@playwright/mcp"]}})
+    assert unwrapped["mcpServers"]["playwright"]["command"] == "npx"

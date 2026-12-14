@@ -159,6 +159,12 @@ MCP tab) is the one source of truth:
   Turn tools on per chat (the + menu), or per model in Workspace, Models.
 - The Hub's MCP tab shows how each server reaches Open WebUI.
 
+Screenshots in Open WebUI: Playwright returns a screenshot's image only when
+the model gives no file name, and models usually give one. For Open WebUI,
+mcpo runs Playwright through `templates/mcpo/inline_screenshots.py`, which
+drops that parameter so the image comes back and shows in the chat. Claude
+Code's own Playwright is unchanged.
+
 ## Gemini Web cookies
 
 - Gemini-FastAPI renews the short-lived `__Secure-1PSIDTS` itself every 10 minutes

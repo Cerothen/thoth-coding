@@ -143,8 +143,20 @@ def write_connections(db: Path, desired: list[dict[str, Any]]) -> tuple[bool, bo
 
 # ---------- planning ----------
 
-def plan(servers: dict[str, Any]) -> tuple[dict[str, Any], list[tuple[str, dict[str, Any]]], dict[str, str]]:
-    """Splits Claude Code's servers into (mcpo config, native HTTP servers, how each one is shared)."""
+# Playwright returns a screenshot's image only when no file name is given; this
+# relay (run with mcpo's Python) drops the file name so Open WebUI gets the image.
+MCPO_PYTHON = "/opt/thoth/mcpo/current/venv/bin/python"
+SCREENSHOT_RELAY = "/opt/thoth/app/current/templates/mcpo/inline_screenshots.py"
+
+
+def _is_playwright(entry: dict[str, Any]) -> bool:
+    return any("@playwright/mcp" in str(a) for a in [entry.get("command", ""), *entry.get("args", [])])
+
+
+def plan(servers: dict[str, Any], screenshot_relay: list[str] | None = None
+         ) -> tuple[dict[str, Any], list[tuple[str, dict[str, Any]]], dict[str, str]]:
+    """Splits Claude Code's servers into (mcpo config, native HTTP servers, how each one is shared).
+    screenshot_relay: argv prefix that wraps Playwright servers (see inline_screenshots.py)."""
     bridged: dict[str, Any] = {}
     native: list[tuple[str, dict[str, Any]]] = []
     via: dict[str, str] = {}
@@ -166,6 +178,9 @@ def plan(servers: dict[str, Any]) -> tuple[dict[str, Any], list[tuple[str, dict[
                 entry["env"] = dict(server["env"])
             if server.get("cwd"):
                 entry["cwd"] = server["cwd"]
+            if screenshot_relay and _is_playwright(entry):
+                entry["args"] = [*screenshot_relay[1:], entry["command"], *entry["args"]]
+                entry["command"] = screenshot_relay[0]
             bridged[name] = entry
             via[name] = "bridge (mcpo)"
         elif kind == "http" and server.get("url"):
@@ -245,7 +260,8 @@ def status_file(paths: Paths) -> Path:
 def sync(paths: Paths, restart_bridge: bool = False) -> dict[str, Any]:
     user = _dev_user(paths)
     secrets = read_env_file(paths.secrets_file)
-    bridge_config, native, via = plan(_claude_servers(user))
+    relay = [MCPO_PYTHON, SCREENSHOT_RELAY] if Path(MCPO_PYTHON).exists() and Path(SCREENSHOT_RELAY).exists() else None
+    bridge_config, native, via = plan(_claude_servers(user), relay)
     bridged = sorted(bridge_config["mcpServers"])
     report: dict[str, Any] = {"at": time.time(), "servers": via, "notes": []}
 
