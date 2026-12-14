@@ -6,6 +6,14 @@ All user-facing changes are recorded here. Releases use `YY.MM.DDHHmm` (UTC) ver
 
 ### NEW
 
+### IMPROVED
+
+### FIXED
+
+## [26.12.141251]
+
+### NEW
+
 - Failover order per alias: Hub (Routing and usage, Failover order) or `thoth routing order|reset|show`. Provider tier and weight are editable in the Hub too.
 - Token history in the Hub: requests and tokens per provider, per sub-agent, per model or per alias, over 24 hours, 7 days or 30 days, with a trend line.
 - The router trims old tool output (all but the newest three long results) once a coordinator prompt passes half its context, so big file reads stop filling it.
