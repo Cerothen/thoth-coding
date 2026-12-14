@@ -5,6 +5,14 @@ All user-facing changes are recorded here. Releases use `YY.MM.DDHHmm` (UTC) ver
 ## [Unreleased]
 
 ### NEW
+
+### IMPROVED
+
+### FIXED
+
+## [26.12.141346]
+
+### NEW
 - Hub "Check for updates" and "Update now" buttons (Updates and alerts tab). The update runs as its own systemd unit, so restarting the router and the Hub does not cut it off, and the window shows its log through the restarts.
 
 ### IMPROVED
