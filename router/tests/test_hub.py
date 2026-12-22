@@ -300,6 +300,43 @@ def test_provider_rows_and_toggle_jobs(hub):
     hub.post(f"/hub/api/jobs/{job['id']}/cancel", headers=CSRF)
 
 
+def run_job(hub, body):
+    job = hub.post("/hub/api/jobs", headers=CSRF, json=body)
+    assert job.status_code == 200, job.text
+    for _ in range(100):
+        snap = hub.get(f"/hub/api/jobs/{job.json()['id']}").json()
+        if not snap["running"]:
+            return snap
+        time.sleep(0.05)
+    raise AssertionError("the job did not finish")
+
+
+def test_bulk_job_runs_every_row_and_checks_them_first(hub, tmp_path, monkeypatch):
+    sign_in(hub)
+    hub.paths.providers_file.write_text(yaml.safe_dump({"providers": [
+        {"name": n, "type": "claude", "plan": "max", "tier": 1} for n in ("one", "two")]}))
+    cli = tmp_path / "bulk-thoth"
+    cli.write_text('#!/bin/sh\necho "ran $*"\n[ "$3" != "one" ]\n')
+    cli.chmod(0o755)
+    monkeypatch.setenv("THOTH_CLI", str(cli))
+
+    snap = run_job(hub, {"action": "bulk", "items": [
+        {"action": "provider-set", "name": "one", "tier": 2, "privacy_ok": False},
+        {"action": "disable", "name": "two"},
+        {"action": "alias-set", "alias": "opus", "local_fallback": True}]})
+    assert "ran provider set one --tier=2 --no-privacy-ok" in snap["output"]
+    assert "ran provider disable two" in snap["output"]  # goes on after the failure of "one"
+    # Only what was given is passed on, so the alias keeps its models and purpose.
+    assert "ran alias set opus --local-fallback\n" in snap["output"]
+    assert "3 changes, 1 failed" in snap["output"] and snap["exit_code"] == 1
+
+    for items in ([], [{"action": "disable", "name": "one"}, {"action": "disable", "name": "nobody"}],
+                  [{"action": "bulk", "items": []}], [{"action": "reauth", "name": "one"}],
+                  [{"action": "provider-set", "name": "one"}], [{"action": "provider-set", "name": "one", "tier": 9}],
+                  [{"action": "provider-set", "name": "one", "plan": "; rm -rf /"}]):
+        assert hub.post("/hub/api/jobs", headers=CSRF, json={"action": "bulk", "items": items}).status_code in (400, 404), items
+
+
 def test_expose_job_only_for_services_with_ports(hub):
     sign_in(hub)
     cards = json.loads((hub.paths.hub_dir / "services.json").read_text())

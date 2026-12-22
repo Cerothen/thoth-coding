@@ -21,10 +21,7 @@
   .pill { padding:6px 12px; border-radius:999px; background:var(--panel); border:1px solid var(--line); font-weight:600; }
   .grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(330px, 1fr)); gap:14px; }
   .card { position:relative; background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:14px 16px; }
-  .card h3 { margin:0 0 2px; font-size:15px; display:flex; align-items:center; gap:8px; padding-right:30px; }
-  .info { position:absolute; top:10px; right:10px; width:24px; height:24px; border-radius:50%; border:1px solid var(--line);
-          background:transparent; color:var(--muted); font:600 13px Georgia, serif; font-style:italic; cursor:pointer; padding:0; }
-  .info:hover { color:var(--accent); border-color:var(--accent); }
+  .card h3 { margin:0 0 2px; font-size:15px; display:flex; align-items:center; gap:8px; }
   .muted { color:var(--muted); }
   ol.order li { margin:4px 0; }
   #ollama-model { margin-bottom:26px; }
@@ -77,6 +74,38 @@
   button.danger:hover { border-color:var(--bad); color:var(--bad); }
   button:disabled { opacity:.5; cursor:default; }
   .actions { display:flex; gap:6px; flex-wrap:wrap; margin-top:12px; }
+  /* Lists: plain rows with one or two buttons and a More menu; editing happens in popups. */
+  table.list td { vertical-align:middle; }
+  table.list .pick, .card .pick { width:16px; height:16px; margin:0; accent-color:var(--accent); cursor:pointer; vertical-align:middle; }
+  table.list th.pick-cell, table.list td.pick-cell { width:34px; padding-right:0; }
+  table.list tr.picked td { background:rgba(122,162,247,.10); }
+  .row-actions { display:flex; gap:6px; justify-content:flex-end; white-space:nowrap; }
+  .tag { display:inline-block; padding:0 7px; border-radius:9px; font-size:11px; border:1px solid var(--line); color:var(--muted); }
+  .bulkbar { display:flex; gap:8px; align-items:center; flex-wrap:wrap; padding:8px 12px; margin:0 0 8px; position:sticky; top:46px; z-index:4;
+             background:var(--panel); border:1px solid var(--accent); border-radius:10px; }
+  .bulkbar[hidden] { display:none; }
+  .bulkbar b { margin-right:6px; }
+  .menu { position:fixed; z-index:15; min-width:170px; max-width:calc(100vw - 16px); padding:5px; background:var(--panel); border:1px solid var(--line); border-radius:10px;
+          box-shadow:0 8px 28px rgba(0,0,0,.35); display:flex; flex-direction:column; }
+  .menu button { border:0; background:none; color:var(--text); text-align:left; padding:8px 11px; border-radius:7px; font:13px system-ui, sans-serif; cursor:pointer; }
+  .menu button:hover, .menu button:focus-visible { background:rgba(127,127,127,.15); outline:none; }
+  .menu button.danger { color:var(--bad); }
+  .form .fields { display:grid; grid-template-columns:repeat(auto-fit, minmax(170px, 1fr)); gap:0 14px; }
+  .form textarea { width:100%; padding:7px 9px; border-radius:7px; border:1px solid var(--line); background:var(--bg); color:var(--text); font:12.5px/1.45 ui-monospace, monospace; }
+  .form details { margin-top:14px; border-top:1px solid var(--line); padding-top:10px; }
+  .form summary { cursor:pointer; font-weight:600; }
+  @media (max-width: 760px) {
+    header, main { padding-left:14px; padding-right:14px; }
+    /* Each row becomes a block: the checkbox and the name, the details under them, then the buttons. */
+    table.list thead { display:none; }
+    table.list, table.list tbody { display:block; }
+    table.list tr:not(.paged-out) { display:block; position:relative; padding:10px 12px 10px 40px; border-bottom:1px solid var(--line); }
+    table.list tr:last-child { border-bottom:0; }
+    table.list td { display:block; padding:2px 0; border:0; overflow-wrap:anywhere; }
+    table.list tr.picked td { background:none; }
+    table.list td.pick-cell { position:absolute; left:12px; top:11px; width:auto; }
+    .row-actions { justify-content:flex-start; margin-top:6px; }
+  }
   /* Popups */
   .backdrop { position:fixed; inset:0; background:rgba(0,0,0,.55); display:flex; align-items:flex-start; justify-content:center; padding:5vh 12px; z-index:10; overflow:auto; }
   .modal { width:min(920px, 100%); background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:18px 20px; }
@@ -180,7 +209,7 @@
     <button class="btn" data-refresh-models title="Ask every provider which models it serves now, and move aliases and sub-agents to newer versions">Refresh models</button></h2>
   <div class="strip" id="cred-counts"></div>
   <p class="muted" id="cred-checked"></p>
-  <table><thead><tr><th>Provider</th><th>Type</th><th>Tier</th><th>Expires / age</th><th>Last OK test</th><th>Last error</th><th>Actions</th></tr></thead>
+  <table class="list"><thead><tr><th class="pick-cell"></th><th>Provider</th><th>Status</th><th>Priority</th><th></th></tr></thead>
   <tbody id="creds"></tbody></table>
   <h3 style="margin-top:22px">Usage <button class="btn" id="usage-refresh">Refresh</button></h3>
   <p class="muted">Read from this machine only: subscription limits come from the headers of your own recent requests,
@@ -195,26 +224,22 @@
 
   <h2>Aliases <button class="btn primary" id="alias-add">Add alias</button></h2>
   <p class="muted">Clients ask for an alias; the router tries its targets top to bottom and the first answer wins.
-    Edit an alias to change its models and their failover order.</p>
-  <table><thead><tr><th>Alias</th><th>Target chain (first answer wins)</th><th>Purpose</th><th></th></tr></thead>
+    Aliases without their own order try providers by tier (1 first), then weight (higher first): set those by editing a provider.</p>
+  <table class="list"><thead><tr><th class="pick-cell"></th><th>Alias</th><th>Target chain (first answer wins)</th><th></th></tr></thead>
   <tbody id="aliases"></tbody></table>
-
-  <h2>Provider priority</h2>
-  <p class="muted">Aliases without their own order try providers by tier (1 first), then weight (higher first).</p>
-  <div class="grid" id="routing-edit"><p class="muted">loading…</p></div>
-
   </section>
   <section class="tab" data-tab="agents">
   <h2>Sub-agents (Claude Code) <button class="btn primary" id="agent-add">Add sub-agent</button>
     <button class="btn" data-refresh-models title="Ask every provider which models it serves now, and move aliases and sub-agents to newer versions">Refresh models</button></h2>
   <p class="muted">The coordinator hands work to these. Each one's model is a router alias, so it follows your providers.</p>
-  <table><thead><tr><th>Agent</th><th>Model</th><th>Tools</th><th>State</th><th>Actions</th></tr></thead>
+  <table class="list"><thead><tr><th class="pick-cell"></th><th>Agent</th><th>Model</th><th>Tool access</th><th></th></tr></thead>
   <tbody id="agents"><tr><td colspan="5" class="muted">loading…</td></tr></tbody></table>
-  <h2>Tool access (Claude Code)</h2>
-  <p class="muted">What the coordinator, any other model and each sub-agent may do. Changes apply to the next tool call,
-    in running sessions too. <b>inherit</b> follows the sub-agent's model, then Everyone. This guides models; it is not
-    a sandbox: a program started from bash can still write files.</p>
-  <div id="access"><p class="muted">loading…</p></div>
+  <h2>Tool access by model <button class="btn" id="access-add">Add a model</button>
+    <button class="btn" id="access-reset">Reset all to defaults</button></h2>
+  <p class="muted">What Claude Code may do on each model. A sub-agent's own access wins over its model's, which wins over Everyone's.
+    Changes apply to the next tool call, in running sessions too. This guides models; it is not a sandbox.</p>
+  <table class="list"><thead><tr><th class="pick-cell"></th><th>Who</th><th>Tool access</th><th></th></tr></thead>
+  <tbody id="access"><tr><td colspan="4" class="muted">loading…</td></tr></tbody></table>
   </section>
   <section class="tab" data-tab="mcp">
   <h2>MCP servers (Claude Code)
@@ -222,16 +247,18 @@
     <button class="btn primary" id="mcp-add">Add MCP server</button>
     <button class="btn" id="browser-view" hidden>Watch the browser</button></h2>
   <p class="muted" id="mcp-note">Started by each Claude Code session for itself; health is Claude Code's own check.</p>
-  <table><thead><tr><th>Server</th><th>Type</th><th>Status</th><th>Runs</th><th>Actions</th></tr></thead>
-  <tbody id="mcp"><tr><td colspan="5" class="muted">loading…</td></tr></tbody></table>
-  <h2>Thoth MCP server (this install, for every client)</h2>
+  <table class="list"><thead><tr><th class="pick-cell"></th><th>Server</th><th>Status</th><th></th></tr></thead>
+  <tbody id="mcp"><tr><td colspan="4" class="muted">loading…</td></tr></tbody></table>
+  <h2>Thoth MCP server (this install, for every client) <button class="btn" id="tmcp-readonly">Everything read-only</button></h2>
   <p class="muted">Gives Claude Code (and any router client) facts about this install: services, providers and usage,
     routing, sub-agents and MCP servers. Registered for Claude Code as <code>thoth</code> at
     <code>http://127.0.0.1:4000/mcp</code>; another client adds it with its own router key as
     <code>Authorization: Bearer &lt;key&gt;</code>. Each client is known by its router key (MCP calls don't say which
     model is asking, so give a tool its own key under Clients to set it apart). <b>off</b> hides the area,
     <b>read</b> lists it, <b>write</b> also allows the changes listed under it.</p>
-  <div id="tmcp"><p class="muted">loading…</p></div>
+  <p id="tmcp-registration"></p>
+  <table class="list"><thead><tr><th class="pick-cell"></th><th>Client</th><th>May read and change</th><th></th></tr></thead>
+  <tbody id="tmcp"><tr><td colspan="4" class="muted">loading…</td></tr></tbody></table>
   </section>
   <section class="tab" data-tab="usage">
   <h2>Usage, last 24 h</h2>
@@ -248,8 +275,8 @@
   </section>
   <section class="tab" data-tab="history">
   <h2>Running now</h2>
-  <table><thead><tr><th>#</th><th>Client</th><th>From</th><th>Going to</th><th>Time</th><th>Reply so far</th><th></th></tr></thead>
-  <tbody id="hist-live"><tr><td colspan="7" class="muted">loading…</td></tr></tbody></table>
+  <table class="list"><thead><tr><th class="pick-cell"></th><th>Request</th><th>Going to</th><th>Time</th><th>Reply so far</th><th></th></tr></thead>
+  <tbody id="hist-live"><tr><td colspan="6" class="muted">loading…</td></tr></tbody></table>
 
   <h2>Claude Code sessions</h2>
   <p class="muted">Each session as a tree: prompts, replies, tool calls and every sub-agent with its own thread, from when it
@@ -315,13 +342,156 @@ function openModal(title, bodyHtml, {wide = false, onClose = null} = {}) {
     <header><h3>${esc(title)}</h3><button class="btn" data-close>Close</button></header>
     <div class="body">${bodyHtml}</div></div>`;
   const close = () => { if (onClose) onClose(); backdrop.remove(); document.removeEventListener("keydown", onKey); };
-  const onKey = e => { if (e.key === "Escape") close(); };
+  // Escape closes an open menu first, then only the popup on top.
+  const onKey = e => { if (e.key === "Escape" && !document.querySelector(".menu") && backdrop === root.lastElementChild) close(); };
   backdrop.querySelector("[data-close]").onclick = close;
   backdrop.addEventListener("mousedown", e => { if (e.target === backdrop) close(); });
   document.addEventListener("keydown", onKey);
   root.appendChild(backdrop);
   return {element: backdrop.querySelector(".body"), close};
 }
+
+// ---------- list rows: main buttons, a More menu, and bulk editing ----------
+
+// One action: [label, "data-x=… data-y=…", danger]. Clicks reach the same listeners wherever the button is.
+const actionButton = ([label, attrs, danger]) => `<button class="btn ${danger ? "danger" : ""}" ${attrs}>${esc(label)}</button>`;
+
+// At most two buttons on the row; the rest goes in the More menu.
+function rowActions(name, main, more = []) {
+  return `<div class="row-actions">${main.map(actionButton).join("")}${more.length ? `<button class="btn" data-menu aria-haspopup="menu"
+    aria-expanded="false" aria-label="${esc(`More actions for ${name}`)}">More ▾</button><div hidden>${more.map(actionButton).join("")}</div>` : ""}</div>`;
+}
+
+let openMenu = null;
+function closeMenu(refocus = false) {
+  if (!openMenu) return;
+  openMenu.menu.remove();
+  openMenu.button.setAttribute("aria-expanded", "false");
+  if (refocus && openMenu.button.isConnected) openMenu.button.focus();
+  openMenu = null;
+}
+// The menu is a copy placed on the page itself: tables clip what sticks out of
+// them, and re-render every few seconds.
+function showMenu(button) {
+  const again = openMenu && openMenu.button === button;
+  closeMenu();
+  if (again) return;
+  const menu = document.createElement("div");
+  menu.className = "menu";
+  menu.setAttribute("role", "menu");
+  for (const item of button.nextElementSibling.children) {
+    const copy = item.cloneNode(true);
+    copy.classList.remove("btn");
+    copy.setAttribute("role", "menuitem");
+    menu.appendChild(copy);
+  }
+  document.body.appendChild(menu);
+  const at = button.getBoundingClientRect(), size = menu.getBoundingClientRect();
+  menu.style.left = `${Math.max(8, Math.min(at.right - size.width, innerWidth - size.width - 8))}px`;
+  menu.style.top = `${at.bottom + 4 + size.height > innerHeight - 8 ? Math.max(8, at.top - size.height - 4) : at.bottom + 4}px`;
+  button.setAttribute("aria-expanded", "true");
+  openMenu = {menu, button, top: at.top};
+  menu.firstElementChild.focus({preventScroll: true});
+}
+document.addEventListener("click", e => {
+  const button = e.target.closest("[data-menu]");
+  if (button) showMenu(button);
+  else closeMenu();  // the item's own listener has the event already
+});
+document.addEventListener("keydown", e => {
+  if (!openMenu) return;
+  const items = [...openMenu.menu.children], at = items.indexOf(document.activeElement);
+  const to = {ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: items.length - 1}[e.key];
+  if (to !== undefined) { e.preventDefault(); items[(to + items.length) % items.length].focus(); }
+  else if (e.key === "Tab") closeMenu();
+});
+// On key up: the popup underneath checks on key down whether a menu is open.
+document.addEventListener("keyup", e => { if (e.key === "Escape") closeMenu(true); });
+// The menu doesn't scroll along, so it closes once its button has moved.
+window.addEventListener("scroll", () => {
+  if (openMenu && Math.abs(openMenu.button.getBoundingClientRect().top - openMenu.top) > 8) closeMenu();
+}, {capture: true, passive: true});
+window.addEventListener("resize", () => closeMenu());
+
+const pickCell = name => `<td class="pick-cell">${pickBox(name)}</td>`;
+const pickBox = name => `<input type="checkbox" class="pick" data-pick="${esc(name)}" aria-label="${esc(`Select ${name}`)}">`;
+
+// Bulk editing for a list. `box` is the <tbody> (or card grid) whose rows hold
+// pickBox(name); it may be re-rendered at any time, the selection is kept here.
+// `actions(names)` returns [label, run, danger] entries for the bar above the list.
+function bulkList(box, actions) {
+  const picked = new Set();
+  const table = box.closest("table");
+  const bar = document.createElement("div");
+  bar.className = "bulkbar";
+  bar.hidden = true;
+  (table || box).before(bar);
+  const all = table && table.querySelector("thead .pick-cell");
+  if (all) all.innerHTML = `<input type="checkbox" class="pick" aria-label="Select every row shown">`;
+  const allBox = all && all.firstElementChild;
+  const boxes = () => [...box.querySelectorAll("[data-pick]")];
+  const shown = () => boxes().filter(b => !b.closest(".paged-out"));
+  let entries = [];
+
+  function sync() {
+    const present = new Set(boxes().map(b => b.dataset.pick));
+    for (const name of [...picked]) if (!present.has(name)) picked.delete(name);
+    for (const b of boxes()) {
+      b.checked = picked.has(b.dataset.pick);
+      if (b.closest("tr")) b.closest("tr").classList.toggle("picked", b.checked);
+    }
+    if (allBox) {
+      const visible = shown(), on = visible.filter(b => b.checked).length;
+      allBox.checked = on > 0 && on === visible.length;
+      allBox.indeterminate = on > 0 && on < visible.length;
+      allBox.disabled = !visible.length;
+    }
+    bar.hidden = !picked.size;
+    entries = picked.size ? actions([...picked]) : [];
+    bar.innerHTML = picked.size ? `<b>${picked.size} selected</b>${entries.map(([label, , danger], i) =>
+      `<button class="btn ${danger ? "danger" : i === 0 ? "primary" : ""}" data-bulk="${i}">${esc(label)}</button>`).join("")}
+      <button class="btn" data-bulk="clear">Clear</button>` : "";
+  }
+  const clear = () => { picked.clear(); sync(); };
+  box.addEventListener("change", e => {
+    if (!e.target.dataset.pick) return;
+    e.target.checked ? picked.add(e.target.dataset.pick) : picked.delete(e.target.dataset.pick);
+    sync();
+  });
+  if (allBox) allBox.onchange = () => {
+    for (const b of shown()) allBox.checked ? picked.add(b.dataset.pick) : picked.delete(b.dataset.pick);
+    sync();
+  };
+  bar.addEventListener("click", e => {
+    const button = e.target.closest("[data-bulk]");
+    if (!button) return;
+    if (button.dataset.bulk === "clear") return clear();
+    entries[Number(button.dataset.bulk)][1]([...picked], clear);
+  });
+  new MutationObserver(sync).observe(box, {childList: true});
+  sync();
+  return {sync, clear};
+}
+
+// Runs one API call per name, in turn; says which ones failed.
+async function eachPicked(names, done, call) {
+  const failed = [];
+  for (const [i, name] of names.entries()) {
+    if (names.length > 1) toast(`${i + 1} of ${names.length}: ${name}`);
+    try { await call(name); } catch (e) { failed.push(`${name}: ${e.message}`); }
+  }
+  toast(`${names.length - failed.length} of ${names.length} ${done}`);
+  if (failed.length) alert(`These failed:\n${failed.join("\n")}`);
+}
+// Runs thoth commands for several rows as one job, with its output on screen.
+async function bulkJob(items, onDone) {
+  try { showJob(await api("jobs", {method: "POST", body: {action: "bulk", items}}), onDone); return true; }
+  catch (e) { alert(e.message); return false; }
+}
+const nameList = names => names.length > 6 ? `${names.slice(0, 6).join(", ")} and ${names.length - 6} more` : names.join(", ");
+const optionList = (choices, current) => choices.map(([value, label]) =>
+  `<option value="${esc(value)}" ${String(value) === String(current) ? "selected" : ""}>${esc(label)}</option>`).join("");
+const UNCHANGED = ["__keep", "(leave as it is)"];
 
 function cheatsheet(name) {
   const s = hub.services.find(x => x.name === name);
@@ -360,6 +530,24 @@ async function serviceAction(name, action, button) {
     await api(`services/${encodeURIComponent(name)}/${action}`, {method: "POST"});
   } catch (e) { alert(`${action} failed: ${e.message}`); }
   finally { if (button) setTimeout(() => { button.disabled = false; }, 1500); }
+}
+
+async function servicesAction(names, action, clear) {
+  const own = ["hub-agent", "router"];  // these serve this page
+  if (action === "stop" && !confirm(`Stop ${nameList(names)}?${names.some(n => own.includes(n)) ? " That takes this Hub offline." : ""}`)) return;
+  const inOrder = [...names.filter(n => !own.includes(n)), ...own.filter(n => names.includes(n))];
+  clear();
+  await eachPicked(inOrder, {start: "started", stop: "stopped", restart: "restarted"}[action], async name => {
+    const call = api(`services/${encodeURIComponent(name)}/${action}`, {method: "POST"});
+    if (action !== "restart" || !own.includes(name)) return call;
+    // The answer is lost when the Hub restarts itself: wait until it is back instead.
+    await call.catch(() => {});
+    for (let tries = 0; tries < 20; tries++) {
+      await new Promise(resolve => setTimeout(resolve, 1500));
+      if (await api("tool-access").then(() => true, () => false)) return;
+    }
+    throw new Error("the Hub did not come back within 30 s");
+  });
 }
 
 async function openDetails(name) {
@@ -527,11 +715,101 @@ async function chooseModels(name) {
   };
 }
 
+const reloadRoutes = () => { refresh(); loadRouting(); };
+
+// Everything about one provider that doesn't need a sign-in, in one popup.
+async function editProvider(name) {
+  await loadRouting();
+  const p = routingState && routingState.providers.find(x => x.name === name);
+  if (!p) { alert(`Could not load ${name}`); return; }
+  const modal = openModal(`Edit provider ${name}`, `<div class="form">
+    <p class="muted">${esc(p.type)}${p.plan ? `, plan ${esc(p.plan)}` : ""}</p>
+    <label class="check"><input type="checkbox" id="pe-enabled" ${p.enabled ? "checked" : ""}> Enabled</label>
+    <div class="fields">
+      ${p.plans.length > 1 ? `<div><label for="pe-plan">Plan</label><select id="pe-plan">${optionList(p.plans.map(x => [x, x]), p.plan)}</select></div>` : ""}
+      <div><label for="pe-tier">Tier (1 is tried first)</label><select id="pe-tier">${optionList([[1, "1: subscription"], [2, "2: prepaid"], [3, "3: metered"]], p.tier)}</select></div>
+      <div><label for="pe-weight">Weight (higher first in a tier)</label><input id="pe-weight" type="number" value="${esc(p.weight)}"></div></div>
+    <label class="check"><input type="checkbox" id="pe-privacy" ${p.privacy_ok ? "checked" : ""}> Allowed to see private code</label>
+    <details ${p.price_in || p.price_out || p.prepaid ? "open" : ""}><summary>Prices, for the cost estimate</summary><div class="fields">
+      <div><label for="pe-in">USD per 1M input tokens</label><input id="pe-in" type="number" min="0" step="any" value="${esc(p.price_in)}"></div>
+      <div><label for="pe-out">USD per 1M output tokens</label><input id="pe-out" type="number" min="0" step="any" value="${esc(p.price_out)}"></div>
+      <div><label for="pe-prepaid">Prepaid balance (USD)</label><input id="pe-prepaid" type="number" min="0" step="any" value="${esc(p.prepaid)}"></div></div>
+      <p class="muted">A new balance is counted down from the moment you save it.</p></details>
+    <div class="actions"><button class="btn primary" id="pe-save">Save</button>
+      <button class="btn" id="pe-models">Pick models</button></div></div>`);
+  const $ = id => modal.element.querySelector("#" + id);
+  $("pe-models").onclick = () => { modal.close(); chooseModels(name); };
+  $("pe-save").onclick = async () => {
+    // Only what changed: saving an unchanged balance would restart its count.
+    const now = {tier: Number($("pe-tier").value), weight: Number($("pe-weight").value), privacy_ok: $("pe-privacy").checked,
+                 price_in: Number($("pe-in").value), price_out: Number($("pe-out").value), prepaid: Number($("pe-prepaid").value),
+                 plan: $("pe-plan") ? $("pe-plan").value : p.plan};
+    const changed = Object.fromEntries(Object.entries(now).filter(([key, value]) => value !== p[key]));
+    const items = [];
+    if (Object.keys(changed).length) items.push({action: "provider-set", name, ...changed});
+    if ($("pe-enabled").checked !== p.enabled) items.push({action: p.enabled ? "disable" : "enable", name});
+    if (!items.length) { modal.close(); toast("Nothing changed"); return; }
+    if (await bulkJob(items, reloadRoutes)) modal.close();
+  };
+}
+
+function editProviders(names, clear) {
+  const modal = openModal(`Edit ${names.length} providers`, `<div class="form"><p class="muted">${esc(nameList(names))}</p><div class="fields">
+      <div><label for="pb-state">State</label><select id="pb-state">${optionList([UNCHANGED, ["enable", "Enabled"], ["disable", "Disabled"]])}</select></div>
+      <div><label for="pb-tier">Tier (1 is tried first)</label><select id="pb-tier">${optionList([UNCHANGED, [1, "1: subscription"], [2, "2: prepaid"], [3, "3: metered"]])}</select></div>
+      <div><label for="pb-weight">Weight</label><input id="pb-weight" type="number" placeholder="leave as it is"></div>
+      <div><label for="pb-privacy">May see private code</label><select id="pb-privacy">${optionList([UNCHANGED, ["yes", "Yes"], ["no", "No"]])}</select></div></div>
+    <div class="actions"><button class="btn primary" id="pb-save">Save</button></div></div>`);
+  const $ = id => modal.element.querySelector("#" + id);
+  $("pb-save").onclick = async () => {
+    const change = {};
+    if ($("pb-tier").value !== "__keep") change.tier = Number($("pb-tier").value);
+    if ($("pb-weight").value !== "") change.weight = Number($("pb-weight").value);
+    if ($("pb-privacy").value !== "__keep") change.privacy_ok = $("pb-privacy").value === "yes";
+    const state = $("pb-state").value;
+    const items = names.flatMap(name => [...(Object.keys(change).length ? [{action: "provider-set", name, ...change}] : []),
+                                         ...(state !== "__keep" ? [{action: state, name}] : [])]);
+    if (!items.length) { alert("Change at least one setting."); return; }
+    if (await bulkJob(items, reloadRoutes)) { modal.close(); clear(); }
+  };
+}
+
+async function removeProviders(names, clear) {
+  if (!confirm(`Remove ${names.length} providers (${nameList(names)})? Their sign-ins and keys are deleted. thoth provider undo brings them back one at a time.`)) return;
+  if (await bulkJob(names.map(name => ({action: "remove", name})), reloadRoutes)) clear();
+}
+
+async function refreshPicked(names, clear) {
+  try {
+    showJob(await api("jobs", {method: "POST", body: {action: "models-refresh", names}}), () => { reloadRoutes(); loadAgents(); });
+    clear();
+  } catch (e) { alert(e.message); }
+}
+
+function renderProviders(d) {
+  document.getElementById("creds").innerHTML = (d.credentials.providers || []).map(p => {
+    const off = p.enabled === false, name = p.name;
+    const job = action => [PROVIDER_LABELS[action], `data-provider="${esc(name)}" data-job="${action}"`, action === "remove" || action === "disable"];
+    const troubled = p.state === "failing" || p.state === "expiring";
+    const main = [troubled ? job("reauth") : null, ["Edit", `data-provider-edit="${esc(name)}"`]].filter(Boolean);
+    const more = [...(off ? [] : ["chat"]), "test", "models", ...(troubled ? [] : ["reauth"]),
+                  ...(p.type === "gemini-web" ? ["browser-login", "cookie-refresh"] : []), off ? "enable" : "disable", "remove"].map(job);
+    const expiry = p.expires_at || p.cookie_age;
+    return `<tr>${pickCell(name)}
+      <td><b>${esc(name)}</b><div class="muted">${esc(p.type)}${p.auth ? ` (${esc(p.auth)})` : ""}</div></td>
+      <td><span class="dot ${esc(p.state)}"></span> ${esc(p.state === "unchecked" ? "not checked" : p.state)}
+        <div class="muted">${[p.last_ok ? `last OK ${esc(p.last_ok)}` : "", expiry ? `expires / age: ${esc(expiry)}` : ""].filter(Boolean).join(" · ")}</div>
+        ${p.last_error ? `<div class="err">${esc(p.last_error)}</div>` : ""}</td>
+      <td>tier ${esc(p.tier)}${p.weight ? `, weight ${esc(p.weight)}` : ""}</td>
+      <td>${rowActions(name, main, more)}</td></tr>`;
+  }).join("") || `<tr><td colspan="5" class="muted">No providers yet. The base install runs on Ollama alone; use Add provider above.</td></tr>`;
+}
+
 async function providerJob(action, name) {
   if (action === "models") return chooseModels(name);
   if (action === "browser-login") return browserSignIn(name);
   if (action === "remove" && !confirm(`Remove provider ${name}? (thoth provider undo brings it back)`)) return;
-  try { showJob(await api("jobs", {method: "POST", body: {action, name}})); } catch (e) { alert(e.message); }
+  try { showJob(await api("jobs", {method: "POST", body: {action, name}}), reloadRoutes); } catch (e) { alert(e.message); }
 }
 
 // Sub-agents follow router aliases, so one refresh covers providers and sub-agents.
@@ -901,7 +1179,7 @@ async function loadAgents() {
   try {
     agentState = await api("agents");
     renderAgents();
-    if (accessState) loadAccess();
+    if (accessState) loadAccess();  // its rows depend on which sub-agents exist
   } catch (e) {
     document.getElementById("agents").innerHTML = `<tr><td colspan="5" class="err">${esc(e.message)}</td></tr>`;
   }
@@ -914,19 +1192,48 @@ function agentRoute(model) {
 
 function renderAgents() {
   document.getElementById("agents").innerHTML = agentState.agents.map(a => {
-    const state = a.removed ? `<span class="muted">removed</span>` : a.modified ? "edited" : a.shipped ? "thoth default" : "yours";
-    const limits = [a.tools && `only: ${a.tools}`, a.disallowedTools && `no: ${a.disallowedTools}`].filter(Boolean).join("; ");
-    const buttons = a.removed
-      ? `<button class="btn" data-agent="${esc(a.name)}" data-agent-action="reset">Restore</button>`
-      : `<button class="btn" data-agent="${esc(a.name)}" data-agent-action="chat">Chat</button>
-         <button class="btn" data-agent="${esc(a.name)}" data-agent-action="edit">Edit</button>
-         ${a.modified ? `<button class="btn" data-agent="${esc(a.name)}" data-agent-action="reset">Reset</button>` : ""}
-         <button class="btn danger" data-agent="${esc(a.name)}" data-agent-action="remove">Remove</button>`;
-    return `<tr><td><b>${esc(a.name)}</b><div class="muted">${esc(a.description)}</div></td>
+    const state = a.removed ? "removed" : a.modified ? "edited" : a.shipped ? "" : "yours";
+    const act = (label, action, danger) => [label, `data-agent="${esc(a.name)}" data-agent-action="${action}"`, danger];
+    const buttons = a.removed ? rowActions(a.name, [act("Restore", "reset")])
+      : rowActions(a.name, [act("Edit", "edit")], [act("Chat", "chat"), act("Duplicate", "copy"),
+          ...(a.modified ? [act("Reset to thoth's version", "reset")] : []), act("Remove", "remove", true)]);
+    const limits = [a.tools && `only ${esc(a.tools)}`, a.disallowedTools && `without ${esc(a.disallowedTools)}`].filter(Boolean);
+    return `<tr>${a.removed ? '<td class="pick-cell"></td>' : pickCell(a.name)}
+      <td><b>${esc(a.name)}</b>${state ? ` <span class="tag">${state}</span>` : ""}<div class="muted">${esc(a.description)}</div></td>
       <td>${code(a.model || "inherit")}<div class="muted">${esc(agentRoute(a.model || "inherit"))}</div></td>
-      <td class="muted">${esc(limits || "all tools")}</td><td>${state}</td>
-      <td><div class="actions" style="margin:0">${buttons}</div></td></tr>`;
+      <td>${accessState ? accessSummary("agents", a.name) : ""}${limits.length ? `<div class="muted">tools: ${limits.join(", ")}</div>` : ""}</td>
+      <td>${buttons}</td></tr>`;
   }).join("") || `<tr><td colspan="5" class="muted">No sub-agents.</td></tr>`;
+}
+
+async function removeAgents(names, clear) {
+  if (!confirm(`Remove ${names.length} sub-agents (${nameList(names)})? thoth's own can be restored later, yours can't.`)) return;
+  clear();
+  await eachPicked(names, "removed", name => api(`agents/${encodeURIComponent(name)}/remove`, {method: "POST"}));
+  loadAgents();
+}
+
+function editAgents(names, clear) {
+  const modal = openModal(`Edit ${names.length} sub-agents`, `<div class="form"><p class="muted">${esc(nameList(names))}</p>
+    <label for="gb-model">Model (router alias)</label>
+    <select id="gb-model">${optionList([UNCHANGED, ...(agentState.models || []).map(m => [m.name, `${m.name}: ${m.routes_to}`])])}</select>
+    <h4>Tool access</h4>${accessFields(null)}
+    <div class="actions"><button class="btn primary" id="gb-save">Save</button></div></div>`, {wide: true});
+  const $ = id => modal.element.querySelector("#" + id);
+  $("gb-save").onclick = async () => {
+    const model = $("gb-model").value, access = readAccessFields(modal.element);
+    if (model === "__keep" && !Object.keys(access).length) { alert("Change at least one setting."); return; }
+    $("gb-save").disabled = true;
+    if (Object.keys(access).length && !await saveAccess(names.map(name => ["agents", name, access]))) { $("gb-save").disabled = false; return; }
+    modal.close();
+    clear();
+    if (model === "__keep") { toast(`Tool access of ${names.length} sub-agents saved`); return; }
+    await eachPicked(names, "saved", name => {
+      const agent = agentState.agents.find(a => a.name === name);
+      return api(`agents/${encodeURIComponent(name)}/save`, {method: "POST", body: {...agent, model: model === "inherit" ? "" : model}});
+    });
+    loadAgents();
+  };
 }
 
 async function agentAction(name, action) {
@@ -938,6 +1245,7 @@ async function agentAction(name, action) {
       url: `hub/api/agents/${encodeURIComponent(name)}/chat/stream`});
   }
   if (action === "edit") return editAgent(agentState.agents.find(a => a.name === name));
+  if (action === "copy") return editAgent({...agentState.agents.find(a => a.name === name), name: `${name}-copy`}, true);
   if (action === "remove" && !confirm(`Remove sub-agent ${name}? Claude Code stops using it in new sessions.`)) return;
   if (action === "reset" && !confirm(`Put back thoth's own version of ${name}? Your edits to it are lost.`)) return;
   try {
@@ -947,24 +1255,25 @@ async function agentAction(name, action) {
   } catch (e) { alert(e.message); }
 }
 
-function editAgent(agent = null) {
-  const creating = !agent;
+function editAgent(agent = null, creating = !agent) {
   agent = agent || {name: "", description: "", model: "thoth-single-file", tools: "", disallowedTools: "", prompt: ""};
-  const field = "width:100%;border-radius:7px;border:1px solid var(--line);background:var(--bg);color:var(--text);padding:7px;font:inherit";
   const options = (agentState.models || []).map(m =>
     `<option value="${esc(m.name)}" ${m.name === (agent.model || "inherit") ? "selected" : ""}>${esc(m.name)}: ${esc(m.routes_to)}</option>`).join("");
   const known = (agentState.models || []).some(m => m.name === (agent.model || "inherit"));
-  const modal = openModal(creating ? "Add sub-agent" : `Edit sub-agent ${agent.name}`, `
-    <label>Name<input id="g-name" style="${field}" value="${esc(agent.name)}" ${creating ? "" : "disabled"} placeholder="e.g. sql-reviewer"></label>
-    <label>Description (Claude Code picks agents by it)<input id="g-desc" style="${field}" value="${esc(agent.description)}"></label>
-    <label>Model (router alias)<select id="g-model" style="${field}">${options}
+  const modal = openModal(creating ? "Add sub-agent" : `Edit sub-agent ${agent.name}`, `<div class="form">
+    <label>Name<input id="g-name" value="${esc(agent.name)}" ${creating ? "" : "disabled"} placeholder="e.g. sql-reviewer"></label>
+    <label>Description (Claude Code picks agents by it)<input id="g-desc" value="${esc(agent.description)}"></label>
+    <label>Model (router alias)<select id="g-model">${options}
       <option value="__custom" ${known ? "" : "selected"}>other…</option></select></label>
-    <input id="g-custom" style="${field}" placeholder="model name or alias" value="${known ? "" : esc(agent.model)}" ${known ? "hidden" : ""}>
-    <label>Only these tools (comma-separated; empty = all)<input id="g-tools" style="${field}" value="${esc(agent.tools)}"></label>
-    <label>Never these tools (comma-separated)<input id="g-deny" style="${field}" value="${esc(agent.disallowedTools)}" placeholder="e.g. Edit, Write, WebSearch"></label>
-    <label>Prompt<textarea id="g-prompt" rows="12" style="${field};font:12.5px ui-monospace, monospace">${esc(agent.prompt)}</textarea></label>
+    <input id="g-custom" placeholder="model name or alias" value="${known ? "" : esc(agent.model)}" ${known ? "hidden" : ""}>
+    <label>Prompt<textarea id="g-prompt" rows="12">${esc(agent.prompt)}</textarea></label>
+    <details><summary>Tools and access</summary>
+    ${accessState ? accessFields(accessEntry("agents", creating ? "" : agent.name)) : ""}
+    <p class="muted">These two are part of the agent itself, and win: access above can't add back a tool they leave out.</p>
+    <label>Only these tools (comma-separated; empty = all)<input id="g-tools" value="${esc(agent.tools)}"></label>
+    <label>Never these tools (comma-separated)<input id="g-deny" value="${esc(agent.disallowedTools)}" placeholder="e.g. Edit, Write, WebSearch"></label></details>
     <div class="actions"><button class="btn primary" id="g-save">${creating ? "Add" : "Save"}</button></div>
-    <p class="muted">Saved to the dev user's ~/.claude/agents; new Claude Code sessions use it. thoth updates leave edited agents alone.</p>`, {wide: true});
+    <p class="muted">Saved to the dev user's ~/.claude/agents; new Claude Code sessions use it. Tool access applies at once. thoth updates leave edited agents alone.</p></div>`, {wide: true});
   const $ = id => modal.element.querySelector("#" + id);
   $("g-model").onchange = () => { $("g-custom").hidden = $("g-model").value !== "__custom"; };
   $("g-save").onclick = async () => {
@@ -973,6 +1282,8 @@ function editAgent(agent = null) {
                   tools: $("g-tools").value.trim(), disallowedTools: $("g-deny").value.trim(), prompt: $("g-prompt").value};
     try {
       await api(creating ? "agents/create" : `agents/${encodeURIComponent(agent.name)}/save`, {method: "POST", body});
+      const access = accessState ? readAccessFields(modal.element) : {};
+      if (Object.keys(access).length && !await saveAccess([["agents", body.name || agent.name, access]])) return;
       modal.close();
       toast(creating ? `Added ${body.name}` : `Saved ${agent.name}`);
       loadAgents();
@@ -985,107 +1296,138 @@ function editAgent(agent = null) {
 let accessState = null;
 async function loadAccess() {
   try { accessState = await api("tool-access"); }
-  catch (e) { document.getElementById("access").innerHTML = `<p class="err">${esc(e.message)}</p>`; return; }
+  catch (e) { document.getElementById("access").innerHTML = `<tr><td colspan="4" class="err">${esc(e.message)}</td></tr>`; return; }
   renderAccess();
 }
 
 const RULE_TEXT = {deny: "Never", ask: "Always ask first", allow: "Allow although the area is refused"};
 const accessEntry = (section, name) => section === "default" ? accessState.settings.default : accessState.settings[section][name] || {};
 
-function accessRow(section, name, title, note) {
+// What an entry sets itself, in words; the rest is inherited.
+function accessSummary(section, name) {
   const entry = accessEntry(section, name);
-  const modes = accessState.modes.map(m => m.mode);
-  const cells = accessState.areas.map(({area}) => {
-    const choices = section === "default" ? modes : ["default", ...modes];
-    return `<td><select data-access="${esc(section)}" data-name="${esc(name)}" data-area="${esc(area)}" aria-label="${esc(`${title}: ${area}`)}">${
-      choices.map(m => `<option value="${m}" ${m === (entry[area] || "default") ? "selected" : ""}>${m === "default" ? "inherit" : m}</option>`).join("")}</select></td>`;
-  }).join("");
-  const count = Object.values(entry.rules || {}).reduce((sum, rules) => sum + rules.length, 0);
-  return `<tr><td><b>${esc(title)}</b>${note ? `<div class="muted">${note}</div>` : ""}</td>${cells}
-    <td style="white-space:nowrap"><button class="btn" data-access-rules="${esc(section)}" data-name="${esc(name)}">Rules${count ? ` (${count})` : ""}</button></td></tr>`;
+  const set = accessState.areas.map(a => a.area).filter(area => entry[area]);
+  const rules = Object.values(entry.rules || {}).reduce((sum, list) => sum + list.length, 0);
+  const byMode = accessState.modes.map(m => m.mode).map(mode => [mode, set.filter(area => entry[area] === mode)]).filter(([, areas]) => areas.length);
+  const parts = byMode.map(([mode, areas]) => `<span class="${mode === "deny" ? "err" : ""}"><b>${esc(mode)}</b> ${esc(areas.join(", "))}</span>`);
+  if (rules) parts.push(`${rules} rule${rules > 1 ? "s" : ""}`);
+  return parts.join(" · ") || '<span class="muted">inherits</span>';
 }
 
-function agentAccessNote(agent) {
-  const limits = [agent.tools && `only ${esc(agent.tools)}`, agent.disallowedTools && `without ${esc(agent.disallowedTools)}`].filter(Boolean);
-  return `sub-agent on ${code(agent.model || "inherit")}${limits.length
-    ? `<br>its definition: ${limits.join(", ")} (this wins over allow here; change it with Edit above)` : ""}`;
+// The form for one entry; entry null is a bulk edit, where every field starts as "leave as it is".
+function accessFields(entry, inherits = true) {
+  const first = entry ? (inherits ? [["default", "inherit"]] : []) : [UNCHANGED, ["default", "inherit"]];
+  const rules = (entry && entry.rules) || {};
+  return `<div class="fields">${accessState.areas.map(({area, description}) => `<div><label title="${esc(description)}">${esc(area)}
+      <select data-area="${esc(area)}">${optionList([...first, ...accessState.modes.map(m => [m.mode, `${m.mode}: ${m.description}`])],
+        entry ? entry[area] || (inherits ? "default" : "allow") : "__keep")}</select></label></div>`).join("")}</div>
+    <p class="muted">${accessState.areas.map(a => `<b>${esc(a.area)}</b>: ${esc(a.description)}`).join(" · ")}</p>
+    ${entry ? `<details ${Object.keys(rules).length ? "open" : ""}><summary>Rules for single tools and commands</summary>
+      <p class="muted">One rule a line: a tool, or a tool with a pattern in brackets; * matches anything. A Bash pattern is
+        checked against each command of a line. Examples: ${code("Bash(git push *)")}, ${code("Edit(*/migrations/*)")},
+        ${code("mcp__serena__*")}, ${code("WebFetch(https://docs.python.org/*)")}.</p>
+      ${Object.entries(RULE_TEXT).map(([kind, text]) => `<label>${text}<textarea data-rules="${kind}" rows="3">${
+        esc((rules[kind] || []).join("\n"))}</textarea></label>`).join("")}</details>` : ""}`;
+}
+
+// Only the fields that differ from what the form was opened with.
+function readAccessFields(root) {
+  const change = {};
+  root.querySelectorAll("select[data-area]").forEach(select => {
+    const before = [...select.options].find(o => o.defaultSelected);
+    if (!before || before.value !== select.value) change[select.dataset.area] = select.value;
+  });
+  const areas = [...root.querySelectorAll("[data-rules]")];
+  if (areas.some(t => t.value !== t.defaultValue)) change.rules = Object.fromEntries(areas.map(t => [t.dataset.rules, t.value.split("\n")]));
+  return change;
+}
+
+// changes: [section, name, fields] each, saved together. True when saved.
+async function saveAccess(changes) {
+  try {
+    // From the saved state, so a change made elsewhere meanwhile isn't lost.
+    const settings = (await api("tool-access")).settings;
+    for (const [section, name, fields] of changes)
+      Object.assign(section === "default" ? settings.default : (settings[section][name] ||= {}), fields);
+    accessState = await api("tool-access", {method: "POST", body: {settings}});
+  } catch (e) { alert(e.message); return false; }
+  renderAccess();
+  return true;
 }
 
 function renderAccess() {
-  const box = document.getElementById("access"), d = accessState;
-  const models = [d.coordinator, ...Object.keys(d.settings.models).filter(m => m !== d.coordinator)];
-  const known = new Set(d.agents.map(a => a.name));
-  const orphans = Object.keys(d.settings.agents).filter(name => !known.has(name));
-  const addable = d.models.filter(m => !models.includes(m));
-  box.innerHTML = `<div style="overflow-x:auto"><table><thead><tr><th>Who</th>${d.areas.map(a => `<th title="${esc(a.description)}">${esc(a.area)}</th>`).join("")}<th></th></tr></thead><tbody>
-      ${accessRow("default", "", "Everyone", "the default")}
-      ${models.map(m => accessRow("models", m, m, m === d.coordinator ? "local coordinator (main session)" : "model")).join("")}
-      ${d.agents.map(a => accessRow("agents", a.name, a.name, agentAccessNote(a))).join("")}
-      ${orphans.map(name => accessRow("agents", name, name, "sub-agent, not in ~/.claude/agents")).join("")}
-    </tbody></table></div>
-    <div class="actions">
-      <select id="access-model"><option value="">Add a model…</option>${addable.map(m => `<option>${esc(m)}</option>`).join("")}</select>
-      <button class="btn" id="access-reset" ${d.customised ? "" : "disabled"}>Reset to thoth's defaults</button></div>
-    <p class="muted">${d.areas.map(a => `<b>${esc(a.area)}</b>: ${esc(a.description)}`).join("<br>")}</p>
-    <p class="muted">${d.modes.map(m => `<b>${esc(m.mode)}</b>: ${esc(m.description)}`).join(" · ")}</p>`;
+  const d = accessState, known = new Set(d.agents.map(a => a.name));
+  const rows = [["default", "", "Everyone", "the default for every model and sub-agent"],
+    ["models", d.coordinator, d.coordinator, "the local coordinator, in the main session"],
+    ...Object.keys(d.settings.models).filter(m => m !== d.coordinator).map(m => ["models", m, m, "model"]),
+    ...Object.keys(d.settings.agents).filter(a => !known.has(a)).map(a => ["agents", a, a, "sub-agent that no longer exists"])];
+  document.getElementById("access").innerHTML = rows.map(([section, name, title, note]) => {
+    const id = `${section}:${name}`;
+    return `<tr>${pickCell(id)}<td><b>${esc(title)}</b><div class="muted">${note}</div></td>
+      <td>${accessSummary(section, name)}</td>
+      <td>${rowActions(title, [["Edit", `data-access-edit="${esc(id)}"`]], section === "default" ? [] : [["Clear, inherit everything", `data-access-clear="${esc(id)}"`, true]])}</td></tr>`;
+  }).join("");
+  document.getElementById("access-reset").disabled = !d.customised;
+  if (agentState) renderAgents();
 }
 
-async function saveAccess(body, message) {
-  try {
-    accessState = await api("tool-access", {method: "POST", body});
-    toast(message);
-  } catch (e) { alert(e.message); }
-  // Also after a failure, so the table shows what is really saved.
-  await loadAccess();
-}
+const splitAccessId = id => [id.slice(0, id.indexOf(":")), id.slice(id.indexOf(":") + 1)];
 
-function changedAccess(section, name, change) {
-  const settings = structuredClone(accessState.settings);
-  const entry = section === "default" ? settings.default : (settings[section][name] ||= {});
-  Object.assign(entry, change);
-  return settings;
-}
-
-function editAccessRules(section, name) {
-  const rules = accessEntry(section, name).rules || {};
-  const title = name || "Everyone";
-  const modal = openModal(`Rules for ${title}`, `
-    <p class="muted">One rule a line: a tool, or a tool with a pattern in brackets; * matches anything. A Bash pattern is
-      checked against each command of a line. Examples: ${code("Bash(git push *)")}, ${code("Edit(*/migrations/*)")},
-      ${code("mcp__serena__*")}, ${code("WebFetch(https://docs.python.org/*)")}.</p>
-    ${Object.entries(RULE_TEXT).map(([kind, text]) => `<label>${text}<textarea data-rules="${kind}" rows="4"
-      style="width:100%;font:12.5px ui-monospace, monospace">${esc((rules[kind] || []).join("\n"))}</textarea></label>`).join("")}
-    <div class="actions"><button class="btn primary" id="access-rules-save">Save</button></div>`, {wide: true});
-  modal.element.querySelector("#access-rules-save").onclick = async () => {
-    const edited = {};
-    modal.element.querySelectorAll("[data-rules]").forEach(t => { edited[t.dataset.rules] = t.value.split("\n"); });
-    try { accessState = await api("tool-access", {method: "POST", body: {settings: changedAccess(section, name, {rules: edited})}}); }
-    catch (e) { alert(e.message); return; }
+function editAccess(id) {
+  const [section, name] = splitAccessId(id), title = name || "Everyone";
+  const modal = openModal(`Tool access: ${title}`, `<div class="form">${accessFields(accessEntry(section, name), section !== "default")}
+    <div class="actions"><button class="btn primary" id="ax-save">Save</button></div></div>`, {wide: true});
+  modal.element.querySelector("#ax-save").onclick = async () => {
+    const change = readAccessFields(modal.element);
+    if (Object.keys(change).length && !await saveAccess([[section, name, change]])) return;
     modal.close();
-    toast(`Rules for ${title} saved`);
-    renderAccess();
+    toast(`Tool access of ${title} saved`);
   };
 }
 
-document.getElementById("access").addEventListener("change", e => {
-  const select = e.target.closest("select");
-  if (select.id === "access-model") {
-    if (!select.value) return;
-    accessState.settings.models[select.value] = {};  // saved once something is set for it
-    renderAccess();
-    return;
-  }
-  const {access: section, name, area} = select.dataset;
-  saveAccess({settings: changedAccess(section, name, {[area]: select.value})},
-             `${name || "Everyone"}: ${area} ${select.value === "default" ? "inherit" : select.value}`);
-});
-document.getElementById("access").addEventListener("click", e => {
-  const rules = e.target.closest("[data-access-rules]");
-  if (rules) return editAccessRules(rules.dataset.accessRules, rules.dataset.name);
-  if (e.target.id === "access-reset" && confirm("Put back thoth's default tool access? Your changes and rules are lost.")) {
-    saveAccess({reset: true}, "Tool access is back to the defaults");
-  }
-});
+function editAccessOf(ids, clear) {
+  const modal = openModal(`Tool access of ${ids.length} entries`, `<div class="form">
+    <p class="muted">${esc(nameList(ids.map(id => splitAccessId(id)[1] || "Everyone")))}</p>${accessFields(null)}
+    <div class="actions"><button class="btn primary" id="axb-save">Save</button></div></div>`, {wide: true});
+  modal.element.querySelector("#axb-save").onclick = async () => {
+    const change = readAccessFields(modal.element);
+    if (!Object.keys(change).length) { alert("Change at least one setting."); return; }
+    if (!await saveAccess(ids.map(id => [...splitAccessId(id), change]))) return;
+    modal.close();
+    clear();
+    toast("Tool access saved");
+  };
+}
+
+async function clearAccess(ids, clear = null) {
+  const names = ids.filter(id => !id.startsWith("default:"));
+  if (!names.length) { alert("Everyone has nothing to inherit from; edit it instead."); return; }
+  if (!confirm(`Clear the tool access of ${nameList(names.map(id => splitAccessId(id)[1]))}? They inherit everything again, and their rules are lost.`)) return;
+  const empty = Object.fromEntries([...accessState.areas.map(a => [a.area, "default"]), ["rules", {}]]);
+  if (await saveAccess(names.map(id => [...splitAccessId(id), empty])) && clear) clear();
+}
+
+function addAccess() {
+  const d = accessState;
+  const free = d.models.filter(m => m !== d.coordinator && !d.settings.models[m]);
+  const modal = openModal("Tool access for another model", `<div class="form">
+    <label for="ax-model">Model (router alias, or a pattern such as claude-sonnet-*)</label>
+    <input id="ax-model" list="ax-models" autocomplete="off"><datalist id="ax-models">${free.map(m => `<option value="${esc(m)}">`).join("")}</datalist>
+    ${accessFields({})}
+    <div class="actions"><button class="btn primary" id="ax-add">Add</button></div></div>`, {wide: true});
+  modal.element.querySelector("#ax-add").onclick = async () => {
+    const name = modal.element.querySelector("#ax-model").value.trim(), change = readAccessFields(modal.element);
+    if (!name || !Object.keys(change).length) { alert("Name a model and change at least one setting."); return; }
+    if (await saveAccess([["models", name, change]])) modal.close();
+  };
+}
+
+document.getElementById("access-add").onclick = () => accessState && addAccess();
+document.getElementById("access-reset").onclick = async () => {
+  if (!confirm("Put back thoth's default tool access, for every model and sub-agent? Your changes and rules are lost.")) return;
+  try { accessState = await api("tool-access", {method: "POST", body: {reset: true}}); renderAccess(); toast("Tool access is back to the defaults"); }
+  catch (e) { alert(e.message); }
+};
 
 let lastReset = 0;
 async function resetDebug() {
@@ -1121,7 +1463,7 @@ async function manageKeys() {
   let revealed = false;
   const modal = openModal("Router keys", `<p class="muted">Each client sends its own key as <code>x-api-key</code> or
       <code>Authorization: Bearer</code>. Built-in keys are recreated by thoth install.</p>
-    <table><thead><tr><th>Client</th><th>Key</th><th></th></tr></thead><tbody id="k-rows"></tbody></table>
+    <table class="list"><thead><tr><th class="pick-cell"></th><th>Client</th><th>Key</th><th></th></tr></thead><tbody id="k-rows"></tbody></table>
     <div class="actions"><button class="btn" id="k-reveal">Reveal keys</button></div>
     <h4>New key</h4>
     <div class="inputrow"><input id="k-client" placeholder="client name, e.g. my-laptop" pattern="[a-z0-9][a-z0-9-]*">
@@ -1131,17 +1473,22 @@ async function manageKeys() {
   async function load() {
     try {
       const data = await api("keys" + (revealed ? "?reveal=true" : ""));
-      $("k-rows").innerHTML = data.keys.map(k => `<tr><td>${esc(k.client)} ${k.builtin ? '<span class="muted">(built-in)</span>' : ""}</td>
-        <td>${code(k.key)} ${revealed ? `<button class="btn" data-copy="${esc(k.key)}">Copy</button>` : ""}</td>
-        <td>${k.builtin ? "" : `<button class="btn danger" data-remove="${esc(k.client)}">Remove</button>`}</td></tr>`).join("");
+      $("k-rows").innerHTML = data.keys.map(k => `<tr>${k.builtin ? '<td class="pick-cell"></td>' : pickCell(k.client)}
+        <td>${esc(k.client)}${k.builtin ? ' <span class="tag">built-in</span>' : ""}</td><td>${code(k.key)}</td>
+        <td>${rowActions(k.client, [...(revealed ? [["Copy", `data-copy="${esc(k.key)}"`]] : []),
+          ...(k.builtin ? [] : [["Remove", `data-remove="${esc(k.client)}"`, true]])])}</td></tr>`).join("");
       $("k-reveal").textContent = revealed ? "Hide keys" : "Reveal keys";
       modal.element.querySelectorAll("[data-copy]").forEach(b => b.onclick = () => navigator.clipboard.writeText(b.dataset.copy).then(() => toast("Copied")));
-      modal.element.querySelectorAll("[data-remove]").forEach(b => b.onclick = async () => {
-        if (!confirm(`Remove the key for ${b.dataset.remove}? That client stops working.`)) return;
-        try { await api(`keys/${encodeURIComponent(b.dataset.remove)}/remove`, {method: "POST"}); load(); } catch (e) { alert(e.message); }
-      });
-    } catch (e) { $("k-rows").innerHTML = `<tr><td colspan="3" class="err">${esc(e.message)}</td></tr>`; }
+      modal.element.querySelectorAll("[data-remove]").forEach(b => b.onclick = () => removeKeys([b.dataset.remove]));
+    } catch (e) { $("k-rows").innerHTML = `<tr><td colspan="4" class="err">${esc(e.message)}</td></tr>`; }
   }
+  async function removeKeys(clients, clear = () => {}) {
+    if (!confirm(`Remove the key for ${nameList(clients)}? ${clients.length > 1 ? "Those clients stop" : "That client stops"} working.`)) return;
+    clear();
+    await eachPicked(clients, "removed", client => api(`keys/${encodeURIComponent(client)}/remove`, {method: "POST"}));
+    load();
+  }
+  bulkList($("k-rows"), () => [["Remove", removeKeys, true]]);
   $("k-reveal").onclick = () => { revealed = !revealed; load(); };
   $("k-add").onclick = async () => {
     try {
@@ -1168,7 +1515,7 @@ async function loadMcp(check = false) {
     if (mcpState.error) document.getElementById("mcp-note").innerHTML = `<span class="err">${esc(mcpState.error)}</span>`;
     else if (check) document.getElementById("mcp-note").textContent = `Checked ${new Date().toLocaleTimeString()} as ${mcpState.user}.`;
   } catch (e) {
-    document.getElementById("mcp").innerHTML = `<tr><td colspan="5" class="err">${esc(e.message)}</td></tr>`;
+    document.getElementById("mcp").innerHTML = `<tr><td colspan="4" class="err">${esc(e.message)}</td></tr>`;
   } finally {
     button.disabled = false; button.textContent = "Check health";
   }
@@ -1181,19 +1528,26 @@ function mcpRuns(config) {
 }
 
 function renderMcp() {
-  const rows = mcpState.servers;
-  document.getElementById("mcp").innerHTML = rows.map(m => {
+  document.getElementById("mcp").innerHTML = mcpState.servers.map(m => {
     const dot = m.state === "ok" ? "ok" : m.state === "failing" ? "failing" : m.state === "disabled" ? "disabled" : "expiring";
-    return `<tr><td><span class="dot ${dot}"></span> ${esc(m.name)}</td><td>${esc(m.kind)}</td>
-      <td>${esc(m.status)}${m.openwebui ? `<div class="muted" style="font-size:12px">Open WebUI: ${esc(m.openwebui)}</div>` : ""}</td><td>${mcpRuns(m.config)}</td>
-      <td><div class="actions" style="margin:0">
-        ${m.enabled && (m.kind === "http" || m.kind === "sse") && !(m.config.headers && m.config.headers.Authorization)
-          ? `<button class="btn" data-mcp-login="${esc(m.name)}" title="OAuth sign-in: open the link, then paste the localhost address back if the browser cannot load it">Sign in</button>` : ""}
-        <button class="btn" data-mcp-logs="${esc(m.name)}">Logs</button>
-        <button class="btn" data-mcp-config="${esc(m.name)}">Configure</button>
-        <button class="btn ${m.enabled ? "danger" : ""}" data-mcp="${esc(m.name)}" data-mcp-action="${m.enabled ? "disable" : "enable"}">${m.enabled ? "Disable" : "Enable"}</button>
-        <button class="btn danger" data-mcp="${esc(m.name)}" data-mcp-action="remove">Remove</button></div></td></tr>`;
-  }).join("") || `<tr><td colspan="5" class="muted">No MCP servers configured.</td></tr>`;
+    const canSignIn = m.enabled && (m.kind === "http" || m.kind === "sse") && !(m.config.headers && m.config.headers.Authorization);
+    const act = (action, danger) => [action[0].toUpperCase() + action.slice(1), `data-mcp="${esc(m.name)}" data-mcp-action="${action}"`, danger];
+    return `<tr>${pickCell(m.name)}<td><b>${esc(m.name)}</b> <span class="tag">${esc(m.kind)}</span><div class="muted">${mcpRuns(m.config)}</div></td>
+      <td><span class="dot ${dot}"></span> ${esc(m.status)}${m.openwebui ? `<div class="muted">Open WebUI: ${esc(m.openwebui)}</div>` : ""}</td>
+      <td>${rowActions(m.name, [["Edit", `data-mcp-config="${esc(m.name)}"`]], [
+        ...(canSignIn ? [["Sign in", `data-mcp-login="${esc(m.name)}" title="OAuth sign-in: open the link, then paste the localhost address back if the browser cannot load it"`]] : []),
+        ["Logs", `data-mcp-logs="${esc(m.name)}"`], act(m.enabled ? "disable" : "enable", m.enabled), act("remove", true)])}</td></tr>`;
+  }).join("") || `<tr><td colspan="4" class="muted">No MCP servers configured.</td></tr>`;
+}
+
+async function mcpBulk(names, action, clear) {
+  if (action === "remove" && !confirm(`Remove ${names.length} MCP servers (${nameList(names)})?`)) return;
+  const current = Object.fromEntries(mcpState.servers.map(m => [m.name, m.enabled]));
+  // Skip the ones already in that state.
+  const wanted = names.filter(name => action === "remove" || current[name] !== (action === "enable"));
+  clear();
+  await eachPicked(wanted, `${action}d`, name => api(`mcp/${encodeURIComponent(name)}/${action}`, {method: "POST"}));
+  loadMcp();
 }
 
 async function mcpAction(name, action) {
@@ -1285,7 +1639,7 @@ function mcpPresetForm(p) {
     <label for="a-name">Name (add one per account, e.g. ${esc(p.preset)}-work)</label><input id="a-name" value="${esc(p.preset)}">
     ${(p.fields || []).map(mcpFieldInput).join("")}
     ${p.confirm ? `<div class="hint"><label class="check" style="margin:0"><input type="checkbox" id="a-confirm"> ${esc(p.confirm)} I understand.</label></div>` : ""}
-    ${p.auth === "oauth" ? `<p class="muted">After adding, press <b>Sign in</b> on its row to finish the OAuth login.</p>` : ""}
+    ${p.auth === "oauth" ? `<p class="muted">After adding, choose <b>Sign in</b> in its More menu to finish the OAuth login.</p>` : ""}
     <div class="actions"><button class="btn" id="a-back">Back</button><button class="btn primary" id="a-start">Add</button></div></div>`, {wide: true});
   const $ = id => modal.element.querySelector("#" + id);
   $("a-back").onclick = () => { modal.close(); addMcp(); };
@@ -1515,17 +1869,7 @@ function render(d) {
       .map(([k,l]) => `<span class="pill"><span class="dot ${k}"></span> ${c[k] || 0} ${l}</span>`).join("");
   document.getElementById("cred-checked").textContent =
     d.credentials.checked_at ? `Last checked ${new Date(d.credentials.checked_at).toLocaleString()}` : "Not checked yet: use Test, or run thoth provider test --all";
-  document.getElementById("creds").innerHTML = (d.credentials.providers || []).map(p => `<tr>
-      <td><span class="dot ${esc(p.state)}"></span> ${esc(p.name)}</td>
-      <td>${esc(p.type)} ${p.auth ? `<span class="muted">(${esc(p.auth)})</span>` : ""}</td>
-      <td>${esc(p.tier)}</td>
-      <td>${esc(p.expires_at || p.cookie_age || "n/a")}</td>
-      <td>${esc(p.last_ok || "never")}</td>
-      <td class="err">${esc(p.last_error || "")}</td>
-      <td><div class="actions" style="margin:0">${[...(p.enabled === false ? [] : ["chat"]), "test", "reauth",
-        ...(p.type === "gemini-web" ? ["browser-login", "cookie-refresh"] : []), "models", p.enabled === false ? "enable" : "disable", "remove"].map(a =>
-        `<button class="btn ${a === "remove" || a === "disable" ? "danger" : ""}" data-provider="${esc(p.name)}" data-job="${a}">${PROVIDER_LABELS[a]}</button>`).join("")}</div></td></tr>`).join("") ||
-    `<tr><td colspan="7" class="muted">No providers yet. The base install runs on Ollama alone; use Add provider above.</td></tr>`;
+  renderProviders(d);
 
   document.getElementById("services").innerHTML = d.services.map(s => {
     const h = s.health, state = !s.probe ? "disabled" : h && h.ok ? "ok" : "down";
@@ -1533,8 +1877,7 @@ function render(d) {
     const url = s.port && s.public ? serviceUrl(s) : null;
     const controllable = s.unit && s.unit.startsWith("thoth-");
     return `<div class="card">
-      <button class="info" title="Commands" aria-label="Commands for ${esc(s.title)}" data-info="${esc(s.name)}">i</button>
-      <h3><span class="dot ${state}"></span>${esc(s.title)}</h3>
+      <h3>${controllable ? pickBox(s.name) : ""}<span class="dot ${state}"></span>${esc(s.title)}</h3>
       <div class="muted">${esc(s.purpose)}</div>
       <dl>
         ${url ? `<dt>Open</dt><dd><a href="${esc(url)}" target="_blank" rel="noopener">${esc(url)}</a></dd>` : s.port ? `<dt>Address</dt><dd>${code(s.bind + ":" + s.port)} (local only)</dd>` : ""}
@@ -1549,8 +1892,9 @@ function render(d) {
         <dt>Login</dt><dd>${esc(s.login)}</dd>
       </dl>
       <div class="actions">
-        <button class="btn primary" data-details="${esc(s.name)}">Details and log</button>
-        ${controllable ? ["start", "stop", "restart"].map(a => `<button class="btn ${a === "stop" ? "danger" : ""}" data-service="${esc(s.name)}" data-action="${a}">${a[0].toUpperCase() + a.slice(1)}</button>`).join("") : ""}
+        ${rowActions(s.title, [["Details", `data-details="${esc(s.name)}"`]], [
+          ...(controllable ? ["restart", "start", "stop"].map(a => [a[0].toUpperCase() + a.slice(1), `data-service="${esc(s.name)}" data-action="${a}"`, a === "stop"]) : []),
+          ["Commands", `data-info="${esc(s.name)}"`]])}
       </div></div>`;
   }).join("");
 
@@ -1558,12 +1902,7 @@ function render(d) {
   document.getElementById("gpu").innerHTML =
     (g ? `GPU ${esc(g.name)}: ${g.memory_used_mb} / ${g.memory_total_mb} MiB, ${g.utilization_pct}% busy. ` : "GPU stats unavailable. ") +
     (loaded.length ? "Loaded: " + loaded.map(m => `${esc(m.name)} (${m.gpu_pct}% on GPU)`).join(", ") : "No Ollama model loaded.");
-  document.getElementById("aliases").innerHTML = d.aliases.map(a => `<tr>
-      <td>${code(a.name)}</td>
-      <td>${a.targets.length ? a.targets.map(esc).join(" → ") : '<span class="err">no targets: add a provider that offers it</span>'}
-          ${a.escalate_to ? `<div class="muted">escalates to ${esc(a.escalate_to)} after 2 identical tool failures</div>` : ""}</td>
-      <td class="muted">${esc(a.description)}</td>
-      <td><button class="btn" data-alias-edit="${esc(a.name)}">Edit</button></td></tr>`).join("");
+  renderAliases(d);
 
   document.getElementById("usage-24h").innerHTML = d.usage.rows.map(r => `<tr>
       <td>${esc(r.alias)}</td><td>${esc(r.provider)}</td><td>${r.requests}</td>
@@ -1599,17 +1938,69 @@ function render(d) {
       <dt>Set up</dt><dd>${code("thoth notify set --url <webhook>")}</dd></dl></div>`;
 }
 
-// ---------- alias editor ----------
-async function editAlias(name) {
-  if (!routingState) await loadRouting();
+// ---------- aliases ----------
+function renderAliases(d) {
+  const settings = Object.fromEntries((routingState ? routingState.editor.aliases : []).map(a => [a.name, a]));
+  document.getElementById("aliases").innerHTML = d.aliases.map(a => `<tr>${pickCell(a.name)}
+      <td>${code(a.name)}${(settings[a.name] || {}).default ? ' <span class="tag">default</span>' : ""}<div class="muted">${esc(a.description)}</div></td>
+      <td>${a.targets.length ? a.targets.map(esc).join(" → ") : '<span class="err">no targets: add a provider that offers it</span>'}
+          ${a.escalate_to ? `<div class="muted">escalates to ${esc(a.escalate_to)} after 2 identical tool failures</div>` : ""}</td>
+      <td>${rowActions(a.name, [["Edit", `data-alias-edit="${esc(a.name)}"`]], [["Duplicate", `data-alias-copy="${esc(a.name)}"`],
+        ...((settings[a.name] || {}).default ? [] : [["Remove", `data-alias-remove="${esc(a.name)}"`, true]])])}</td></tr>`).join("");
+}
+
+async function removeAliases(names, clear = null) {
+  if (!confirm(`Remove ${names.length > 1 ? `${names.length} aliases (${nameList(names)})` : `alias ${names[0]}`}? Clients that ask for ${names.length > 1 ? "them" : "it"} get the default alias instead.`)) return false;
+  const started = await bulkJob(names.map(alias => ({action: "alias-remove", alias})), reloadRoutes);
+  if (started && clear) clear();
+  return started;
+}
+
+async function editAliases(names, clear) {
+  await loadRouting();
+  if (!routingState) return;
   const ed = routingState.editor;
-  const alias = ed.aliases.find(a => a.name === name) ||
+  const modal = openModal(`Edit ${names.length} aliases`, `<div class="form"><p class="muted">${esc(nameList(names))}</p>
+    <label for="ab-first">Try this provider first</label>
+    <select id="ab-first">${optionList([UNCHANGED, ...ed.providers.map(p => [p.name, p.name])])}</select>
+    <p class="muted">Applies to the picked aliases that already use the provider; the rest of their order stays.</p>
+    <label for="ab-local">Local model as a last resort</label>
+    <select id="ab-local">${optionList([UNCHANGED, ["yes", "Yes, after the cloud models"], ["no", "No, cloud models only"]])}</select>
+    <label for="ab-esc">After 2 identical tool failures, send the turn to</label>
+    <select id="ab-esc">${optionList([UNCHANGED, ["", "(stay on the alias)"], ...ed.aliases.map(a => [a.name, a.name])])}</select>
+    <div class="actions"><button class="btn primary" id="ab-save">Save</button></div></div>`);
+  const $ = id => modal.element.querySelector("#" + id);
+  $("ab-save").onclick = async () => {
+    const first = $("ab-first").value, local = $("ab-local").value, escalate = $("ab-esc").value;
+    const items = [];
+    for (const name of names) {
+      const alias = ed.aliases.find(a => a.name === name);
+      const change = {};
+      if (local !== "__keep" && !alias.local) change.local_fallback = local === "yes";
+      if (escalate !== "__keep" && escalate !== name) change.escalate_to = escalate;
+      if (Object.keys(change).length) items.push({action: "alias-set", alias: name, ...change});
+      const order = alias.targets.map(t => t.provider);
+      if (first !== "__keep" && order.includes(first) && order[0] !== first)
+        items.push({action: "routing-order", alias: name, providers: [first, ...order.filter(p => p !== first)]});
+    }
+    if (!items.length) { alert("Nothing to change for these aliases."); return; }
+    if (await bulkJob(items, reloadRoutes)) { modal.close(); clear(); }
+  };
+}
+
+// name "" adds an alias; copyOf fills the form from another one.
+async function editAlias(name, copyOf = "") {
+  if (!routingState) await loadRouting();
+  if (!routingState) return;
+  const ed = routingState.editor;
+  const source = ed.aliases.find(a => a.name === (name || copyOf));
+  const alias = source ? (copyOf ? {...source, default: false} : source) :
     {name: "", description: "", local: false, local_fallback: true, escalate_to: "", shipped: false, default: false, targets: []};
   const isNew = !name;
   const providers = Object.fromEntries(ed.providers.map(p => [p.name, p]));
   const mode = alias.local ? "local" : alias.local_fallback ? "fallback" : "cloud";
   const modal = openModal(isNew ? "Add an alias" : `Alias ${name}`, `<div class="form">
-    ${isNew ? `<label for="al-name">Name</label><input id="al-name" placeholder="e.g. thoth-docs" pattern="[a-z0-9][a-z0-9.-]*">` : ""}
+    ${isNew ? `<label for="al-name">Name</label><input id="al-name" value="${copyOf ? esc(copyOf + "-copy") : ""}" placeholder="e.g. thoth-docs" pattern="[a-z0-9][a-z0-9.-]*">` : ""}
     <label for="al-desc">Purpose</label><input id="al-desc" value="${esc(alias.description)}">
     <label for="al-mode">Served by</label>
     <select id="al-mode"><option value="fallback">Cloud models below, then the local model as a last resort</option>
@@ -1620,8 +2011,7 @@ async function editAlias(name) {
     <div id="al-cloud"><label>Models, first tried at the top (drag, or use the arrows)</label>
       <ol class="targets" id="al-targets"></ol>
       <div class="inputrow"><select id="al-add-provider"></select><button class="btn" id="al-add">Add provider</button></div></div>
-    <div class="actions"><button class="btn primary" id="al-save">Save</button>
-      ${!isNew && !alias.default ? '<button class="btn danger" id="al-remove">Remove alias</button>' : ""}</div>
+    <div class="actions"><button class="btn primary" id="al-save">Save</button></div>
     ${alias.default ? '<p class="muted">This is the default alias (used when a client names no known model); it cannot be removed.</p>' : ""}</div>`, {wide: true});
   const $ = id => modal.element.querySelector("#" + id);
   $("al-mode").value = mode;
@@ -1683,13 +2073,7 @@ async function editAlias(name) {
     const targets = chosen === "local" ? [] : [...list.children].map(li => ({provider: li.dataset.provider, model: li.querySelector("select").value}));
     const body = {action: "alias-set", alias: aliasName, description: $("al-desc").value.trim() || aliasName,
                   local: chosen === "local", local_fallback: chosen === "fallback", escalate_to: $("al-esc").value, targets};
-    try { const job = await api("jobs", {method: "POST", body}); modal.close(); showJob(job, () => { routingState = null; loadRouting(); refresh(); }); }
-    catch (e) { alert(e.message); }
-  };
-  const remove = $("al-remove");
-  if (remove) remove.onclick = async () => {
-    if (!confirm(`Remove alias ${name}? Clients that ask for it get the default alias instead.`)) return;
-    try { const job = await api("jobs", {method: "POST", body: {action: "alias-remove", alias: name}}); modal.close(); showJob(job, () => { routingState = null; loadRouting(); refresh(); }); }
+    try { const job = await api("jobs", {method: "POST", body}); modal.close(); showJob(job, reloadRoutes); }
     catch (e) { alert(e.message); }
   };
 }
@@ -1742,6 +2126,9 @@ document.addEventListener("click", event => {
   const b = event.target.closest("button");
   if (!b) return;
   if (b.dataset.aliasEdit) editAlias(b.dataset.aliasEdit);
+  else if (b.dataset.aliasCopy) editAlias("", b.dataset.aliasCopy);
+  else if (b.dataset.aliasRemove) removeAliases([b.dataset.aliasRemove]);
+  else if (b.dataset.providerEdit) editProvider(b.dataset.providerEdit);
   else if (b.id === "update-check") checkUpdates();
   else if (b.id === "update-run") runUpdate();
   else if (b.dataset.info) cheatsheet(b.dataset.info);
@@ -1754,6 +2141,9 @@ document.addEventListener("click", event => {
   else if (b.dataset.mcpLogs) mcpLogs(b.dataset.mcpLogs);
   else if (b.dataset.mcpConfig) configureMcp(b.dataset.mcpConfig);
   else if (b.dataset.mcpAction) mcpAction(b.dataset.mcp, b.dataset.mcpAction);
+  else if (b.dataset.accessEdit) editAccess(b.dataset.accessEdit);
+  else if (b.dataset.accessClear) clearAccess([b.dataset.accessClear]);
+  else if (b.dataset.tmcpEdit) editThothMcp([b.dataset.tmcpEdit]);
 });
 document.getElementById("add-provider").onclick = addProvider;
 document.querySelectorAll("[data-refresh-models]").forEach(b => { b.onclick = refreshModels; });
@@ -1833,60 +2223,47 @@ async function loadOllamaModel() {
   catch (e) { box.innerHTML = `<h3>Coordinator model (Ollama)</h3><p class="err">${esc(e.message)}</p>`; return; }
   const d = ollamaModelState;
   box.innerHTML = `<h3>Coordinator model (Ollama)</h3>
-    <p>Now: ${code(d.model)}${d.model === d.default ? ' <span class="muted">(default)</span>' : ""}
+    <p>${code(d.model)}${d.model === d.default ? ' <span class="muted">(default)</span>' : ""}
       <span class="muted">${d.context ? `· context ${esc(d.context)}` : ""}</span></p>
-    <table><thead><tr><th></th><th>Model</th><th>Size</th><th>Notes</th></tr></thead><tbody>
-    ${d.suggestions.map(m => `<tr><td><input type="radio" name="om" value="${esc(m.tag)}" ${m.tag === d.model ? "checked" : ""}></td>
-      <td>${code(m.tag)}</td><td>${esc(m.size)}</td><td class="muted">${esc(m.note)}</td></tr>`).join("")}
-    <tr><td><input type="radio" name="om" value="" id="om-other-radio" ${d.suggestions.some(m => m.tag === d.model) ? "" : "checked"}></td>
-      <td colspan="3"><input id="om-other" placeholder="other Ollama tag with tool support" value="${d.suggestions.some(m => m.tag === d.model) ? "" : esc(d.model)}"></td></tr>
-    </tbody></table>
-    <p class="muted">Changing it pulls the model and re-runs the GPU fit check (a few minutes). If it doesn't fit, the current model stays.</p>
-    <div class="actions"><button class="btn primary" id="om-apply">Use this model</button>
-      <button class="btn" id="om-fit" title="Tries larger and larger contexts until one no longer stays on the GPU">Find the largest context</button></div>
-    ${Object.keys(d.fits || {}).length ? `<p class="muted" style="margin-top:12px">Largest context found per model (reused when you switch back):</p>
-      <table><thead><tr><th>Model</th><th>Context</th><th>KV cache</th><th>Model maximum</th><th>Tested</th></tr></thead><tbody>
-      ${Object.entries(d.fits).map(([m, f]) => `<tr><td>${code(m)}</td><td>${esc(f.context)}</td><td>${esc(f.kv)}</td>
-        <td>${esc(f.native_context || "?")}</td><td class="muted">${esc(f.tested_at ? new Date(f.tested_at).toLocaleString() : "")}</td></tr>`).join("")}
-      </tbody></table>` : ""}`;
+    <div class="actions"><button class="btn primary" id="om-change">Change model</button>
+      <button class="btn" id="om-fit" title="Tries larger and larger contexts until one no longer stays on the GPU">Find the largest context</button></div>`;
+  box.querySelector("#om-change").onclick = chooseOllamaModel;
   box.querySelector("#om-fit").onclick = async () => {
     if (!confirm("Search for the largest context that stays on the GPU? It restarts Ollama several times (a few minutes); Claude Code and Open WebUI wait meanwhile. Afterwards Claude Code, the router and Open WebUI use the result.")) return;
     try { showJob(await api("jobs", {method: "POST", body: {action: "ollama-fit"}}), () => loadOllamaModel()); }
     catch (e) { alert(e.message); }
   };
-  box.querySelector("#om-other").oninput = () => { box.querySelector("#om-other-radio").checked = true; };
-  box.querySelector("#om-apply").onclick = async () => {
-    const picked = box.querySelector('input[name="om"]:checked');
-    const model = (picked && picked.value) || box.querySelector("#om-other").value.trim();
+}
+
+function chooseOllamaModel() {
+  const d = ollamaModelState, fits = d.fits || {};
+  const listed = d.suggestions.some(m => m.tag === d.model);
+  const modal = openModal("Coordinator model", `<div class="form">
+    ${d.suggestions.map(m => `<label class="check"><input type="radio" name="om" value="${esc(m.tag)}" ${m.tag === d.model ? "checked" : ""}>
+      <span>${code(m.tag)} ${esc(m.size)}${m.tag === d.model ? ' <span class="tag">now</span>' : ""}
+        <span class="muted">${esc(m.note)}${fits[m.tag] ? ` Largest context found: ${esc(fits[m.tag].context)}.` : ""}</span></span></label>`).join("")}
+    <label class="check"><input type="radio" name="om" value="" id="om-other-radio" ${listed ? "" : "checked"}> Another Ollama tag with tool support</label>
+    <input id="om-other" placeholder="e.g. qwen3:8b" value="${listed ? "" : esc(d.model)}">
+    <p class="muted">Changing it pulls the model and re-runs the GPU fit check (a few minutes). If it doesn't fit, the current model stays.</p>
+    <div class="actions"><button class="btn primary" id="om-apply">Use this model</button></div></div>`);
+  const $ = id => modal.element.querySelector("#" + id);
+  $("om-other").oninput = () => { $("om-other-radio").checked = true; };
+  $("om-apply").onclick = async () => {
+    const picked = modal.element.querySelector('input[name="om"]:checked');
+    const model = (picked && picked.value) || $("om-other").value.trim();
     if (!model || model === d.model) { alert("Pick a different model first."); return; }
     if (!confirm(`Switch the coordinator to ${model}? Claude Code and Open WebUI pause while it loads.`)) return;
-    try { showJob(await api("jobs", {method: "POST", body: {action: "ollama-model", model}}), () => loadOllamaModel()); }
+    try { showJob(await api("jobs", {method: "POST", body: {action: "ollama-model", model}}), () => loadOllamaModel()); modal.close(); }
     catch (e) { alert(e.message); }
   };
 }
 
-// ---------- failover order and provider priority ----------
+// ---------- routing settings behind the alias and provider popups ----------
 let routingState = null;
 async function loadRouting() {
-  const box = document.getElementById("routing-edit");
   try { routingState = await api("routing"); }
-  catch (e) { box.innerHTML = `<p class="err">${esc(e.message)}</p>`; return; }
-  const d = routingState;
-  box.innerHTML = `<div class="card"><h3>Provider priority</h3>
-      <table><thead><tr><th>Provider</th><th>Tier</th><th>Weight</th><th></th></tr></thead><tbody>
-      ${d.providers.map(p => `<tr><td>${esc(p.name)} <span class="muted">${esc(p.type)}${p.enabled ? "" : ", disabled"}</span></td>
-        <td><select data-tier="${esc(p.name)}">${[1, 2, 3].map(t => `<option ${t === p.tier ? "selected" : ""}>${t}</option>`).join("")}</select></td>
-        <td><input type="number" style="width:6em" data-weight="${esc(p.name)}" value="${esc(p.weight)}"></td>
-        <td><button class="btn" data-priority="${esc(p.name)}">Save</button></td></tr>`).join("")}
-      </tbody></table></div>
-    `;
-  box.querySelectorAll("[data-priority]").forEach(button => button.onclick = async () => {
-    const name = button.dataset.priority;
-    const tier = box.querySelector(`[data-tier="${CSS.escape(name)}"]`).value;
-    const weight = box.querySelector(`[data-weight="${CSS.escape(name)}"]`).value;
-    try { showJob(await api("jobs", {method: "POST", body: {action: "priority", name, tier, weight}}), () => { loadRouting(); refresh(); }); }
-    catch (e) { alert(e.message); }
-  });
+  catch (e) { toast(`Could not load the routing: ${e.message}`); return; }
+  if (hub) renderAliases(hub);
 }
 
 // ---------- token history ----------
@@ -1916,51 +2293,71 @@ document.getElementById("th-range").onchange = loadTokenHistory;
 // ---------- Thoth MCP access ----------
 let tmcpState = null;
 async function loadThothMcp() {
-  const box = document.getElementById("tmcp");
   try { tmcpState = await api("thoth-mcp/access"); }
-  catch (e) { box.innerHTML = `<p class="err">${esc(e.message)}</p>`; return; }
-  const d = tmcpState, access = d.access;
-  const select = (attrs, value, withDefault) => `<select ${attrs}>${(withDefault ? ["default", ...d.modes] : d.modes)
-    .map(m => `<option value="${m}" ${m === value ? "selected" : ""}>${m === "default" ? "as default" : m}</option>`).join("")}</select>`;
-  const writes = area => d.tools.filter(t => t.area === area && t.mode === "write").map(t => code(t.name)).join(", ");
-  const reg = d.registration || {};
-  box.innerHTML = `<p>${reg.registered && reg.key_ok
+  catch (e) { document.getElementById("tmcp").innerHTML = `<tr><td colspan="4" class="err">${esc(e.message)}</td></tr>`; return; }
+  renderThothMcp();
+}
+
+const EVERY_CLIENT = "(everyone)";
+const tmcpEntry = client => client === EVERY_CLIENT ? tmcpState.access.defaults : tmcpState.access.clients[client] || {};
+
+function renderThothMcp() {
+  const d = tmcpState, reg = d.registration || {};
+  document.getElementById("tmcp-registration").innerHTML = `${reg.registered && reg.key_ok
       ? `<span class="dot ok"></span> Registered in Claude Code for ${esc(reg.user)} (${code(reg.url)}).`
       : `<span class="dot down"></span> Not usable from Claude Code: ${esc(reg.problem || "not registered")}.`}
       <button class="btn" id="tmcp-register">${reg.registered ? "Register again" : "Register now"}</button>
-      <span class="muted">Then start a new Claude Code session, or run /mcp there.</span></p>
-    <table><thead><tr><th>Information</th><th>Everyone (default)</th>
-      ${d.clients.map(c => `<th>${esc(c)}</th>`).join("")}</tr></thead><tbody>
-    ${d.areas.map(a => `<tr><td><b>${esc(a.area)}</b><div class="muted" style="font-size:12px">${esc(a.description)}
-        ${writes(a.area) ? `<br>write allows: ${writes(a.area)}` : ""}</div></td>
-      <td>${select(`data-default="${esc(a.area)}"`, access.defaults[a.area], false)}</td>
-      ${d.clients.map(c => `<td>${select(`data-client="${esc(c)}" data-area="${esc(a.area)}"`,
-        (access.clients[c] || {})[a.area] || "default", true)}</td>`).join("")}</tr>`).join("")}
-    </tbody></table>
-    <div class="actions"><button class="btn" id="tmcp-readonly">Everything read-only</button>
-      <button class="btn primary" id="tmcp-save">Save</button></div>
-    <p class="muted" id="tmcp-state"></p>`;
-  box.querySelector("#tmcp-register").onclick = async () => {
+      <span class="muted">Then start a new Claude Code session, or run /mcp there.</span>`;
+  document.getElementById("tmcp-register").onclick = async () => {
     try { await api("thoth-mcp/register", {method: "POST", body: {}}); await loadThothMcp(); }
     catch (e) { alert(e.message); }
   };
-  box.querySelector("#tmcp-readonly").onclick = () => {
-    box.querySelectorAll("[data-default]").forEach(s => { s.value = "read"; });
-    box.querySelectorAll("[data-client]").forEach(s => { s.value = "default"; });
-  };
-  box.querySelector("#tmcp-save").onclick = async () => {
-    const body = {defaults: {}, clients: {}};
-    box.querySelectorAll("[data-default]").forEach(s => { body.defaults[s.dataset.default] = s.value; });
-    box.querySelectorAll("[data-client]").forEach(s => {
-      if (s.value === "default") return;
-      (body.clients[s.dataset.client] ||= {})[s.dataset.area] = s.value;
-    });
-    try {
-      await api("thoth-mcp/access", {method: "POST", body});
-      box.querySelector("#tmcp-state").textContent = "Saved. Applies to the next tool call; a running Claude Code session sees new tools after /mcp reconnect or a restart.";
-    } catch (e) { box.querySelector("#tmcp-state").innerHTML = `<span class="err">${esc(e.message)}</span>`; }
+  document.getElementById("tmcp").innerHTML = [EVERY_CLIENT, ...d.clients].map(client => {
+    const entry = tmcpEntry(client);
+    const parts = d.modes.map(mode => [mode, d.areas.map(a => a.area).filter(area => entry[area] === mode)])
+      .filter(([, areas]) => areas.length).map(([mode, areas]) => `<b>${esc(mode)}</b> ${esc(areas.join(", "))}`);
+    return `<tr>${pickCell(client)}<td><b>${client === EVERY_CLIENT ? "Everyone" : esc(client)}</b>
+        <div class="muted">${client === EVERY_CLIENT ? "the default for every client" : "router key"}</div></td>
+      <td>${parts.join(" · ") || '<span class="muted">as Everyone</span>'}</td>
+      <td>${rowActions(client, [["Edit", `data-tmcp-edit="${esc(client)}"`]])}</td></tr>`;
+  }).join("");
+}
+
+// One client's areas, or the same change for several (fields left as they are stay).
+function editThothMcp(clients, clear = null) {
+  const d = tmcpState, single = clients.length === 1 ? clients[0] : null;
+  const title = client => client === EVERY_CLIENT ? "Everyone" : client;
+  const inherit = clients.includes(EVERY_CLIENT) ? [] : [["default", "as Everyone"]];
+  const writes = area => d.tools.filter(t => t.area === area && t.mode === "write").map(t => t.name).join(", ");
+  const modal = openModal(`Thoth MCP access: ${single ? title(single) : `${clients.length} clients`}`, `<div class="form">
+    ${single ? "" : `<p class="muted">${esc(nameList(clients.map(title)))}</p>`}
+    ${d.areas.map(a => `<label>${esc(a.area)}: ${esc(a.description)}${writes(a.area) ? `. Write allows ${esc(writes(a.area))}` : ""}
+      <select data-tmcp-area="${esc(a.area)}">${optionList([...(single ? [] : [UNCHANGED]), ...inherit, ...d.modes.map(m => [m, m])],
+        single ? tmcpEntry(single)[a.area] || "default" : "__keep")}</select></label>`).join("")}
+    <div class="actions"><button class="btn primary" id="tm-save">Save</button></div>
+    <p class="muted">Applies to the next tool call; a running Claude Code session sees new tools after /mcp reconnect or a restart.</p></div>`);
+  modal.element.querySelector("#tm-save").onclick = async () => {
+    const change = {};
+    modal.element.querySelectorAll("[data-tmcp-area]").forEach(select => { if (select.value !== "__keep") change[select.dataset.tmcpArea] = select.value; });
+    if (!Object.keys(change).length) { alert("Change at least one setting."); return; }
+    const body = structuredClone(d.access);
+    for (const client of clients) Object.assign(client === EVERY_CLIENT ? body.defaults : (body.clients[client] ||= {}), change);
+    if (!await saveThothMcp(body)) return;
+    modal.close();
+    if (clear) clear();
   };
 }
+async function saveThothMcp(body) {
+  try { await api("thoth-mcp/access", {method: "POST", body}); }
+  catch (e) { alert(e.message); return false; }
+  toast("Thoth MCP access saved");
+  await loadThothMcp();
+  return true;
+}
+document.getElementById("tmcp-readonly").onclick = () => {
+  if (!tmcpState || !confirm("Make every area read-only for every client? Settings per client are lost.")) return;
+  saveThothMcp({defaults: Object.fromEntries(tmcpState.areas.map(a => [a.area, "read"])), clients: {}});
+};
 
 // ---------- request history ----------
 let historyTab = {rows: [], timer: null, clients: new Set()};
@@ -2088,11 +2485,11 @@ async function loadToolUsage() {
 document.getElementById("tu-group").onchange = loadToolUsage;
 document.getElementById("tu-range").onchange = loadToolUsage;
 function renderLive(live) {
-  document.getElementById("hist-live").innerHTML = live.map(r => `<tr>
-    <td>${r.id}</td><td>${esc(r.client)}</td><td>${fromLabel(r)}</td><td>${esc(r.target || r.alias)}</td><td>${r.seconds} s</td>
+  document.getElementById("hist-live").innerHTML = live.map(r => `<tr>${r.stopping ? '<td class="pick-cell"></td>' : pickCell(r.id)}
+    <td>${r.id} · ${esc(r.client)}<div>${fromLabel(r)}</div></td><td>${esc(r.target || r.alias)}</td><td>${r.seconds} s</td>
     <td><pre class="small">${esc(r.reply || "(waiting for the first words)")}</pre></td>
-    <td>${r.stopping ? "stopping…" : `<button class="btn danger" data-stop-req="${r.id}">Stop</button>`}</td></tr>`).join("")
-    || `<tr><td colspan="7" class="muted">Nothing running.</td></tr>`;
+    <td>${r.stopping ? "stopping…" : rowActions(`request ${r.id}`, [["Stop", `data-stop-req="${r.id}"`, true]])}</td></tr>`).join("")
+    || `<tr><td colspan="6" class="muted">Nothing running.</td></tr>`;
   setBadge("history", live.length);
 }
 async function loadSessions() {
@@ -2258,6 +2655,21 @@ for (const tbody of document.querySelectorAll("section.tab table > tbody[id]")) 
   new MutationObserver(() => paginate(tbody)).observe(tbody, {childList: true});
   paginate(tbody);
 }
+const listBox = id => document.getElementById(id);
+bulkList(listBox("creds"), () => [["Edit", editProviders], ["Test", async (names, clear) => { if (await bulkJob(names.map(name => ({action: "test", name})), refresh)) clear(); }],
+  ["Refresh models", refreshPicked], ["Remove", removeProviders, true]]);
+bulkList(listBox("aliases"), () => [["Edit", editAliases], ["Remove", removeAliases, true]]);
+bulkList(listBox("agents"), () => [["Edit", editAgents], ["Remove", removeAgents, true]]);
+bulkList(listBox("access"), () => [["Edit", editAccessOf], ["Clear access", clearAccess, true]]);
+bulkList(listBox("mcp"), () => [["Enable", (names, clear) => mcpBulk(names, "enable", clear)],
+  ["Disable", (names, clear) => mcpBulk(names, "disable", clear)], ["Remove", (names, clear) => mcpBulk(names, "remove", clear), true]]);
+bulkList(listBox("tmcp"), () => [["Edit", editThothMcp]]);
+bulkList(listBox("services"), () => [["Restart", (names, clear) => servicesAction(names, "restart", clear)],
+  ["Start", (names, clear) => servicesAction(names, "start", clear)], ["Stop", (names, clear) => servicesAction(names, "stop", clear), true]]);
+bulkList(listBox("hist-live"), () => [["Stop", async (ids, clear) => {
+  clear();
+  await eachPicked(ids, "asked to stop", id => api("requests/stop", {method: "POST", body: {id: Number(id)}}));
+}, true]]);
 const TAB_LOADERS = {history: openHistoryTab, usage: () => historyState || loadTokenHistory(),
                      routing: () => { if (!routingState) loadRouting(); return ollamaModelState || loadOllamaModel(); },
                      agents: () => { if (!accessState) loadAccess(); return agentState || loadAgents(); },

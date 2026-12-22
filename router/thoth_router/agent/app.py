@@ -215,8 +215,55 @@ def create_app(paths: Paths | None = None, password_check=check_password) -> Fas
             })
         return {"types": types, "providers": [p.name for p in load_providers(paths)]}
 
+    # What the Hub may run on several rows at once: commands that ask nothing.
+    bulk_actions = ("enable", "disable", "test", "remove", "provider-set", "alias-set", "alias-remove", "routing-order")
+
+    def bulk_argv(body: dict[str, Any]) -> tuple[str, list[str]]:
+        """One job that runs the commands of several rows in turn, going on past a failure."""
+        items = body.get("items")
+        if not isinstance(items, list) or not 1 <= len(items) <= 100:
+            raise HTTPException(status_code=400, detail="bulk needs 1 to 100 items")
+        script = ["failed=0"]
+        for item in items:
+            if not isinstance(item, dict) or item.get("action") not in bulk_actions:
+                raise HTTPException(status_code=400, detail="that action can't run on several rows")
+            title, argv = provider_argv(item)  # every item is checked before anything runs
+            script += [f"echo {shlex.quote('== ' + title)}", f"{shlex.join(argv)} || failed=$((failed + 1))", "echo"]
+        script += [f'echo "{len(items)} changes, $failed failed"', '[ "$failed" -eq 0 ]']
+        if len(items) == 1:
+            return provider_argv(items[0])
+        return f"{len(items)} changes", ["/bin/sh", "-c", "\n".join(script)]
+
+    def provider_settings_argv(name: str, body: dict[str, Any]) -> list[str]:
+        """`thoth provider set` with only the settings that were given."""
+        argv = [_thoth_cli(), "provider", "set", name]
+        limits = {"tier": (int, 1, 3), "weight": (int, -1000, 1000), "price_in": (float, 0, 10_000),
+                  "price_out": (float, 0, 10_000), "prepaid": (float, 0, 1_000_000)}
+        for field, (kind, low, high) in limits.items():
+            if body.get(field) in (None, ""):
+                continue
+            try:
+                value = kind(body[field])
+            except (TypeError, ValueError):
+                raise HTTPException(status_code=400, detail=f"{field} must be a number") from None
+            if not low <= value <= high:
+                raise HTTPException(status_code=400, detail=f"{field} must be between {low} and {high}")
+            argv.append(f"--{field.replace('_', '-')}={value}")
+        if body.get("plan"):
+            provider = next(p for p in load_providers(paths) if p.name == name)
+            if body["plan"] not in (load_catalog(paths)[provider.type].get("plans") or {}):
+                raise HTTPException(status_code=400, detail="unknown plan")
+            argv += ["--plan", body["plan"]]
+        if body.get("privacy_ok") is not None:
+            argv.append("--privacy-ok" if body["privacy_ok"] else "--no-privacy-ok")
+        if len(argv) == 4:
+            raise HTTPException(status_code=400, detail="nothing to change")
+        return argv
+
     def provider_argv(body: dict[str, Any]) -> tuple[str, list[str]]:
         action = body.get("action")
+        if action == "bulk":
+            return bulk_argv(body)
         if action == "add":
             spec = load_catalog(paths).get(str(body.get("type", "")))
             if not spec:
@@ -286,23 +333,31 @@ def create_app(paths: Paths | None = None, password_check=check_password) -> Fas
                 raise HTTPException(status_code=400, detail="alias names use lowercase letters, digits, dots and dashes")
             if action == "alias-remove":
                 return f"Remove alias {alias}", [_thoth_cli(), "alias", "remove", alias]
-            argv = [_thoth_cli(), "alias", "set", alias,
-                    # --opt=value: a value that starts with "-" stays a value.
-                    "--description=" + str(body.get("description", "")).replace("\n", " ")[:200],
-                    "--local" if body.get("local") else "--no-local",
-                    "--local-fallback" if body.get("local_fallback") else "--no-local-fallback",
-                    "--escalate-to=" + str(body.get("escalate_to") or "")]
-            pairs = []
-            for target in body.get("targets") or []:
-                provider, model = str(target.get("provider", "")), str(target.get("model", ""))
-                if not NAME_RE.match(provider) or not model or "," in model or "=" in model:
-                    raise HTTPException(status_code=400, detail="each target needs a provider and one of its models")
-                pairs.append(f"{provider}={model}")
-            argv.append("--targets=" + ",".join(pairs))
+            # Only what was given changes, so a bulk edit leaves the rest alone.
+            argv = [_thoth_cli(), "alias", "set", alias]
+            if "description" in body:
+                # --opt=value: a value that starts with "-" stays a value.
+                argv.append("--description=" + str(body["description"]).replace("\n", " ")[:200])
+            for field in ("local", "local_fallback"):
+                if field in body:
+                    argv.append(("--" if body[field] else "--no-") + field.replace("_", "-"))
+            if "escalate_to" in body:
+                argv.append("--escalate-to=" + str(body["escalate_to"] or ""))
+            if "targets" in body:
+                pairs = []
+                for target in body["targets"] or []:
+                    provider, model = str(target.get("provider", "")), str(target.get("model", ""))
+                    if not NAME_RE.match(provider) or not model or "," in model or "=" in model:
+                        raise HTTPException(status_code=400, detail="each target needs a provider and one of its models")
+                    pairs.append(f"{provider}={model}")
+                argv.append("--targets=" + ",".join(pairs))
             return f"Alias {alias}", argv
 
         if action == "models-refresh":
-            return "Refresh models from every provider", [_thoth_cli(), "provider", "refresh"]
+            names = [str(n) for n in body.get("names") or []]
+            if any(n not in {p.name for p in load_providers(paths)} for n in names):
+                raise HTTPException(status_code=404, detail="unknown provider")
+            return f"Refresh models from {', '.join(names) or 'every provider'}", [_thoth_cli(), "provider", "refresh", *names]
 
         if action == "update-check":
             return "Check for thoth updates", [_thoth_cli(), "update", "--check"]
@@ -319,15 +374,8 @@ def create_app(paths: Paths | None = None, password_check=check_password) -> Fas
         name = str(body.get("name", ""))
         if name not in {p.name for p in load_providers(paths)}:
             raise HTTPException(status_code=404, detail=f"no provider named {name}")
-        if action == "priority":
-            try:
-                tier, weight = int(body.get("tier")), int(body.get("weight"))
-            except (TypeError, ValueError):
-                raise HTTPException(status_code=400, detail="tier and weight must be whole numbers")
-            if tier not in (1, 2, 3) or not -1000 <= weight <= 1000:
-                raise HTTPException(status_code=400, detail="tier is 1, 2 or 3; weight is -1000 to 1000")
-            return f"Priority of {name}: tier {tier}, weight {weight}", \
-                [_thoth_cli(), "provider", "set", name, "--tier", str(tier), "--weight", str(weight)]
+        if action == "provider-set":
+            return f"Settings of {name}", provider_settings_argv(name, body)
         commands = {
             "reauth": ["provider", "reauth", name],
             "test": ["provider", "test", name],
@@ -433,7 +481,11 @@ def create_app(paths: Paths | None = None, password_check=check_password) -> Fas
     async def routing(request: Request):
         whoami(request)
         from ..admin.cli import alias_view, routing_view
-        providers = [{"name": p.name, "type": p.type, "tier": p.tier, "weight": p.weight, "enabled": p.enabled}
+        catalog = load_catalog(paths)
+        providers = [{"name": p.name, "type": p.type, "tier": p.tier, "weight": p.weight, "enabled": p.enabled,
+                      "plan": p.plan, "plans": list((catalog.get(p.type, {}).get("plans") or {}).keys()),
+                      "privacy_ok": p.privacy_ok, "price_in": p.price_in, "price_out": p.price_out,
+                      "prepaid": p.prepaid}
                      for p in load_providers(paths)]
         return {"aliases": await run_in_threadpool(routing_view, paths), "providers": providers,
                 "editor": await run_in_threadpool(alias_view, paths)}

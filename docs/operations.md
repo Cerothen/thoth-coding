@@ -35,6 +35,13 @@ since the last clear, whichever is shorter, and can be widened up to 7 days;
 lines logged while systemd stops a service are left out). The privileged work runs in `thoth-hub-agent` (root, Unix
 socket only); the router itself stays unprivileged.
 
+Each row has one or two buttons and a **More** menu with the rest; settings are
+edited in a popup. Tick rows (or the box in the table header) to edit, test,
+restart or remove several at once: services, providers, aliases, sub-agents,
+tool access, MCP servers, Thoth MCP clients, router keys and running calls.
+In a bulk edit, fields left on "unchanged" stay as they are per row. Provider
+and alias changes are all checked before the first one runs.
+
 Sign-in:
 
 - System password through PAM, for the users in `thoth hub login-users`
@@ -133,7 +140,7 @@ Claude Code gets an MCP server named `thoth` (`http://127.0.0.1:4000/mcp`,
 added with the claude-code router key). It answers questions about this
 install: services and versions, providers, usage limits and costs, routing,
 sub-agents and MCP servers. What each client may see or change is set in the
-Hub's Thoth MCP tab (stored in `/etc/thoth/mcp-access.yaml`): per area,
+Hub's MCP tab, Thoth MCP, Edit (stored in `/etc/thoth/mcp-access.yaml`): per area,
 `off`, `read` or `write`, read-only for everyone by default. Clients are told
 apart by their router key, so give another tool its own key
 (`thoth key add <name>`) and add the server there with
@@ -206,8 +213,8 @@ no API keys.
 - Google can still end the session (a sign-out, a password change, or the browser
   the cookies came from rotating them). Gemini-FastAPI then stays up, and the
   provider shows as failing in the Hub.
-- Browser sign-in (needs the browser-view component): Hub, Providers, Sign in with
-  browser, or `thoth provider browser-login gemini-web`. Chromium opens on the
+- Browser sign-in (needs the browser-view component): Hub, Providers, More, Sign in
+  with browser, or `thoth provider browser-login gemini-web`. Chromium opens on the
   virtual screen with a profile kept in `/var/lib/thoth/gemini-browser/<name>`
   (dev user, 700); sign in there once, then press I'm signed in (Enter in the CLI).
 - The browser is a plain Chromium with no automation flags, because Google refuses
@@ -279,9 +286,9 @@ failed or were cut off", with their token counts.
 - Each alias tries its providers in order; the first answer wins. By default
   the order is tier (1 first), then weight (higher first), then the order
   providers were added. Change a provider's tier and weight in the Hub
-  (Routing and usage, Provider priority) or with
+  (Providers, Edit) or with
   `thoth provider set <name> --tier N --weight N`.
-- An alias can have its own order: Hub (Failover order, move up/down, Save)
+- An alias can have its own order: Hub (Routing, Edit on the alias)
   or `thoth routing order <alias> <p1,p2,...>`; `thoth routing reset <alias>`
   goes back to tier and weight; `thoth routing show` prints every chain.
   Stored in `/etc/thoth/routing.yaml`.
@@ -320,7 +327,7 @@ thoth alias remove thoth-docs
 
 ## Tool access per model and sub-agent
 
-Set in the Hub (Sub-agents tab, Tool access) or with `thoth access`. A change applies to the next tool call, in running
+Set in the Hub (Sub-agents tab: **Edit** on a sub-agent, or on a model under Tool access) or with `thoth access`. A change applies to the next tool call, in running
 sessions too, and the main session is told about it with the next prompt. It covers Claude Code only.
 
 ```

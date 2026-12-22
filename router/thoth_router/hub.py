@@ -53,6 +53,7 @@ def provider_rows(settings: Settings, checked: list[dict[str, Any]]) -> list[dic
     for provider in configured:
         row = dict(by_name.get(provider["name"], {"state": "unchecked"}))
         row.update(name=provider["name"], type=provider.get("type"), tier=provider.get("tier"),
+                   weight=provider.get("weight", 0),
                    enabled=provider.get("enabled", True))
         if not row["enabled"]:
             row["state"] = "disabled"
