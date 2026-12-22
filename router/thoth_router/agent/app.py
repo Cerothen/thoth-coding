@@ -23,6 +23,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 from .. import hubconfig
+from ..admin import toolaccess
 from ..admin.paths import Paths, read_env_file
 from ..admin.store import load_catalog, load_providers
 from . import chat, debug, mcp, pty, services, sessions as claude_sessions, subagents, thoth_mcp
@@ -659,6 +660,25 @@ def create_app(paths: Paths | None = None, password_check=check_password) -> Fas
         name = str(body.get("name", ""))
         audit(user, request, f"created sub-agent {name}")
         return await run_in_threadpool(agent_call, subagents.save, paths, name, body, True)
+
+    @app.get("/tool-access")
+    async def tool_access(request: Request):
+        whoami(request)
+        return await run_in_threadpool(toolaccess.describe, paths)
+
+    @app.post("/tool-access")
+    async def tool_access_save(request: Request):
+        user = whoami(request)
+        body = await request.json()
+        try:
+            if body.get("reset"):
+                await run_in_threadpool(toolaccess.reset, paths)
+            else:
+                await run_in_threadpool(toolaccess.save, paths, body.get("settings"))
+        except toolaccess.AccessError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        audit(user, request, "reset the tool access" if body.get("reset") else "changed the tool access")
+        return await run_in_threadpool(toolaccess.describe, paths)
 
     @app.post("/agents/{name}/{action}")
     async def agents_action(name: str, action: str, request: Request):

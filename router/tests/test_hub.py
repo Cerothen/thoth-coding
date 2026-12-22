@@ -991,21 +991,28 @@ def test_debug_window_defaults_to_the_shorter_of_15_minutes_and_the_last_clear(t
         debug.window_start(thoth_dirs, "1y", now)
 
 
-def test_coordinator_delegate_guard_refuses_main_session_edits_only(tmp_path):
+def run_access_hook(etc, home, payload, **env):
+    """Runs the hook as Claude Code does; returns its hookSpecificOutput."""
     import subprocess
     from pathlib import Path
-    hook = Path(__file__).resolve().parents[2] / "templates" / "claude" / "coordinator-delegate-guard.sh"
+    hook = Path(__file__).resolve().parents[2] / "templates" / "claude" / "tool-access-guard.py"
+    result = subprocess.run([sys.executable, str(hook)], input=json.dumps(payload), capture_output=True, text=True, check=True,
+                            env={"PATH": os.environ["PATH"], "HOME": str(home), "THOTH_ETC": str(etc),
+                                 "ANTHROPIC_MODEL": "thoth-coordinator", **env})
+    return json.loads(result.stdout)["hookSpecificOutput"] if result.stdout.strip() else {}
 
+
+def test_default_tool_access_refuses_only_the_coordinators_edits(tmp_path):
     def decision(payload, **env):
-        result = subprocess.run(["bash", str(hook)], input=json.dumps(payload), capture_output=True, text=True,
-                                env={"PATH": os.environ["PATH"], "ANTHROPIC_MODEL": "thoth-coordinator", **env}, check=True)
-        return json.loads(result.stdout)["hookSpecificOutput"]["permissionDecision"] if result.stdout.strip() else None
+        return run_access_hook(tmp_path, tmp_path, payload, **env).get("permissionDecision")
 
     edit = {"tool_name": "Edit", "tool_input": {"file_path": "a.py"}}
     assert decision(edit) == "deny"
     assert decision({**edit, "agent_id": "a1", "agent_type": "single-file-coder"}) is None
     assert decision(edit, THOTH_COORDINATOR_MAY_EDIT="1") is None
-    assert decision(edit, ANTHROPIC_MODEL="claude-sonnet-5-5") is None
+    assert decision({**edit, "model": "claude-sonnet-5-5"}) is None
+    assert decision({"tool_name": "mcp__serena__replace_content", "tool_input": {}}) == "deny"
+    assert decision({"tool_name": "mcp__serena__find_symbol", "tool_input": {}}) is None
 
     def bash(command):
         return decision({"tool_name": "Bash", "tool_input": {"command": command}})
@@ -1013,6 +1020,93 @@ def test_coordinator_delegate_guard_refuses_main_session_edits_only(tmp_path):
         assert bash(writes) == "deny", writes
     for reads in ("git status", "pytest -q 2>&1 | tail", "ls > /dev/null", "grep -n foo src/x.py", "make test 2>/dev/null"):
         assert bash(reads) is None, reads
+
+    (tmp_path / "tool-access.json").write_text("{broken")
+    assert decision(edit) == "deny"
+
+
+def test_tool_access_layers_and_rules():
+    from thoth_router.admin.toolaccess import guard
+    settings = {
+        "default": {"web": "ask"},
+        "models": {"thoth-coordinator": {"files": "allow", "bash": "deny", "rules": {"allow": ["Bash(git *)", "Bash(ls)"]}},
+                   "opus": {"bash": "auto"}, "claude-*": {"mcp": "deny", "rules": {"allow": ["mcp__searxng__*"]}}},
+        "agents": {"triage": {"bash": "ask", "rules": {"deny": ["Bash(git push *)"]}}},
+    }
+
+    def mode(tool, value="", model="thoth-coordinator", agent=""):
+        key = "command" if tool == "Bash" else "file_path"
+        return guard.decide(guard.access_for(settings, model, agent), tool, {key: value})[0]
+
+    assert mode("Edit", "a.py") == "allow"
+    assert mode("WebSearch") == "ask"
+    # Exceptions must cover every command of the line, and don't lift the files setting.
+    assert mode("Bash", "git status && ls") == "allow"
+    for refused in ("git status; rm -rf x", "git log $(rm x)", "git log `rm x`", "make", "git status\nrm x", "git status & rm x"):
+        assert mode("Bash", refused) == "deny", refused
+    assert mode("Bash", "echo hi > a", model="opus") == "allow"  # the stricter of bash auto and files allow
+    assert mode("Bash", "make", model="opus[1m]") == "auto"
+    assert mode("Bash", "make", model="opus", agent="triage") == "ask"
+    # Never rules hit when any command of the line matches.
+    assert mode("Bash", "cd x && git push origin dev", agent="triage") == "deny"
+    assert mode("Bash", "git push", agent="triage") == "deny"
+    # A sub-agent that inherits the coordinator's model isn't held to the coordinator's entry.
+    assert mode("Bash", "make", agent="general-purpose") == "allow"
+    assert mode("mcp__github__list_issues", model="claude-sonnet-5-5") == "deny"
+    assert mode("mcp__searxng__searxng_web_search", model="claude-sonnet-5-5") == "allow"
+
+
+def test_changed_tool_access_is_told_once_per_change(tmp_path):
+    def note(event, **extra):
+        return run_access_hook(tmp_path, tmp_path, {"hook_event_name": event, "session_id": "s1", **extra}).get("additionalContext")
+
+    assert note("SessionStart") is None and note("UserPromptSubmit") is None  # defaults: CLAUDE.md already says it
+    settings = tmp_path / "tool-access.json"
+    settings.write_text(json.dumps({"default": {}, "models": {}, "agents": {"triage": {"web": "deny"}}}))
+    assert "files" in note("UserPromptSubmit")
+    assert note("UserPromptSubmit") is None
+    assert note("SessionStart")  # after a compaction the note is gone
+    assert "Refused: web" in note("SubagentStart", agent_id="a", agent_type="triage")
+    assert note("SubagentStart", agent_id="b", agent_type="reviewer") is None
+    settings.unlink()
+    assert "Refused: files" in note("UserPromptSubmit")
+    assert note("UserPromptSubmit") is None
+
+
+def test_tool_access_from_the_hub_and_the_cli(hub, tmp_path, monkeypatch, capsys):
+    from thoth_router.admin import cli
+    from thoth_router.agent import subagents
+    monkeypatch.setattr(subagents, "agents_dir", lambda paths: paths.home / "templates" / "claude" / "agents")
+    assert hub.get("/hub/api/tool-access").status_code == 401
+    sign_in(hub)
+    state = hub.get("/hub/api/tool-access").json()
+    assert state["settings"]["models"] == {"thoth-coordinator": {"files": "deny"}} and not state["customised"]
+    assert "triage" in {a["name"] for a in state["agents"]}
+
+    settings = state["settings"]
+    settings["models"]["thoth-coordinator"]["files"] = "allow"
+    settings["agents"]["triage"] = {"bash": "deny", "web": "default", "rules": {"allow": ["Bash(jq *)", ""]}}
+    saved = hub.post("/hub/api/tool-access", headers=CSRF, json={"settings": settings}).json()
+    assert saved["customised"] and saved["settings"]["agents"]["triage"] == {"bash": "deny", "rules": {"allow": ["Bash(jq *)"]}}
+    file = hub.paths.etc / "tool-access.json"
+    assert stat.S_IMODE(file.stat().st_mode) == 0o644  # the dev user's hook reads it
+    edit = {"tool_name": "Edit", "tool_input": {"file_path": "a.py"}, "model": "thoth-coordinator"}
+    assert run_access_hook(hub.paths.etc, tmp_path, edit) == {}
+    for bad in ({"default": {"files": "maybe"}}, {"default": {"nope": "deny"}}, {"agents": {"a b": {}}},
+                {"default": {"rules": {"deny": ["Bash(unclosed"]}}}):
+        assert hub.post("/hub/api/tool-access", headers=CSRF, json={"settings": bad}).status_code == 400
+
+    cli.main(["access", "set", "coordinator", "files=deny", "bash=ask", "--deny", "Bash(git push *)"])
+    cli.main(["access", "test", "coordinator", "Bash", "git push origin dev"])
+    assert capsys.readouterr().out.strip().endswith("refused (from: rule Bash(git push *))")
+    cli.main(["access", "test", "triage", "Bash", "jq . x.json"])
+    assert capsys.readouterr().out.startswith("allow")
+    with pytest.raises(SystemExit):
+        cli.main(["access", "set", "nobody", "files=deny"])
+    cli.main(["access", "reset", "coordinator"])
+    entry = json.loads(file.read_text())
+    assert entry["models"] == {"thoth-coordinator": {"files": "deny"}} and "triage" in entry["agents"]
+    assert hub.post("/hub/api/tool-access", headers=CSRF, json={"reset": True}).json()["customised"] is False
 
 
 def test_sign_ins_survive_an_agent_restart_and_store_no_cookie(tmp_path):

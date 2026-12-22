@@ -310,15 +310,42 @@ thoth alias remove thoth-docs
 ## Coordinator delegation and old tool output
 
 - The coordinator is told to hand file changes to sub-agents; a small local
-  model doesn't always listen. The `coordinator-delegate-guard.sh` hook
-  refuses Edit, Write and file-writing Bash commands (`sed -i`, `tee`, `> file`)
-  in the main session and tells the model which sub-agent to call. Sub-agents
-  are not affected, nor a main session on another model. Allow main-session
-  edits with `THOTH_COORDINATOR_MAY_EDIT=1` in the `env` of
-  `~/.claude/settings.json`.
+  model doesn't always listen. By default thoth refuses Edit, Write, Serena's
+  editing tools and file-writing Bash commands (`sed -i`, `tee`, `> file`) in
+  its main session and names the sub-agent to call. Change that under
+  [Tool access](#tool-access-per-model-and-sub-agent).
 - Once a coordinator prompt passes half its context, the router replaces all
   but the three newest tool results longer than 2000 characters with a short
   note, so old file reads stop filling the context.
+
+## Tool access per model and sub-agent
+
+Set in the Hub (Sub-agents tab, Tool access) or with `thoth access`. A change applies to the next tool call, in running
+sessions too, and the main session is told about it with the next prompt. It covers Claude Code only.
+
+```
+thoth access show
+thoth access set coordinator files=allow              # the coordinator may edit files itself
+thoth access set coordinator bash=deny --allow 'Bash(git status *)' --allow 'Bash(ls *)'
+thoth access set lookup --deny 'Bash(git push *)'
+thoth access test coordinator Bash 'git status'       # what would happen, without running it
+thoth access reset coordinator                        # or no name: everything
+```
+
+- Areas: `files`, `bash`, `web`, `mcp`, `agents`. Modes: `auto` (runs without asking), `allow` (Claude Code's own
+  permission prompts apply), `ask` (always asks), `deny` (refused), `default` (inherit).
+- A sub-agent's setting wins over its model's, which wins over everyone's. When a call touches several areas (`echo x > f`
+  is bash and files), the strictest one counts.
+- Rules: `Tool` or `Tool(pattern)`, `*` matches anything. Never rules come first, then ask rules, then exceptions
+  (`--allow`), then the areas. For Bash the pattern is checked against each command of the line, and an exception must
+  cover all of them; it never lifts the `files` setting. File patterns match the full path: `Edit(*/migrations/*)`.
+- The coordinator's row is for its main session. Sub-agents that inherit its model follow their own row. Other models can
+  be patterns on the command line: `thoth access set 'model:claude-sonnet-*' web=ask`.
+- A sub-agent's own definition (`tools`, `disallowedTools`; Hub, Edit) still applies: `allow` can't add back a tool it leaves out.
+- Saved in `/etc/thoth/tool-access.json` (root writes, the `tool-access-guard.py` hook reads). The older
+  `THOTH_COORDINATOR_MAY_EDIT=1` still works until something is saved here.
+- This guides models, it is not a sandbox: a program started from Bash can still write files. The guards against pushing
+  to `main`, force-pushes and committed secrets stay on whatever is set here.
 
 ## Request history, tool usage and stopping work
 

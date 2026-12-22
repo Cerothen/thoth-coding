@@ -22,7 +22,7 @@ import httpx
 import yaml
 
 from .. import hubconfig
-from . import credcheck, discover, notify
+from . import credcheck, discover, notify, toolaccess
 from .paths import Paths, read_env_file, write_private
 from .render import (ALIAS_FIELDS, build_routes, load_alias_changes, load_aliases, load_routing_order, render_all,
                      upstream_model)
@@ -963,6 +963,43 @@ def cmd_mcp(paths: Paths, args) -> None:
         raise AdminError(f"claude mcp exited with code {result.returncode}")
 
 
+def cmd_access(paths: Paths, args) -> None:
+    """What each model and sub-agent may do in Claude Code."""
+    try:
+        if args.access_cmd == "set":
+            changes = dict(item.partition("=")[::2] for item in args.areas)
+            rules = {kind: getattr(args, kind) for kind in toolaccess.RULE_KINDS}
+            if not changes and not any(rules.values()) and not args.clear_rules:
+                raise AdminError("nothing to change", "e.g. thoth access set coordinator files=allow bash=ask")
+            who = toolaccess.change(paths, args.who, changes, rules, args.clear_rules)
+            print(f"Saved the access of {who}. It applies to the next tool call, in running sessions too.")
+        elif args.access_cmd == "reset":
+            print(f"Back to thoth's defaults: {toolaccess.reset(paths, args.who)}")
+        elif args.access_cmd == "test":
+            mode, why = toolaccess.explain(paths, args.who, args.tool, args.argument)
+            print(f"{mode}: {toolaccess.MODE_HELP[mode]}" + (f" (from: {why})" if why else ""))
+            return
+        _print_access(paths)
+    except toolaccess.AccessError as exc:
+        raise AdminError(str(exc)) from exc
+
+
+def _print_access(paths: Paths) -> None:
+    settings = toolaccess.load(paths)
+    rows = [("everyone", settings["default"])]
+    rows += [(f"model:{name}", entry) for name, entry in settings["models"].items()]
+    rows += [(f"agent:{name}", entry) for name, entry in settings["agents"].items()]
+    width = max(len(name) for name, _ in rows) + 2
+    print("\n" + " " * width + "".join(f"{area:<8}" for area in toolaccess.AREAS))
+    for name, entry in rows:
+        print(f"{name:<{width}}" + "".join(f"{entry.get(area, '-'):<8}" for area in toolaccess.AREAS))
+        for kind, rules in (entry.get("rules") or {}).items():
+            print(f"  {kind}: {', '.join(rules)}")
+    print("\n- = as the row above it: sub-agent, then its model, then everyone")
+    for mode, text in toolaccess.MODE_HELP.items():
+        print(f"{mode:<6} {text}")
+
+
 def cmd_hub(paths: Paths, args) -> None:
     hub_file = paths.etc / "hub.yaml"
     config = hubconfig.load(hub_file)
@@ -1154,6 +1191,23 @@ def build_parser() -> argparse.ArgumentParser:
     mx.add_argument("--callback-port", help="OAuth callback port registered with the client")
     for verb in ("login", "remove", "enable", "disable"):
         msub.add_parser(verb).add_argument("name")
+    ac = sub.add_parser("access", help="what each model and sub-agent may do in Claude Code")
+    acsub = ac.add_subparsers(dest="access_cmd", required=True)
+    acsub.add_parser("show")
+    who_help = "everyone, coordinator, a model alias or a sub-agent (model:NAME or agent:NAME if a name is both)"
+    acs = acsub.add_parser("set", help="change some areas or add rules")
+    acs.add_argument("who", help=who_help)
+    acs.add_argument("areas", nargs="*", metavar="area=mode",
+                     help=f"area: {', '.join(toolaccess.AREAS)}; mode: {', '.join(toolaccess.MODES)} or default")
+    for kind, text in (("deny", "never allow"), ("ask", "always ask first"), ("allow", "allow although the area is refused")):
+        acs.add_argument(f"--{kind}", action="append", metavar="RULE", help=f"{text}, e.g. 'Bash(git push *)'")
+    acs.add_argument("--clear-rules", action="store_true", help="drop this entry's rules first")
+    acr = acsub.add_parser("reset", help="back to thoth's defaults")
+    acr.add_argument("who", nargs="?", default="", help=who_help + "; everything when left out")
+    act = acsub.add_parser("test", help="what would happen to a tool call")
+    act.add_argument("who", help=who_help)
+    act.add_argument("tool", help="e.g. Bash, Edit, mcp__serena__replace_content")
+    act.add_argument("argument", nargs="?", default="", help="the command, file path or URL")
     hub = sub.add_parser("hub", help="who may sign in to the Thoth Hub")
     hsub = hub.add_subparsers(dest="hub_cmd", required=True)
     hsub.add_parser("show")
@@ -1204,6 +1258,8 @@ def main(argv: list[str] | None = None) -> None:
             cmd_hub(paths, args)
         elif args.cmd == "mcp":
             cmd_mcp(paths, args)
+        elif args.cmd == "access":
+            cmd_access(paths, args)
     except AdminError as exc:
         print(f"error: {exc}", file=sys.stderr)
         if exc.fix:

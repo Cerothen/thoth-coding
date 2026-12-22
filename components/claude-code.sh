@@ -38,8 +38,15 @@ claude_router_settings() {
     },
     cleanupPeriodDays: 31,
     hooks: {
+      SessionStart: [{
+        hooks: [{type: "command", command: "~/.claude/hooks/tool-access-guard.py"}]
+      }],
+      SubagentStart: [{
+        hooks: [{type: "command", command: "~/.claude/hooks/tool-access-guard.py"}]
+      }],
       UserPromptSubmit: [{
-        hooks: [{type: "command", command: "~/.claude/hooks/hub-stop-guard.sh"}]
+        hooks: [{type: "command", command: "~/.claude/hooks/hub-stop-guard.sh"},
+                {type: "command", command: "~/.claude/hooks/tool-access-guard.py"}]
       }],
       PreToolUse: [{
         matcher: "*",
@@ -51,8 +58,8 @@ claude_router_settings() {
         matcher: "mcp__.*__browser_(navigate|tabs)",
         hooks: [{type: "command", command: "~/.claude/hooks/untrusted-browser-guard.sh"}]
       }, {
-        matcher: "Edit|Write|MultiEdit|NotebookEdit|Bash",
-        hooks: [{type: "command", command: "~/.claude/hooks/coordinator-delegate-guard.sh"}]
+        matcher: "*",
+        hooks: [{type: "command", command: "~/.claude/hooks/tool-access-guard.py"}]
       }]
     }
   }'
@@ -88,10 +95,12 @@ comp_claude_code_configure() {
 
   run_step mkdir -p "$claude_dir/agents" "$claude_dir/hooks"
   local hook
-  for hook in pre-tool-use-guard untrusted-browser-guard coordinator-delegate-guard hub-stop-guard; do
-    run_step cp "$THOTH_HOME/templates/claude/$hook.sh" "$claude_dir/hooks/"
-    run_step chmod 755 "$claude_dir/hooks/$hook.sh"
+  for hook in pre-tool-use-guard.sh untrusted-browser-guard.sh hub-stop-guard.sh tool-access-guard.py; do
+    run_step cp "$THOTH_HOME/templates/claude/$hook" "$claude_dir/hooks/"
+    run_step chmod 755 "$claude_dir/hooks/$hook"
   done
+  # Replaced by tool-access-guard.py.
+  run_step rm -f "$claude_dir/hooks/coordinator-delegate-guard.sh"
   claude_sync_agents "$claude_dir/agents"
   # Keep a CLAUDE.md the user already edited.
   [[ -f "$claude_dir/CLAUDE.md" ]] || run_step cp "$THOTH_HOME/templates/claude/CLAUDE.md" "$claude_dir/CLAUDE.md"

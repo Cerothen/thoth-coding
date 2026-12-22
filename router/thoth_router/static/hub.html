@@ -210,6 +210,11 @@
   <p class="muted">The coordinator hands work to these. Each one's model is a router alias, so it follows your providers.</p>
   <table><thead><tr><th>Agent</th><th>Model</th><th>Tools</th><th>State</th><th>Actions</th></tr></thead>
   <tbody id="agents"><tr><td colspan="5" class="muted">loading…</td></tr></tbody></table>
+  <h2>Tool access (Claude Code)</h2>
+  <p class="muted">What the coordinator, any other model and each sub-agent may do. Changes apply to the next tool call,
+    in running sessions too. <b>inherit</b> follows the sub-agent's model, then Everyone. This guides models; it is not
+    a sandbox: a program started from bash can still write files.</p>
+  <div id="access"><p class="muted">loading…</p></div>
   </section>
   <section class="tab" data-tab="mcp">
   <h2>MCP servers (Claude Code)
@@ -896,6 +901,7 @@ async function loadAgents() {
   try {
     agentState = await api("agents");
     renderAgents();
+    if (accessState) loadAccess();
   } catch (e) {
     document.getElementById("agents").innerHTML = `<tr><td colspan="5" class="err">${esc(e.message)}</td></tr>`;
   }
@@ -973,6 +979,113 @@ function editAgent(agent = null) {
     } catch (e) { alert(e.message); }
   };
 }
+
+// ---------- tool access per model and sub-agent ----------
+
+let accessState = null;
+async function loadAccess() {
+  try { accessState = await api("tool-access"); }
+  catch (e) { document.getElementById("access").innerHTML = `<p class="err">${esc(e.message)}</p>`; return; }
+  renderAccess();
+}
+
+const RULE_TEXT = {deny: "Never", ask: "Always ask first", allow: "Allow although the area is refused"};
+const accessEntry = (section, name) => section === "default" ? accessState.settings.default : accessState.settings[section][name] || {};
+
+function accessRow(section, name, title, note) {
+  const entry = accessEntry(section, name);
+  const modes = accessState.modes.map(m => m.mode);
+  const cells = accessState.areas.map(({area}) => {
+    const choices = section === "default" ? modes : ["default", ...modes];
+    return `<td><select data-access="${esc(section)}" data-name="${esc(name)}" data-area="${esc(area)}" aria-label="${esc(`${title}: ${area}`)}">${
+      choices.map(m => `<option value="${m}" ${m === (entry[area] || "default") ? "selected" : ""}>${m === "default" ? "inherit" : m}</option>`).join("")}</select></td>`;
+  }).join("");
+  const count = Object.values(entry.rules || {}).reduce((sum, rules) => sum + rules.length, 0);
+  return `<tr><td><b>${esc(title)}</b>${note ? `<div class="muted">${note}</div>` : ""}</td>${cells}
+    <td style="white-space:nowrap"><button class="btn" data-access-rules="${esc(section)}" data-name="${esc(name)}">Rules${count ? ` (${count})` : ""}</button></td></tr>`;
+}
+
+function agentAccessNote(agent) {
+  const limits = [agent.tools && `only ${esc(agent.tools)}`, agent.disallowedTools && `without ${esc(agent.disallowedTools)}`].filter(Boolean);
+  return `sub-agent on ${code(agent.model || "inherit")}${limits.length
+    ? `<br>its definition: ${limits.join(", ")} (this wins over allow here; change it with Edit above)` : ""}`;
+}
+
+function renderAccess() {
+  const box = document.getElementById("access"), d = accessState;
+  const models = [d.coordinator, ...Object.keys(d.settings.models).filter(m => m !== d.coordinator)];
+  const known = new Set(d.agents.map(a => a.name));
+  const orphans = Object.keys(d.settings.agents).filter(name => !known.has(name));
+  const addable = d.models.filter(m => !models.includes(m));
+  box.innerHTML = `<div style="overflow-x:auto"><table><thead><tr><th>Who</th>${d.areas.map(a => `<th title="${esc(a.description)}">${esc(a.area)}</th>`).join("")}<th></th></tr></thead><tbody>
+      ${accessRow("default", "", "Everyone", "the default")}
+      ${models.map(m => accessRow("models", m, m, m === d.coordinator ? "local coordinator (main session)" : "model")).join("")}
+      ${d.agents.map(a => accessRow("agents", a.name, a.name, agentAccessNote(a))).join("")}
+      ${orphans.map(name => accessRow("agents", name, name, "sub-agent, not in ~/.claude/agents")).join("")}
+    </tbody></table></div>
+    <div class="actions">
+      <select id="access-model"><option value="">Add a model…</option>${addable.map(m => `<option>${esc(m)}</option>`).join("")}</select>
+      <button class="btn" id="access-reset" ${d.customised ? "" : "disabled"}>Reset to thoth's defaults</button></div>
+    <p class="muted">${d.areas.map(a => `<b>${esc(a.area)}</b>: ${esc(a.description)}`).join("<br>")}</p>
+    <p class="muted">${d.modes.map(m => `<b>${esc(m.mode)}</b>: ${esc(m.description)}`).join(" · ")}</p>`;
+}
+
+async function saveAccess(body, message) {
+  try {
+    accessState = await api("tool-access", {method: "POST", body});
+    toast(message);
+  } catch (e) { alert(e.message); }
+  // Also after a failure, so the table shows what is really saved.
+  await loadAccess();
+}
+
+function changedAccess(section, name, change) {
+  const settings = structuredClone(accessState.settings);
+  const entry = section === "default" ? settings.default : (settings[section][name] ||= {});
+  Object.assign(entry, change);
+  return settings;
+}
+
+function editAccessRules(section, name) {
+  const rules = accessEntry(section, name).rules || {};
+  const title = name || "Everyone";
+  const modal = openModal(`Rules for ${title}`, `
+    <p class="muted">One rule a line: a tool, or a tool with a pattern in brackets; * matches anything. A Bash pattern is
+      checked against each command of a line. Examples: ${code("Bash(git push *)")}, ${code("Edit(*/migrations/*)")},
+      ${code("mcp__serena__*")}, ${code("WebFetch(https://docs.python.org/*)")}.</p>
+    ${Object.entries(RULE_TEXT).map(([kind, text]) => `<label>${text}<textarea data-rules="${kind}" rows="4"
+      style="width:100%;font:12.5px ui-monospace, monospace">${esc((rules[kind] || []).join("\n"))}</textarea></label>`).join("")}
+    <div class="actions"><button class="btn primary" id="access-rules-save">Save</button></div>`, {wide: true});
+  modal.element.querySelector("#access-rules-save").onclick = async () => {
+    const edited = {};
+    modal.element.querySelectorAll("[data-rules]").forEach(t => { edited[t.dataset.rules] = t.value.split("\n"); });
+    try { accessState = await api("tool-access", {method: "POST", body: {settings: changedAccess(section, name, {rules: edited})}}); }
+    catch (e) { alert(e.message); return; }
+    modal.close();
+    toast(`Rules for ${title} saved`);
+    renderAccess();
+  };
+}
+
+document.getElementById("access").addEventListener("change", e => {
+  const select = e.target.closest("select");
+  if (select.id === "access-model") {
+    if (!select.value) return;
+    accessState.settings.models[select.value] = {};  // saved once something is set for it
+    renderAccess();
+    return;
+  }
+  const {access: section, name, area} = select.dataset;
+  saveAccess({settings: changedAccess(section, name, {[area]: select.value})},
+             `${name || "Everyone"}: ${area} ${select.value === "default" ? "inherit" : select.value}`);
+});
+document.getElementById("access").addEventListener("click", e => {
+  const rules = e.target.closest("[data-access-rules]");
+  if (rules) return editAccessRules(rules.dataset.accessRules, rules.dataset.name);
+  if (e.target.id === "access-reset" && confirm("Put back thoth's default tool access? Your changes and rules are lost.")) {
+    saveAccess({reset: true}, "Tool access is back to the defaults");
+  }
+});
 
 let lastReset = 0;
 async function resetDebug() {
@@ -2147,7 +2260,7 @@ for (const tbody of document.querySelectorAll("section.tab table > tbody[id]")) 
 }
 const TAB_LOADERS = {history: openHistoryTab, usage: () => historyState || loadTokenHistory(),
                      routing: () => { if (!routingState) loadRouting(); return ollamaModelState || loadOllamaModel(); },
-                     agents: () => agentState || loadAgents(),
+                     agents: () => { if (!accessState) loadAccess(); return agentState || loadAgents(); },
                      mcp: () => { if (!tmcpState) loadThothMcp(); return mcpState || loadMcp(); },
                      providers: () => usageCheckedAt && Date.now() - new Date(usageCheckedAt).getTime() < 300000 ? renderUsage(document.getElementById("usage")) : loadUsage()};
 // Old tab names in saved links.
