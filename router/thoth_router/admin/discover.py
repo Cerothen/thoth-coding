@@ -77,7 +77,8 @@ def discover(paths: Paths, provider: Provider, spec: dict[str, Any], secrets: di
         ids = _ids(_get(f"{base_url or 'https://api.anthropic.com'}/v1/models",
                         {"x-api-key": key, "authorization": f"Bearer {key}", "anthropic-version": "2023-06-01"}))
     elif kind == "gemini-api":
-        payload = _get(f"https://generativelanguage.googleapis.com/v1beta/models?key={key}&pageSize=200", {})
+        # The key goes in a header: error messages print the URL.
+        payload = _get("https://generativelanguage.googleapis.com/v1beta/models?pageSize=200", {"x-goog-api-key": key})
         ids = [m["name"].removeprefix("models/") for m in payload.get("models", [])
                if "generateContent" in m.get("supportedGenerationMethods", [])]
     else:  # oauth: whatever the gateway now serves for this login
@@ -330,3 +331,78 @@ def remap_offers(offers: dict[str, Any], chosen: list[str]) -> dict[str, str]:
         if model:
             mapped[alias] = model
     return mapped
+
+
+# ---------- refreshing the choice ----------
+
+def model_family(model: str) -> tuple[str, tuple[int, ...]]:
+    """Splits a model name into its family and version.
+
+    claude-opus-5-5 -> ("claude-opus", (5, 5)). Release dates and build numbers
+    are ignored, and sizes such as 70b stay in the family, so a larger or
+    smaller model never counts as a newer version."""
+    family, version = [], []
+    for part in re.sub(r"\d{4}-\d{2}-\d{2}", "", model).split("-"):
+        if re.fullmatch(r"\d{3,}", part):  # a date or build number
+            continue
+        # Plain numbers (5, 5.6) and a name with its version attached (qwen3, o4).
+        match = re.fullmatch(r"(.*?[A-Za-z])?(\d+(?:\.\d+)*)", part)
+        if match:
+            version += [int(n) for n in match[2].split(".")]
+            part = match[1] or ""
+        if part:
+            family.append(part)
+    while version and version[-1] == 0:  # 3.0 is 3
+        version.pop()
+    return "-".join(family), tuple(version)
+
+
+@dataclass
+class Refresh:
+    """What a refresh changes for one provider."""
+    models: list[str]                       # the new choice
+    offers: dict[str, str]                  # router alias -> model
+    added: list[str] = field(default_factory=list)
+    dropped: list[str] = field(default_factory=list)
+    unlisted: list[str] = field(default_factory=list)  # gone, but nothing can take their place
+    moved: dict[str, tuple[str, str]] = field(default_factory=dict)  # alias -> (old, new)
+
+
+def refresh_choice(found: Detection, models: list[str], offers: dict[str, str]) -> Refresh:
+    """Brings a provider's chosen models up to date without asking.
+
+    Only newer versions of models already in use are added, never one that
+    costs extra. A model the provider no longer lists is dropped only when
+    another version replaces it, so an alias is never left without its target.
+    An alias follows to the newest version, unless it was kept on an older one
+    while a newer one was already in use."""
+    usable = set(found.usable)
+    free = [m for m in found.usable if m not in found.access.extra]
+    result = Refresh(models=[], offers=dict(offers))
+    replacement: dict[str, str] = {}
+    for model in models:
+        family, version = model_family(model)
+        in_use = [m for m in models if m in usable and model_family(m)[0] == family]
+        candidates = [m for m in dict.fromkeys(in_use + free) if model_family(m)[0] == family]
+        newest = max(candidates, key=lambda m: model_family(m)[1], default=None)
+        listed = model in usable
+        if newest and newest != model:
+            # Kept on an older version on purpose if a newer one was already in use.
+            kept_back = any(model_family(m)[1] > version for m in in_use)
+            if not listed or (model_family(newest)[1] > version and not kept_back):
+                replacement[model] = newest
+        if listed or not newest:
+            result.models.append(model)
+            if not listed:
+                result.unlisted.append(model)
+        else:
+            result.dropped.append(model)
+    for new in replacement.values():
+        if new not in result.models:
+            result.models.append(new)
+            result.added.append(new)
+    for alias, old in offers.items():
+        if old in replacement:
+            result.offers[alias] = replacement[old]
+            result.moved[alias] = (old, replacement[old])
+    return result

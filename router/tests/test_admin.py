@@ -574,3 +574,70 @@ def test_alias_add_edit_targets_and_remove(admin, thoth_dirs, tmp_path):
     assert "opus" not in routes()
     admin("provider", "undo")  # brings opus back with its targets cleared, as before the removal
     assert "opus" in routes() and routes()["opus"]["targets"] == []
+
+
+def test_model_family_ignores_dates_and_keeps_sizes():
+    family = discover.model_family
+    assert family("claude-opus-5-5") == ("claude-opus", (5, 5))
+    assert family("claude-opus-5.6") == ("claude-opus", (5, 6))
+    assert family("claude-opus-4-20250514") == ("claude-opus", (4,))
+    assert family("gpt-5-2026-08-06") == ("gpt", (5,))
+    assert family("gemini-3.0-pro") == family("gemini-3-pro")
+    assert family("qwen3-32b") == ("qwen-32b", (3,))
+    assert family("llama-3.3-70b")[0] != family("llama-3.1-405b")[0]
+
+
+def refresh_of(available, models, offers, **access):
+    found = discover.Detection(available=available, access=discover.Access(**access), suggested=[])
+    return discover.refresh_choice(found, models, offers)
+
+
+def test_refresh_choice_moves_aliases_to_newer_versions():
+    result = refresh_of(["opus-5", "opus-5.5", "opus-6", "other-9"], ["opus-5.5"], {"opus": "opus-5.5"})
+    assert result.models == ["opus-5.5", "opus-6"] and result.added == ["opus-6"]
+    assert result.offers == {"opus": "opus-6"}
+    # An older version kept on purpose, with the newer one already in use, stays.
+    kept = refresh_of(["opus-5", "opus-6"], ["opus-5", "opus-6"], {"opus": "opus-5"})
+    assert kept.offers == {"opus": "opus-5"} and not kept.moved and not kept.added
+    # Also when an even newer one appears: only the alias on the newest version moves.
+    later = refresh_of(["opus-5", "opus-6", "opus-7"], ["opus-5", "opus-6"], {"opus": "opus-5", "review": "opus-6"})
+    assert later.offers == {"opus": "opus-5", "review": "opus-7"}
+
+
+def test_refresh_choice_handles_removed_and_paid_models():
+    gone = refresh_of(["opus-6", "x-1"], ["opus-5", "x-1"], {"opus": "opus-5"})
+    assert gone.models == ["x-1", "opus-6"] and gone.dropped == ["opus-5"] and gone.offers == {"opus": "opus-6"}
+    # Nothing replaces it: the alias keeps its target.
+    stuck = refresh_of(["x-1"], ["opus-5"], {"opus": "opus-5"})
+    assert stuck.models == ["opus-5"] and stuck.unlisted == ["opus-5"] and stuck.offers == {"opus": "opus-5"}
+    # Never switches to a model that costs extra or that the account can't use.
+    paid = refresh_of(["opus-5", "opus-6", "opus-7"], ["opus-5"], {"opus": "opus-5"},
+                      extra={"opus-6": "$"}, blocked={"opus-7": "needs Max"})
+    assert paid.models == ["opus-5"] and not paid.moved
+
+
+def test_provider_refresh_updates_routes_and_survives_a_broken_provider(admin, thoth_dirs, tmp_path, monkeypatch, capsys):
+    admin("provider", "add", "anthropic-api", "--name", "anth", "--api-key-file", key_file(tmp_path), "--no-test")
+    admin("provider", "add", "oneprovider", "--name", "op", "--api-key-file", key_file(tmp_path), "--no-test")
+
+    def listing(paths, provider, spec, secrets):
+        if provider.name == "op":
+            raise discover.DiscoveryError("down")
+        return ["claude-haiku-5-5", "claude-opus-5-5", "claude-opus-5-6", "claude-sonnet-5-5"]
+    monkeypatch.setattr(discover, "discover", listing)
+
+    def opus():
+        routes = yaml.safe_load(thoth_dirs.routes_file.read_text())
+        return {t["provider"]: t["model"] for t in routes["aliases"]["thoth-multi-file"]["targets"]}
+    before = opus()
+    admin("provider", "refresh", "--dry-run")
+    assert opus() == before
+    admin("provider", "refresh")
+    assert opus() == {**before, "anth": "anth/claude-opus-5-6"}
+    assert "op: could not list models" in capsys.readouterr().out
+    admin("provider", "refresh")
+    assert "no changes" in capsys.readouterr().out
+    admin("provider", "undo")
+    assert opus() == before
+    with pytest.raises(SystemExit):
+        admin("provider", "refresh", "op")

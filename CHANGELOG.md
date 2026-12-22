@@ -5,10 +5,12 @@ All user-facing changes are recorded here. Releases use `YY.MM.DDHHmm` (UTC) ver
 ## [Unreleased]
 
 ### NEW
+- **Refresh models** button in the Hub (Providers and Sub-agents tabs) and `thoth provider refresh [name...] [--dry-run]`: asks every provider which models it serves now, adds newer versions of the ones in use, and moves router aliases, and so the sub-agents, to them. Models that cost extra are only listed.
 
 ### IMPROVED
 
 ### FIXED
+- Gemini API: a failed model listing printed the API key as part of the URL.
 
 ## [26.12.141732]
 

@@ -773,6 +773,9 @@ def test_models_job_passes_hub_checkboxes_and_detection_endpoint(hub, monkeypatc
     assert hub.get("/hub/api/providers/ghost/models").status_code == 404
     bad = hub.post("/hub/api/jobs", headers=CSRF, json={"action": "models", "name": "op", "models": ["m1; rm"]})
     assert bad.status_code == 400
+    refresh = hub.post("/hub/api/jobs", headers=CSRF, json={"action": "models-refresh"})
+    assert refresh.status_code == 200
+    hub.post(f"/hub/api/jobs/{refresh.json()['id']}/cancel", headers=CSRF)
     job = hub.post("/hub/api/jobs", headers=CSRF, json={"action": "models", "name": "op", "models": ["m1", "m2"]}).json()
     for _ in range(100):
         snap = hub.get(f"/hub/api/jobs/{job['id']}").json()

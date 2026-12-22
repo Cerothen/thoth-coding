@@ -176,7 +176,8 @@
   <div class="grid" id="setup"></div>
   </section>
   <section class="tab" data-tab="providers">
-  <h2>Providers <button class="btn primary" id="add-provider">Add provider</button></h2>
+  <h2>Providers <button class="btn primary" id="add-provider">Add provider</button>
+    <button class="btn" data-refresh-models title="Ask every provider which models it serves now, and move aliases and sub-agents to newer versions">Refresh models</button></h2>
   <div class="strip" id="cred-counts"></div>
   <p class="muted" id="cred-checked"></p>
   <table><thead><tr><th>Provider</th><th>Type</th><th>Tier</th><th>Expires / age</th><th>Last OK test</th><th>Last error</th><th>Actions</th></tr></thead>
@@ -204,7 +205,8 @@
 
   </section>
   <section class="tab" data-tab="agents">
-  <h2>Sub-agents (Claude Code) <button class="btn primary" id="agent-add">Add sub-agent</button></h2>
+  <h2>Sub-agents (Claude Code) <button class="btn primary" id="agent-add">Add sub-agent</button>
+    <button class="btn" data-refresh-models title="Ask every provider which models it serves now, and move aliases and sub-agents to newer versions">Refresh models</button></h2>
   <p class="muted">The coordinator hands work to these. Each one's model is a router alias, so it follows your providers.</p>
   <table><thead><tr><th>Agent</th><th>Model</th><th>Tools</th><th>State</th><th>Actions</th></tr></thead>
   <tbody id="agents"><tr><td colspan="5" class="muted">loading…</td></tr></tbody></table>
@@ -525,6 +527,14 @@ async function providerJob(action, name) {
   if (action === "browser-login") return browserSignIn(name);
   if (action === "remove" && !confirm(`Remove provider ${name}? (thoth provider undo brings it back)`)) return;
   try { showJob(await api("jobs", {method: "POST", body: {action, name}})); } catch (e) { alert(e.message); }
+}
+
+// Sub-agents follow router aliases, so one refresh covers providers and sub-agents.
+async function refreshModels() {
+  try {
+    const job = await api("jobs", {method: "POST", body: {action: "models-refresh"}});
+    showJob(job, () => { refresh(); loadAgents(); loadRouting(); });
+  } catch (e) { alert(e.message); }
 }
 
 function showJob(job, onDone = null) {
@@ -1633,6 +1643,7 @@ document.addEventListener("click", event => {
   else if (b.dataset.mcpAction) mcpAction(b.dataset.mcp, b.dataset.mcpAction);
 });
 document.getElementById("add-provider").onclick = addProvider;
+document.querySelectorAll("[data-refresh-models]").forEach(b => { b.onclick = refreshModels; });
 document.getElementById("terminal-button").onclick = openTerminal;
 document.getElementById("manage-keys").onclick = manageKeys;
 document.getElementById("mcp-check").onclick = () => loadMcp(true);

@@ -65,6 +65,7 @@ Providers (plans, subscriptions, keys)
   provider set <name> [--tier] [--weight] [--models] [--plan] [--offer alias=model]
                      [--privacy-ok|--no-privacy-ok]
   provider models <name> [--choose]      list served models, or detect and pick again
+  provider refresh [name...] [--dry-run]  find new models everywhere; aliases and sub-agents move to newer versions
   provider reauth|test <name>            (test --all checks everything)
   provider undo
   routing show                           failover chain per alias

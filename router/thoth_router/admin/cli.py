@@ -668,6 +668,62 @@ def cmd_models(paths: Paths, args) -> None:
         print(f"  {model_id}")
 
 
+def _refresh_provider(paths: Paths, provider: Provider, spec: dict[str, Any], secrets: dict[str, str]) -> bool:
+    """Updates one provider's models and offers in place, printing what changed."""
+    found = discover.detect(paths, provider, spec, secrets)
+    before = plan_models(spec, provider)
+    result = discover.refresh_choice(found, before, provider_offers(spec, provider))
+    print(f"{provider.name}: {len(found.available)} models listed, {len(result.models)} in use")
+    if result.added:
+        print(f"  new: {', '.join(result.added)}")
+    if result.dropped:
+        print(f"  no longer served, replaced: {', '.join(result.dropped)}")
+    for alias, (old, new) in sorted(result.moved.items()):
+        print(f"  {alias}: {old} -> {new}")
+    if result.unlisted:
+        print(f"  warning: no longer listed, kept because nothing replaces them: {', '.join(result.unlisted)}")
+    unused = [m + (" ($)" if m in found.access.extra else "") for m in found.usable if m not in result.models]
+    if unused:
+        more = f" and {len(unused) - 15} more" if len(unused) > 15 else ""
+        print(f"  also available, not in use: {', '.join(unused[:15])}{more}")
+    if result.models == before and not result.moved:
+        print("  no changes")
+        return False
+    provider.models = result.models
+    provider.offers = result.offers or {NO_OFFERS: ""}
+    return True
+
+
+def cmd_refresh(paths: Paths, args) -> None:
+    """Asks every enabled provider (or the named ones) for its models and moves
+    the router aliases, and so the sub-agents, to newer versions."""
+    catalog = load_catalog(paths)
+    providers = load_providers(paths)
+    chosen = [find(providers, name) for name in args.names] or [p for p in providers if p.enabled]
+    if not chosen:
+        raise AdminError("no enabled providers", "add one with: thoth provider add <type>")
+    secrets = read_env_file(paths.secrets_file)
+    changed, failed = [], []
+    for provider in chosen:
+        try:
+            if _refresh_provider(paths, provider, catalog[provider.type], secrets):
+                changed.append(provider.name)
+        except (discover.DiscoveryError, ValueError) as exc:  # one broken provider must not stop the rest
+            print(f"{provider.name}: could not list models, left as it was ({exc})")
+            failed.append(provider.name)
+    if changed and args.dry_run:
+        print("Dry run: nothing saved.")
+    elif changed:
+        backup(paths, "models-refresh")
+        save_providers(paths, providers)
+        _apply(paths, f"refreshed models for {', '.join(changed)}")
+    if any(catalog[p.type]["cliproxy"]["kind"] in ("oauth", "copilot") for p in chosen):
+        print("Sign-in providers are listed by the gateway, which updates its own list every 3 hours and when it "
+              "starts. If a new model is missing: thoth restart cliproxyapi, then refresh again.")
+    if len(failed) == len(chosen):
+        raise AdminError("no provider could list its models", "see: thoth provider test --all")
+
+
 def cmd_undo(paths: Paths, args) -> None:
     last = latest_backup(paths)
     if not last:
@@ -1010,6 +1066,9 @@ def build_parser() -> argparse.ArgumentParser:
     mo.add_argument("name", nargs="?")
     mo.add_argument("--choose", action="store_true", help="detect this provider's models and pick again")
     mo.add_argument("--pick", metavar="A,B", help="with --choose: use these models without asking")
+    rf = psub.add_parser("refresh", help="ask providers for their models and move aliases to newer versions")
+    rf.add_argument("names", nargs="*", metavar="name", help="default: every enabled provider")
+    rf.add_argument("--dry-run", action="store_true", help="show the changes without saving them")
     psub.add_parser("undo")
     bl = psub.add_parser("browser-login", help="gemini-web: sign in to Google once in a saved browser profile")
     bl.add_argument("name")
@@ -1123,6 +1182,7 @@ def main(argv: list[str] | None = None) -> None:
         elif args.cmd == "provider":
             handlers = {"catalog": cmd_catalog, "list": cmd_list, "add": cmd_add, "remove": cmd_remove,
                         "set": cmd_set, "reauth": cmd_reauth, "test": cmd_test, "models": cmd_models,
+                        "refresh": cmd_refresh,
                         "undo": cmd_undo, "browser-login": cmd_browser_login,
                         "cookie-refresh": cmd_cookie_refresh,
                         "enable": lambda p, a: cmd_toggle(p, a, True),

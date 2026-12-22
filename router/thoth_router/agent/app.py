@@ -300,6 +300,9 @@ def create_app(paths: Paths | None = None, password_check=check_password) -> Fas
             argv.append("--targets=" + ",".join(pairs))
             return f"Alias {alias}", argv
 
+        if action == "models-refresh":
+            return "Refresh models from every provider", [_thoth_cli(), "provider", "refresh"]
+
         if action == "update-check":
             return "Check for thoth updates", [_thoth_cli(), "update", "--check"]
 

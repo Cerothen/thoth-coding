@@ -223,6 +223,17 @@ no API keys.
 
 ## Model names
 
+**Refresh models** in the Hub (Providers and Sub-agents tabs), or
+`thoth provider refresh`, asks every enabled provider which models it serves now:
+
+- A newer version of a model you use is added, and the aliases on the old one move to it. Sub-agents follow their alias.
+- An alias you kept on an older version while the newer one was already in use stays there.
+- A model that is gone is dropped if another version replaces it; otherwise it is kept, with a warning.
+- Models from other families, and ones that cost extra (`$`), are only listed. Tick them with **Pick models**.
+- `--dry-run` shows the changes without saving; `thoth provider undo` reverts a refresh.
+- Providers you sign in to (Claude, ChatGPT, Copilot and so on) are listed by CLIProxyAPI, which updates its list
+  every 3 hours and at start. `thoth restart cliproxyapi` fetches it now.
+
 Provider model names change often. `thoth provider models <name>` shows what
 the gateway actually serves; fix a provider with
 `thoth provider set <name> --models a,b`.
