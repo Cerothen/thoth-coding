@@ -5,6 +5,14 @@ All user-facing changes are recorded here. Releases use `YY.MM.DDHHmm` (UTC) ver
 ## [Unreleased]
 
 ### NEW
+
+### IMPROVED
+
+### FIXED
+
+## [26.12.220325]
+
+### NEW
 - **Tool access** per model and sub-agent for Claude Code (Hub, Sub-agents tab, and `thoth access`): set file edits, bash, web, MCP and sub-agents to auto, allow, ask or deny for everyone, the local coordinator, any other model or one sub-agent, plus rules such as `Bash(git push *)`. Changes apply to the next tool call, without a restart. The coordinator still can't edit files until you allow it.
 - .NET for C#, VB and F# in the full profile: the .NET 10 SDK, `dotnet-ef`, `csharpier`, `fantomas` and `reportgenerator`.
 - Tools for more languages: C/C++ (clang, clangd, clang-tidy, cmake, ninja, gdb, cppcheck), Ruby (ruby-lsp, rubocop, rspec), Kotlin (compiler, ktlint), PowerShell 7, shell (bash-language-server, bats) and SQL (sqlfluff).
