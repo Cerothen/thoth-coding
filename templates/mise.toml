@@ -1,4 +1,4 @@
-# Dev toolchains for the dev user (managed by mise; Rust uses rustup, PHP uses apt).
+# Dev toolchains for the dev user (managed by mise; Rust uses rustup, PHP, .NET, Ruby and C/C++ use apt).
 # Language servers, linters and test runners are added by components/toolchains.sh
 # with each language's own installer (npm, go install, uv, composer, luarocks).
 [tools]
@@ -9,8 +9,10 @@ go = "latest"
 java = "temurin-25"
 maven = "latest"
 gradle = "latest"
+kotlin = "latest"
 lua = "5.4"
 python = "3.12"
+ktlint = "latest"
 "cargo:stylua" = "latest"
 "aqua:LuaLS/lua-language-server" = "latest"
 "aqua:golangci/golangci-lint" = "latest"

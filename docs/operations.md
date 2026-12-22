@@ -403,6 +403,21 @@ stops before touching the next one. Results go to the hub and the webhook.
 `thoth update --schedule weekly` adds a Sunday 04:00 check (add `--auto-apply`
 to install automatically).
 
+## Languages and their tools
+
+The full profile installs a compiler or runtime, linter, formatter and test runner for C#, VB, F#,
+JS/TS, Python, Go, Rust, Java, Kotlin, C/C++, PHP, Ruby, Lua, shell, PowerShell and SQL.
+Sub-agents read the list from `~/.claude/rules/thoth-languages.md` (rewritten on every update).
+
+- .NET is the `DOTNET_CHANNEL` line in `versions.lock` (an LTS), from apt: Ubuntu's own package, or
+  Microsoft's repo on Debian. Tests for a project that targets an older .NET need that runtime too,
+  or `DOTNET_ROLL_FORWARD=Major`.
+- Serena downloads the language server itself the first time a language is used in a project.
+- To add a language, put it in a file of your own, such as `~/.config/mise/conf.d/mine.toml`, and run
+  `mise install`. thoth overwrites `~/.config/mise/config.toml`.
+- code-server, CloudCLI and the MCP bridge don't read `~/.bashrc`; `dev_service_path` in
+  `lib/common.sh` lists the tool folders they get.
+
 ## Known limits
 
 - Gemini-FastAPI has no tagged releases; `versions.lock` follows `main` until a commit SHA is pinned.

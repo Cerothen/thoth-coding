@@ -39,7 +39,8 @@ comp_mcpo_configure() {
   write_if_changed "$THOTH_ETC/env/mcpo.env" "MCPO_API_KEY=$(secret_get_or_create MCPO_API_KEY)
 MCPO_PORT=$MCPO_PORT
 MCPO_CONFIG=$THOTH_ETC/mcpo/config.json
-PATH=$(user_home "$DEV_USER")/.local/bin:/usr/local/bin:/usr/bin:/bin" 600 || true
+DOTNET_CLI_TELEMETRY_OPTOUT=1
+PATH=$(dev_service_path)" 600 || true
 
   DEV_USER="$DEV_USER" MCPO_PYTHON="$(current_link mcpo)/venv/bin/python" \
     MCPO_LAUNCHER="$(stable_thoth_home)/templates/mcpo/launch.py" \

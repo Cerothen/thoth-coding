@@ -36,7 +36,8 @@ comp_cloudcli_configure() {
   write_if_changed "$THOTH_ETC/env/cloudcli.env" "SERVER_PORT=3001
 PORT=3001
 HOST=$(service_bind cloudcli "$BIND_ADDR")
-PATH=$(user_home "$DEV_USER")/.local/bin:/usr/local/bin:/usr/bin:/bin" 600 || true
+DOTNET_CLI_TELEMETRY_OPTOUT=1
+PATH=$(dev_service_path)" 600 || true
   DEV_USER="$DEV_USER" CLOUDCLI_BIN="$(cloudcli_bin)" \
     install_unit thoth-cloudcli.service DEV_USER CLOUDCLI_BIN
   enable_and_restart thoth-cloudcli

@@ -33,6 +33,11 @@ PYTHON_VERSION=3.12
 OPEN_WEBUI_PYTHON=3.12
 GEMINI_FASTAPI_PYTHON=3.13
 
+# .NET SDK for C#, VB and F# (an LTS line; Serena needs 10.0 or newer), and the
+# newest PowerShell that runs on it.
+DOTNET_CHANNEL=10.0
+POWERSHELL_VERSION=7.6.*
+
 # Fallback binaries, used only when the distro has no package for a tool.
 RIPGREP_VERSION=14.1.1
 FD_VERSION=10.2.0

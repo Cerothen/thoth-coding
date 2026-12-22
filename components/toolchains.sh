@@ -10,6 +10,7 @@ comp_toolchains_install() {
   ensure_optional_pkgs ripgrep fd-find yq shellcheck shfmt git-lfs httpie editorconfig
   toolchains_install_gh
   toolchains_install_php
+  toolchains_install_dotnet
   local home
   home="$(user_home "$DEV_USER")"
   # mise and rustup install per user into ~/.local and ~/.cargo; both skip
@@ -29,6 +30,9 @@ comp_toolchains_install() {
 # language. Each line is independent and skips work already done.
 toolchains_install_dev_tools() {
   ensure_optional_pkgs luarocks liblua5.4-dev "php8.4-xdebug" "php8.4-intl"
+  # C / C++, Ruby (its gems compile native code), shell tests
+  ensure_optional_pkgs build-essential clang clangd clang-format clang-tidy cmake ninja-build gdb cppcheck
+  ensure_optional_pkgs ruby-full libyaml-dev bats
   local -a steps=(
     # JavaScript / TypeScript
     '"$HOME"/.local/bin/mise exec node -- npm install -g --no-fund --no-audit typescript typescript-language-server eslint prettier vitest @biomejs/biome'
@@ -48,6 +52,20 @@ toolchains_install_dev_tools() {
     '[ -x ~/.cargo/bin/cargo-nextest ] || curl -fsSL https://get.nexte.st/latest/linux | tar -xzf - -C ~/.cargo/bin'
     # Lua
     'command -v luarocks >/dev/null && luarocks --local install busted && luarocks --local install luacheck'
+    # .NET: "tool update" also installs a tool that is missing
+    'command -v dotnet >/dev/null && dotnet tool update --global csharpier'
+    'command -v dotnet >/dev/null && dotnet tool update --global fantomas'
+    'command -v dotnet >/dev/null && dotnet tool update --global dotnet-ef --version "'"${DOTNET_CHANNEL%%.*}"'.*"'
+    'command -v dotnet >/dev/null && dotnet tool update --global dotnet-reportgenerator-globaltool'
+    # PowerShell 7 as a .NET tool: the same install on every distro
+    'command -v dotnet >/dev/null && dotnet tool update --global PowerShell --version "'"$POWERSHELL_VERSION"'"'
+    # Ruby
+    'command -v gem >/dev/null && gem install --user-install --bindir ~/.local/bin --no-document --conservative ruby-lsp rubocop rspec'
+    # Shell and SQL
+    '"$HOME"/.local/bin/mise exec node -- npm install -g --no-fund --no-audit bash-language-server'
+    'uv tool install --upgrade sqlfluff'
+    # Shims for the npm tools above, so services find them without mise's shell hook
+    '"$HOME"/.local/bin/mise reshim'
   )
   local step
   for step in "${steps[@]}"; do
@@ -116,6 +134,31 @@ toolchains_install_php() {
   ensure_optional_pkgs composer
 }
 
+# .NET SDK (C#, VB, F#) from apt, so `dotnet` is in /usr/bin for every service:
+# Ubuntu ships it, Debian needs Microsoft's repo. Ubuntu never gets that repo,
+# since mixing the two breaks `dotnet`.
+toolchains_install_dotnet() {
+  local sdk="dotnet-sdk-${DOTNET_CHANNEL}"
+  dpkg -s "$sdk" >/dev/null 2>&1 && return 0
+  # shellcheck disable=SC1091
+  . /etc/os-release
+  if [[ "$ID" == "debian" ]] && ! apt_has_candidate "$sdk"; then
+    # Debian 13 and newer are signed with Microsoft's 2025 key.
+    local key="microsoft-2025.asc"
+    [[ "$VERSION_ID" == "12" ]] && key="microsoft.asc"
+    run_step install -d -m 755 /etc/apt/keyrings
+    if ! download_soft "https://packages.microsoft.com/keys/$key" /etc/apt/keyrings/microsoft.asc; then
+      log_warn "[toolchains] no .NET SDK: packages.microsoft.com is unreachable (re-run thoth install to retry)"
+      return 0
+    fi
+    run_step chmod 644 /etc/apt/keyrings/microsoft.asc
+    write_if_changed /etc/apt/sources.list.d/microsoft-prod.list \
+      "deb [arch=amd64 signed-by=/etc/apt/keyrings/microsoft.asc] https://packages.microsoft.com/debian/${VERSION_ID}/prod ${VERSION_CODENAME} main" || true
+    apt_update
+  fi
+  ensure_optional_pkgs "$sdk"
+}
+
 fallback_pkg_composer() {
   local tmp
   tmp="$(mktemp -d)"
@@ -132,10 +175,15 @@ comp_toolchains_configure() {
   local -a profile_lines=(
     'eval "$(~/.local/bin/mise activate bash)"'
     'export PATH="$HOME/go/bin:$HOME/.config/composer/vendor/bin:$HOME/.luarocks/bin:$HOME/.cargo/bin:$HOME/.local/bin:$PATH"'
+    'export PATH="$HOME/.dotnet/tools:$PATH" DOTNET_CLI_TELEMETRY_OPTOUT=1'
   )
   for line in "${profile_lines[@]}"; do
     grep -qxF "$line" "$home/.bashrc" 2>/dev/null || echo "$line" >> "$home/.bashrc"
   done
+  # Tells the coordinator and every sub-agent which tools exist per language.
+  run_as "$DEV_USER" mkdir -p "$home/.claude/rules"
+  install -m 644 -o "$DEV_USER" -g "$DEV_USER" \
+    "$THOTH_HOME/templates/claude/rules-languages.md" "$home/.claude/rules/thoth-languages.md"
 }
 
 comp_toolchains_verify() {

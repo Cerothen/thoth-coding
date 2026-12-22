@@ -5,10 +5,15 @@ All user-facing changes are recorded here. Releases use `YY.MM.DDHHmm` (UTC) ver
 ## [Unreleased]
 
 ### NEW
+- .NET for C#, VB and F# in the full profile: the .NET 10 SDK, `dotnet-ef`, `csharpier`, `fantomas` and `reportgenerator`.
+- Tools for more languages: C/C++ (clang, clangd, clang-tidy, cmake, ninja, gdb, cppcheck), Ruby (ruby-lsp, rubocop, rspec), Kotlin (compiler, ktlint), PowerShell 7, shell (bash-language-server, bats) and SQL (sqlfluff).
+- code-server: extensions for C#, F#, PowerShell, C/C++, CMake, Ruby, Kotlin, shell and SQL.
 
 ### IMPROVED
+- The coordinator and every sub-agent get a list of the build, test, lint and format tools per language, and how to use Serena in a mixed-language repository (`~/.claude/rules/thoth-languages.md`).
 
 ### FIXED
+- Serena and the agents could not find most language tools (go, gopls, rust-analyzer, java, composer tools) when Claude Code ran in code-server or CloudCLI, or through the MCP bridge: those services only had the system folders on their PATH.
 
 ## [26.12.220242]
 

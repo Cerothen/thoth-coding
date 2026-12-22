@@ -173,6 +173,19 @@ run_as() {
   )
 }
 
+# PATH for services that start Claude Code, MCP servers or VS Code as the dev
+# user. Services never read ~/.bashrc, so without the per-language folders
+# Serena finds no gopls, rust-analyzer or dotnet tools. They come last: thoth's
+# own pinned node, npx and python must win over the mise shims.
+dev_service_path() {
+  local home
+  home="$(user_home "$DEV_USER")"
+  printf '%s' "$home/.local/bin:/usr/local/bin:/usr/bin:/bin" \
+    ":$home/.cargo/bin:$home/go/bin:$home/.dotnet/tools" \
+    ":$home/.config/composer/vendor/bin:$home/.luarocks/bin" \
+    ":$home/.local/share/mise/shims"
+}
+
 # Falls back to /home/<user> so dry runs work before the user exists.
 user_home() {
   local entry

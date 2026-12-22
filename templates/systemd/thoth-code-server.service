@@ -6,6 +6,8 @@ Wants=network-online.target
 [Service]
 User={{DEV_USER}}
 WorkingDirectory=~
+Environment=PATH={{DEV_PATH}}
+Environment=DOTNET_CLI_TELEMETRY_OPTOUT=1
 ExecStart={{CODE_SERVER_BIN}} --disable-telemetry
 Restart=on-failure
 RestartSec=3
