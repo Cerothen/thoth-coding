@@ -6,11 +6,16 @@ All user-facing changes are recorded here. Releases use `YY.MM.DDHHmm` (UTC) ver
 
 ### NEW
 - **Tool access** per model and sub-agent for Claude Code (Hub, Sub-agents tab, and `thoth access`): set file edits, bash, web, MCP and sub-agents to auto, allow, ask or deny for everyone, the local coordinator, any other model or one sub-agent, plus rules such as `Bash(git push *)`. Changes apply to the next tool call, without a restart. The coordinator still can't edit files until you allow it.
+- .NET for C#, VB and F# in the full profile: the .NET 10 SDK, `dotnet-ef`, `csharpier`, `fantomas` and `reportgenerator`.
+- Tools for more languages: C/C++ (clang, clangd, clang-tidy, cmake, ninja, gdb, cppcheck), Ruby (ruby-lsp, rubocop, rspec), Kotlin (compiler, ktlint), PowerShell 7, shell (bash-language-server, bats) and SQL (sqlfluff).
+- code-server: extensions for C#, F#, PowerShell, C/C++, CMake, Ruby, Kotlin, shell and SQL.
 
 ### IMPROVED
 - The coordinator's file-edit block now also covers MCP editing tools (Serena, filesystem, Desktop Commander), which got around it.
+- The coordinator and every sub-agent get a list of the build, test, lint and format tools per language, and how to use Serena in a mixed-language repository (`~/.claude/rules/thoth-languages.md`).
 
 ### FIXED
+- Serena and the agents could not find most language tools (go, gopls, rust-analyzer, java, composer tools) when Claude Code ran in code-server or CloudCLI, or through the MCP bridge: those services only had the system folders on their PATH.
 
 ## [26.12.220242]
 

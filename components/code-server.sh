@@ -20,6 +20,9 @@ CODE_SERVER_EXTENSIONS_FULL=(
   bmewburn.vscode-intelephense-client dbaeumer.vscode-eslint esbenp.prettier-vscode
   redhat.java vscjava.vscode-java-debug rust-lang.rust-analyzer vadimcn.vscode-lldb
   golang.go sumneko.lua johnnymorganz.stylua timonwong.shellcheck
+  muhammad-sammy.csharp ionide.ionide-fsharp ms-vscode.powershell
+  llvm-vs-code-extensions.vscode-clangd ms-vscode.cmake-tools
+  shopify.ruby-lsp fwcd.kotlin mads-hartmann.bash-ide-vscode sqlfluff.vscode-sqlfluff
 )
 
 comp_code_server_configure() {
@@ -90,7 +93,8 @@ exec "$HOME/.local/bin/claude" "$@"' 755 || true
   code_server_patch_claude_webview "$home"
 
   DEV_USER="$DEV_USER" CODE_SERVER_BIN="$(current_link code-server)/bin/code-server" \
-    install_unit thoth-code-server.service DEV_USER CODE_SERVER_BIN
+    DEV_PATH="$(dev_service_path)" \
+    install_unit thoth-code-server.service DEV_USER CODE_SERVER_BIN DEV_PATH
   enable_and_restart thoth-code-server
 }
 

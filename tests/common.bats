@@ -209,3 +209,17 @@ teardown() { teardown_thoth_env; }
   [[ "$output" == *"https://:3443"* ]]
   [[ "$output" != *"/code/"* ]]
 }
+
+@test "services get the language tool folders, after thoth's own binaries" {
+  DEV_USER=coder run dev_service_path
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"/usr/local/bin:"*"/.dotnet/tools"* ]]
+  [[ "$output" == *"/usr/local/bin:"*"/mise/shims" ]]
+}
+
+@test "versions.lock pins the .NET and PowerShell lines" {
+  source "$THOTH_HOME/components/toolchains.sh"
+  load_versions
+  [ -n "$DOTNET_CHANNEL" ]
+  [ -n "$POWERSHELL_VERSION" ]
+}
