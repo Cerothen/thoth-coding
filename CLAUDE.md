@@ -27,4 +27,5 @@
 
 ## Testing & CI Offloading
 - Offload testing to GitHub Actions CI rather than running heavy suites locally.
-- After pushing, wait for CI to finish (`gh run watch --exit-status`), and only inspect `--log-failed` if a job fails.
+- CI is manual only (Actions usage limit). Start it only when I specifically ask (`gh workflow run ci.yml --ref dev`); never after a push on your own, and never add automatic triggers.
+- When I ask for a CI run, wait for it to finish (`gh run watch --exit-status`), and only inspect `--log-failed` if a job fails.
