@@ -5,6 +5,14 @@ All user-facing changes are recorded here. Releases use `YY.MM.DDHHmm` (UTC) ver
 ## [Unreleased]
 
 ### NEW
+
+### IMPROVED
+
+### FIXED
+
+## [26.12.220705]
+
+### NEW
 - Hub: bulk editing. Tick several services, providers, aliases, sub-agents, tool-access rows, MCP servers, Thoth MCP clients, router keys or running calls, then edit, test, restart, stop or remove them together.
 - Hub: a provider's tier, weight, plan, prices and prepaid balance are edited in one popup.
 - Hub: duplicate an alias or a sub-agent.
@@ -12,8 +20,6 @@ All user-facing changes are recorded here. Releases use `YY.MM.DDHHmm` (UTC) ver
 ### IMPROVED
 - Hub: rows no longer hold dropdowns and input boxes. Each has one or two buttons and a **More** menu; editing happens in popups, and tables stack into cards on a phone.
 - Hub: a sub-agent's model, prompt and tool access are edited together. The Provider priority table is gone; its settings are in the provider's Edit popup.
-
-### FIXED
 
 ## [26.12.220325]
 
