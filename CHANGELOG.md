@@ -5,13 +5,19 @@ All user-facing changes are recorded here. Releases use `YY.MM.DDHHmm` (UTC) ver
 ## [Unreleased]
 
 ### NEW
+
+### IMPROVED
+
+### FIXED
+
+## [26.12.290142]
+
+### NEW
 - Thoth has a logo: a round eye, a square eye and a smile, on the Hub's header, sign-in page, browser tab and home screen icon.
 - `branding/` in the repo holds the logo files, app icon, five faces, colors, font and rules for using them.
 
 ### IMPROVED
 - Hub: new brand colors for buttons, links and the active tab. Green, amber and red still only mean status.
-
-### FIXED
 
 ## [26.12.290112]
 
