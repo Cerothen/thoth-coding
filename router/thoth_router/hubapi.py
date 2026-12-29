@@ -15,7 +15,7 @@ from urllib.parse import urlsplit
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 
 from . import hub
 from .config import Settings
@@ -23,6 +23,7 @@ from .config import Settings
 log = logging.getLogger("thoth.router")
 
 COOKIE = "thoth_hub"
+OIDC_COOKIE = "thoth_hub_oidc"  # ties a sign-in at the provider to this browser
 CSRF_HEADER = "x-thoth-hub"
 STATIC_FILES = {"xterm.js": "text/javascript", "xterm.css": "text/css", "addon-fit.js": "text/javascript"}
 # Never pass these through to the agent: it must not trust a caller-supplied value.
@@ -104,6 +105,56 @@ def install(app: FastAPI, settings: Settings, authenticate=None) -> None:
             raise HTTPException(status_code=401, detail="sign in to the Hub first")
         return who
 
+    async def sign_in_options(request: Request) -> dict[str, Any] | None:
+        try:
+            response = await agent.request("GET", "/session/options", request)
+        except AgentUnavailable:
+            return None
+        return response.json() if response.status_code == 200 else None
+
+    async def sign_in_failed(request: Request, message: str, status: int) -> HTMLResponse:
+        page = hub.login_page(message, await sign_in_options(request), base="../")
+        return HTMLResponse(page, status_code=status, headers={"cache-control": "no-store"})
+
+    # OIDC: /oidc/login sends the browser to the provider, which sends it back to
+    # /oidc/callback. Behind Caddy these are /hub/oidc/... (the prefix is stripped).
+    @app.get("/oidc/login")
+    async def oidc_login(request: Request):
+        try:
+            response = await agent.request("POST", "/session/oidc/start", request)
+        except AgentUnavailable:
+            return await sign_in_failed(request, "thoth-hub-agent is not running", 503)
+        data = response.json()
+        if response.status_code != 200:
+            return await sign_in_failed(request, data.get("detail", "OIDC sign-in failed"), response.status_code)
+        result = RedirectResponse(data["url"], status_code=303, headers={"cache-control": "no-store"})
+        # Lax, not strict: it has to come along when the provider sends the browser back.
+        result.set_cookie(OIDC_COOKIE, data["browser"], max_age=600, httponly=True, samesite="lax",
+                          secure=data["secure"], path="/")
+        return result
+
+    @app.get("/oidc/callback")
+    async def oidc_callback(request: Request):
+        fields = ("code", "state", "iss", "error", "error_description")
+        answer = {name: request.query_params[name] for name in fields if name in request.query_params}
+        answer["browser"] = request.cookies.get(OIDC_COOKIE, "")
+        try:
+            response = await agent.http.post("/session/oidc/finish", json=answer,
+                                             headers={"x-thoth-peer": _peer(request)})
+        except httpx.TransportError:
+            return await sign_in_failed(request, "thoth-hub-agent is not running", 503)
+        data = response.json()
+        if response.status_code != 200:
+            return await sign_in_failed(request, data.get("detail", "OIDC sign-in failed"), response.status_code)
+        result = HTMLResponse(hub.signed_in_page(), headers={"cache-control": "no-store",
+                                                             "referrer-policy": "no-referrer"})
+        set_session_cookie(result, data)
+        result.delete_cookie(OIDC_COOKIE, path="/")
+        return result
+
+    def set_session_cookie(response: Response, data: dict[str, Any]) -> None:
+        response.set_cookie(COOKIE, data["token"], max_age=data["max_age"], httponly=True, samesite="strict", path="/")
+
     @app.get("/", response_class=HTMLResponse)
     async def hub_page(request: Request):
         try:
@@ -112,7 +163,8 @@ def install(app: FastAPI, settings: Settings, authenticate=None) -> None:
             return HTMLResponse(hub.login_page("The Hub's sign-in service (thoth-hub-agent) is not running. "
                                                "Start it with: systemctl start thoth-hub-agent"), status_code=503)
         if response.status_code != 200:
-            return HTMLResponse(hub.login_page())
+            return HTMLResponse(hub.login_page(options=await sign_in_options(request)),
+                                headers={"cache-control": "no-store"})
         return HTMLResponse(hub.PAGE, headers={"cache-control": "no-store"})
 
     @app.post("/hub/login")
@@ -127,7 +179,7 @@ def install(app: FastAPI, settings: Settings, authenticate=None) -> None:
             return JSONResponse(response.json(), status_code=response.status_code)
         data = response.json()
         result = JSONResponse({"user": data["user"]})
-        result.set_cookie(COOKIE, data["token"], max_age=data["max_age"], httponly=True, samesite="strict", path="/")
+        set_session_cookie(result, data)
         return result
 
     @app.post("/hub/logout")

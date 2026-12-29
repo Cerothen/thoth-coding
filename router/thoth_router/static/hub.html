@@ -1935,8 +1935,57 @@ function render(d) {
     <div class="card"><h3>Expiry alerts</h3><dl>
       <dt>Webhook</dt><dd>${esc(n.configured ? n.format + " webhook set" : "not set")}</dd>
       <dt>Last delivery</dt><dd>${esc(n.last_delivery || "none")} ${n.last_error ? `<span class="err">${esc(n.last_error)}</span>` : ""}</dd>
-      <dt>Set up</dt><dd>${code("thoth notify set --url <webhook>")}</dd></dl></div>`;
+      <dt>Set up</dt><dd>${code("thoth notify set --url <webhook>")}</dd></dl></div>
+    <div class="card"><h3>Hub sign-in with OIDC</h3>
+      <p class="muted">Sign in to the Hub through Authentik, Authelia, Keycloak, Google or another OpenID Connect provider.</p>
+      <div class="actions"><button class="btn" id="oidc-edit">Set up</button></div></div>`;
 }
+
+// ---------- OIDC sign-in ----------
+async function editOidc() {
+  let s;
+  try { s = await api("oidc"); } catch (e) { alert(e.message); return; }
+  const publicUrl = s.public_url || location.origin + location.pathname;
+  const modal = openModal("Hub sign-in with OIDC", `<div class="form">
+    <label class="check"><input type="checkbox" id="o-enabled" ${s.enabled ? "checked" : ""}> Offer OIDC on the sign-in page</label>
+    <label for="o-public_url">Where you open the Hub</label><input id="o-public_url" value="${esc(publicUrl)}">
+    <p class="muted">Register this redirect URI at the provider: <code id="o-redirect"></code></p>
+    <label for="o-issuer">Issuer URL</label><input id="o-issuer" value="${esc(s.issuer)}" placeholder="https://auth.example.com">
+    <div class="fields">
+      <div><label for="o-client_id">Client id</label><input id="o-client_id" value="${esc(s.client_id)}"></div>
+      <div><label for="o-client_secret">Client secret</label><input id="o-client_secret" type="password" autocomplete="off"
+        placeholder="${s.has_secret ? "unchanged" : "none (public client)"}"></div>
+    </div>
+    <div class="fields">
+      <div><label for="o-allowed_users">Allowed users</label><input id="o-allowed_users" value="${esc(s.allowed_users.join(", "))}" placeholder="comma-separated"></div>
+      <div><label for="o-allowed_groups">Allowed groups</label><input id="o-allowed_groups" value="${esc(s.allowed_groups.join(", "))}" placeholder="comma-separated"></div>
+    </div>
+    <p class="muted">Anyone allowed here can control every service. A user is a user name, a verified e-mail address or a subject id.</p>
+    <details><summary>More settings</summary><div class="fields">
+      <div><label for="o-name">Button text</label><input id="o-name" value="${esc(s.name)}"></div>
+      <div><label for="o-scopes">Scopes</label><input id="o-scopes" value="${esc(s.scopes)}"></div>
+      <div><label for="o-user_claim">User claim</label><input id="o-user_claim" value="${esc(s.user_claim)}"></div>
+      <div><label for="o-groups_claim">Groups claim</label><input id="o-groups_claim" value="${esc(s.groups_claim)}"></div>
+      <div><label for="o-ca_file">CA file on this machine</label><input id="o-ca_file" value="${esc(s.ca_file)}"></div></div></details>
+    <p class="err" id="o-error"></p>
+    <div class="actions"><button class="btn primary" id="o-save">Save</button></div></div>`);
+  const $ = id => modal.element.querySelector("#o-" + id);
+  const showRedirect = () => { $("redirect").textContent = $("public_url").value.trim().replace(/\/+$/, "") + "/oidc/callback"; };
+  $("public_url").oninput = showRedirect;
+  showRedirect();
+  $("save").onclick = async () => {
+    const body = {enabled: $("enabled").checked, client_secret: $("client_secret").value};
+    for (const field of ["public_url", "issuer", "client_id", "name", "scopes", "user_claim", "groups_claim", "ca_file"]) body[field] = $(field).value;
+    for (const field of ["allowed_users", "allowed_groups"]) body[field] = $(field).value.split(",");
+    $("save").disabled = true;
+    $("error").textContent = "";
+    try {
+      await api("oidc", {method: "POST", body});
+      modal.close();
+    } catch (e) { $("error").textContent = e.message; $("save").disabled = false; }
+  };
+}
+document.getElementById("ops").addEventListener("click", e => { if (e.target.id === "oidc-edit") editOidc(); });
 
 // ---------- aliases ----------
 function renderAliases(d) {

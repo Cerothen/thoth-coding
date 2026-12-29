@@ -77,6 +77,15 @@ def read_env_file(path: Path) -> dict[str, str]:
     return values
 
 
+def set_env_value(path: Path, key: str, value: str) -> None:
+    """Sets (or with an empty value, removes) one KEY=value line and keeps the rest."""
+    lines = path.read_text().splitlines() if path.exists() else []
+    lines = [line for line in lines if line.split("=", 1)[0].strip() != key]
+    if value:
+        lines.append(f"{key}={value}")
+    write_private(path, "\n".join(lines) + "\n")
+
+
 def write_private(path: Path, content: str, mode: int = 0o600, group: str | None = None) -> bool:
     """Writes atomically with the given mode; returns True if content changed.
 

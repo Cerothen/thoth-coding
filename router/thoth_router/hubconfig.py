@@ -9,6 +9,7 @@ import copy
 import ipaddress
 from pathlib import Path
 from typing import Any, Mapping
+from urllib.parse import urlsplit
 
 import yaml
 
@@ -26,6 +27,22 @@ DEFAULTS: dict[str, Any] = {
         "groups_header": "Remote-Groups",
         "allowed_users": [],
         "allowed_groups": [],
+    },
+    # Sign in through an OpenID Connect provider. Set with: thoth hub oidc
+    # (the client secret is HUB_OIDC_CLIENT_SECRET in secrets.env).
+    "oidc": {
+        "enabled": False,
+        "name": "SSO",  # shown on the sign-in button
+        "issuer": "",
+        "client_id": "",
+        # Where browsers open the Hub; the provider sends them back to <public_url>/oidc/callback.
+        "public_url": "",
+        "scopes": "openid profile email",
+        "user_claim": "preferred_username",
+        "groups_claim": "groups",
+        "allowed_users": [],
+        "allowed_groups": [],
+        "ca_file": "",
     },
     # Root shell in the browser. Off unless turned on with: thoth hub terminal on
     "terminal": {"enabled": False},
@@ -57,6 +74,38 @@ def save(path: Path, config: dict[str, Any]) -> None:
     tmp.write_text(header + yaml.safe_dump(config, sort_keys=False))
     tmp.chmod(0o644)
     tmp.replace(path)
+
+
+def oidc_problem(oidc: Mapping[str, Any]) -> str | None:
+    """Why these OIDC settings can't be turned on, or None if they can."""
+    if not oidc.get("client_id"):
+        return "OIDC needs a client id"
+    if not is_safe_url(str(oidc.get("issuer") or "")):
+        return "OIDC needs the provider's issuer URL, starting with https://"
+    public_url = urlsplit(str(oidc.get("public_url") or ""))
+    if public_url.scheme not in ("http", "https") or not public_url.hostname or public_url.query or public_url.fragment:
+        return "OIDC needs the address you open the Hub at, such as https://thoth.lan/hub/"
+    if "openid" not in str(oidc.get("scopes") or "").split():
+        return "the OIDC scopes must include openid"
+    if not (oidc.get("allowed_users") or oidc.get("allowed_groups")):
+        return "OIDC needs allowed users or groups, otherwise everyone at the provider could get in"
+    return None
+
+
+def oidc_redirect_uri(oidc: Mapping[str, Any]) -> str:
+    return str(oidc["public_url"]).rstrip("/") + "/oidc/callback"
+
+
+def oidc_login_url(oidc: Mapping[str, Any]) -> str:
+    """Absolute, so the sign-in cookie lands on the host the provider returns to."""
+    return str(oidc["public_url"]).rstrip("/") + "/oidc/login"
+
+
+def is_safe_url(url: str) -> bool:
+    """https, or plain http to this machine only."""
+    parts = urlsplit(url)
+    return bool(parts.hostname) and (
+        parts.scheme == "https" or (parts.scheme == "http" and parts.hostname in ("127.0.0.1", "localhost", "::1")))
 
 
 def _peer_trusted(peer: str, trusted: list[str]) -> bool:

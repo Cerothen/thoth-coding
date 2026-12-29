@@ -5,6 +5,7 @@ All user-facing changes are recorded here. Releases use `YY.MM.DDHHmm` (UTC) ver
 ## [Unreleased]
 
 ### NEW
+- Hub: sign in through an OpenID Connect provider (Authentik, Authelia, Keycloak, Google and others). Set it up in the Hub (Application, Hub sign-in with OIDC) or with `thoth hub oidc`. Only the users and groups you list get in, and the system password keeps working next to it.
 
 ### IMPROVED
 

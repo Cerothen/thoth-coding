@@ -94,7 +94,7 @@ Network exposure
   expose                     show what each service listens on
   expose <service> all|local|default   listen on all interfaces, loopback only, or the default
 
-Hub access (sign-in, forward_auth, root terminal)
+Hub access (sign-in, OIDC, forward_auth, root terminal)
   mcp catalog | show <preset> | list [--check]
   mcp add <preset> [--name n] [--set k=v] [--value-file k=path] [--confirm-risk]
   mcp add-custom <name> --command '...' | --npx pkg | --uvx pkg | --url URL [--transport sse]
@@ -105,6 +105,8 @@ Hub access (sign-in, forward_auth, root terminal)
   hub login-users <user,...> [--session-hours N]   system-password sign-in (default root)
   hub forward-auth [on|off] [--user-header H] [--groups-header H] [--trusted-proxies ip,cidr]
                    [--allowed-users a,b] [--allowed-groups g]
+  hub oidc [on|off] [--issuer URL] [--client-id id] [--client-secret-file f] [--public-url URL]
+                   [--allowed-users a,b] [--allowed-groups g] [--name N]   sign in through an OIDC provider
   hub terminal on|off        root shell in the Hub (off by default)
 
 Updates

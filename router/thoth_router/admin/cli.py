@@ -23,7 +23,7 @@ import yaml
 
 from .. import hubconfig
 from . import credcheck, discover, notify, toolaccess
-from .paths import Paths, read_env_file, write_private
+from .paths import Paths, read_env_file, set_env_value, write_private
 from .render import (ALIAS_FIELDS, build_routes, load_alias_changes, load_aliases, load_routing_order, render_all,
                      upstream_model)
 from .store import (NO_OFFERS, AdminError, Provider, backup, find, latest_backup, load_catalog, load_providers,
@@ -1013,6 +1013,12 @@ def cmd_hub(paths: Paths, args) -> None:
         print(f"  trusted proxies: {', '.join(map(str, fa['trusted_proxies'])) or 'none (header ignored)'}")
         print(f"  allowed users:   {', '.join(fa['allowed_users']) or 'none'}")
         print(f"  allowed groups:  {', '.join(fa['allowed_groups']) or 'none'}")
+        oidc = config["oidc"]
+        print(f"OIDC:           {'on' if oidc['enabled'] else 'off'}; issuer {oidc['issuer'] or 'not set'}")
+        if oidc["public_url"]:
+            print(f"  redirect URI:    {hubconfig.oidc_redirect_uri(oidc)} (register this at the provider)")
+        print(f"  allowed users:   {', '.join(oidc['allowed_users']) or 'none'}")
+        print(f"  allowed groups:  {', '.join(oidc['allowed_groups']) or 'none'}")
         print(f"Root terminal:  {'on' if config['terminal']['enabled'] else 'off'}")
         return
     if args.hub_cmd == "login-users":
@@ -1034,6 +1040,29 @@ def cmd_hub(paths: Paths, args) -> None:
                              "otherwise anyone on the LAN could send the header themselves")
         if fa["enabled"] and not (fa["allowed_users"] or fa["allowed_groups"]):
             raise AdminError("forward_auth needs --allowed-users or --allowed-groups")
+    elif args.hub_cmd == "oidc":
+        oidc = config["oidc"]
+        for field in ("name", "issuer", "client_id", "public_url", "scopes", "user_claim", "groups_claim", "ca_file"):
+            value = getattr(args, field)
+            if value is not None:
+                oidc[field] = value.strip() or hubconfig.DEFAULTS["oidc"][field]
+        for field in ("allowed_users", "allowed_groups"):
+            values = _csv(getattr(args, field))
+            if values is not None:
+                oidc[field] = values
+        if args.state:
+            oidc["enabled"] = args.state == "on"
+        problem = hubconfig.oidc_problem(oidc) if oidc["enabled"] else None
+        if problem:
+            raise AdminError(problem)
+        if args.client_secret_file:
+            try:
+                set_env_value(paths.secrets_file, "HUB_OIDC_CLIENT_SECRET",
+                              Path(args.client_secret_file).read_text().strip())
+            except OSError as exc:
+                raise AdminError(f"can't read {args.client_secret_file}: {exc.strerror}") from exc
+        if oidc["public_url"]:
+            print(f"Redirect URI to register at the provider: {hubconfig.oidc_redirect_uri(oidc)}")
     elif args.hub_cmd == "terminal":
         config["terminal"]["enabled"] = args.state == "on"
     hubconfig.save(hub_file, config)
@@ -1221,6 +1250,19 @@ def build_parser() -> argparse.ArgumentParser:
     fa.add_argument("--trusted-proxies", help="comma-separated IPs or CIDRs of the proxy")
     fa.add_argument("--allowed-users", help="comma-separated")
     fa.add_argument("--allowed-groups", help="comma-separated")
+    oi = hsub.add_parser("oidc", help="sign in through an OpenID Connect provider")
+    oi.add_argument("state", nargs="?", choices=["on", "off"])
+    oi.add_argument("--issuer", help="the provider's issuer URL, e.g. https://auth.example.com/application/o/thoth/")
+    oi.add_argument("--client-id")
+    oi.add_argument("--client-secret-file", help="file with the client secret (leave out for a public client)")
+    oi.add_argument("--public-url", help="where you open the Hub, e.g. https://thoth.lan/hub/")
+    oi.add_argument("--allowed-users", help="comma-separated user names, verified e-mail addresses or subject ids")
+    oi.add_argument("--allowed-groups", help="comma-separated")
+    oi.add_argument("--name", help="text on the sign-in button")
+    oi.add_argument("--scopes", help="default: openid profile email")
+    oi.add_argument("--user-claim", help="default: preferred_username")
+    oi.add_argument("--groups-claim", help="default: groups")
+    oi.add_argument("--ca-file", help="CA certificate, if the provider's is not trusted by this machine")
     te = hsub.add_parser("terminal", help="root shell in the Hub (off by default)")
     te.add_argument("state", choices=["on", "off"])
     return parser

@@ -24,9 +24,9 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 from .. import hubconfig
 from ..admin import toolaccess
-from ..admin.paths import Paths, read_env_file
+from ..admin.paths import Paths, read_env_file, set_env_value
 from ..admin.store import load_catalog, load_providers
-from . import chat, debug, mcp, pty, services, sessions as claude_sessions, subagents, thoth_mcp
+from . import chat, debug, mcp, oidc, pty, services, sessions as claude_sessions, subagents, thoth_mcp
 from .auth import LoginLimiter, Sessions, check_password
 
 log = logging.getLogger("thoth.hub")
@@ -35,6 +35,7 @@ SESSION_HEADER = "x-thoth-session"
 PEER_HEADER = "x-thoth-peer"
 MCP_CLIENT_HEADER = "x-thoth-mcp-client"
 MAX_RUNNING_JOBS = 3
+OIDC_SECRET = "HUB_OIDC_CLIENT_SECRET"  # its name in secrets.env
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
 
 
@@ -85,6 +86,7 @@ def create_app(paths: Paths | None = None, password_check=check_password) -> Fas
     hub_file = paths.etc / "hub.yaml"
     sessions = Sessions(paths.hub_dir / "sessions.json")
     limiter = LoginLimiter()
+    oidc_login = oidc.OidcLogin()
     jobs: dict[str, pty.Job] = {}
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -139,8 +141,49 @@ def create_app(paths: Paths | None = None, password_check=check_password) -> Fas
             raise HTTPException(status_code=401, detail="wrong user name or password")
         limiter.clear(peer)
         log.warning("hub: %s signed in from %s", user, peer)
-        token = sessions.create(user, "password", float(config().get("session_hours", 12)))
-        return {"token": token, "user": user, "max_age": int(float(config().get("session_hours", 12)) * 3600)}
+        return new_session(user, "password")
+
+    def new_session(user: str, method: str) -> dict[str, Any]:
+        hours = float(config().get("session_hours", 12))
+        return {"token": sessions.create(user, method, hours), "user": user, "max_age": int(hours * 3600)}
+
+    def oidc_settings() -> dict[str, Any]:
+        settings = config()["oidc"]
+        if not settings.get("enabled") or hubconfig.oidc_problem(settings):
+            raise HTTPException(status_code=404, detail="OIDC sign-in is off")
+        return settings
+
+    @app.get("/session/options")
+    async def sign_in_options():
+        """What the sign-in page offers. Open to everyone, so nothing private in it."""
+        settings = config()
+        provider = settings["oidc"]
+        usable = provider.get("enabled") and not hubconfig.oidc_problem(provider)
+        return {"password": bool(settings.get("login_users")),
+                "oidc": {"name": provider["name"], "url": hubconfig.oidc_login_url(provider)} if usable else None}
+
+    @app.post("/session/oidc/start")
+    async def oidc_start():
+        settings = oidc_settings()
+        try:
+            return {**await oidc_login.start(settings), "secure": settings["public_url"].startswith("https://")}
+        except oidc.OidcError as exc:
+            log.warning("hub: OIDC sign-in could not start: %s", exc)
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    @app.post("/session/oidc/finish")
+    async def oidc_finish(request: Request):
+        settings = oidc_settings()
+        answer = {str(k): str(v) for k, v in (await request.json()).items()}
+        peer = request.headers.get(PEER_HEADER, "")
+        client_secret = read_env_file(paths.secrets_file).get(OIDC_SECRET, "")
+        try:
+            user = await oidc_login.finish(settings, client_secret, answer)
+        except oidc.OidcError as exc:
+            log.warning("hub: failed OIDC sign-in from %s: %s", peer, exc)
+            raise HTTPException(status_code=401, detail=str(exc)) from exc
+        log.warning("hub: %s signed in from %s through OIDC", user, peer)
+        return new_session(user, "oidc")
 
     @app.post("/session/logout")
     async def logout(request: Request):
@@ -151,6 +194,50 @@ def create_app(paths: Paths | None = None, password_check=check_password) -> Fas
     async def session_info(request: Request):
         user, method = identify(request.headers, request.headers.get(PEER_HEADER, ""))
         return {"user": user, "method": method, "terminal": bool(config()["terminal"].get("enabled"))}
+
+    # ---------- OIDC settings ----------
+
+    def oidc_view() -> dict[str, Any]:
+        settings = config()["oidc"]
+        return {**settings, "has_secret": bool(read_env_file(paths.secrets_file).get(OIDC_SECRET)),
+                "redirect_uri": hubconfig.oidc_redirect_uri(settings) if settings["public_url"] else ""}
+
+    @app.get("/oidc")
+    async def oidc_show(request: Request):
+        whoami(request)
+        return oidc_view()
+
+    @app.post("/oidc")
+    async def oidc_save(request: Request):
+        user = whoami(request)
+        body = await request.json()
+        settings = config()
+        provider = settings["oidc"]
+        for field in ("name", "issuer", "client_id", "public_url", "scopes", "user_claim", "groups_claim", "ca_file"):
+            if field in body:
+                # An emptied field goes back to its default.
+                provider[field] = str(body[field] or "").strip() or hubconfig.DEFAULTS["oidc"][field]
+        for field in ("allowed_users", "allowed_groups"):
+            if field in body:
+                provider[field] = [str(v).strip() for v in body[field] or [] if str(v).strip()]
+        if "enabled" in body:
+            provider["enabled"] = bool(body["enabled"])
+        client_secret = str(body.get("client_secret") or "").strip()
+        if any(c in client_secret for c in "\r\n"):
+            raise HTTPException(status_code=400, detail="the client secret must be one line")
+        if provider["enabled"]:
+            problem = hubconfig.oidc_problem(provider)
+            if problem:
+                raise HTTPException(status_code=400, detail=problem)
+            try:
+                await oidc.fetch_metadata(provider)  # a typo shows here, not at the next sign-in
+            except oidc.OidcError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if client_secret or body.get("clear_secret"):
+            set_env_value(paths.secrets_file, OIDC_SECRET, client_secret)
+        hubconfig.save(hub_file, settings)
+        audit(user, request, f"saved the OIDC settings ({'on' if provider['enabled'] else 'off'})")
+        return oidc_view()
 
     # ---------- services ----------
 

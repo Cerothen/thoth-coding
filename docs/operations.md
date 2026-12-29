@@ -47,6 +47,20 @@ Sign-in:
 - System password through PAM, for the users in `thoth hub login-users`
   (default `root`). Five wrong passwords lock that address out for 10 minutes.
   If root has no password yet, set one with `passwd`.
+- Or an OpenID Connect provider (Authentik, Authelia, Keycloak, Google, ...). In the
+  Hub: Application, Hub sign-in with OIDC. Or:
+  `thoth hub oidc on --issuer https://auth.example.com --client-id thoth
+  --client-secret-file <file> --public-url https://<host>/hub/ --allowed-users you`
+  - Register `<public-url>/oidc/callback` as the redirect URI (`thoth hub show` prints it).
+  - Only `--allowed-users` (user name, verified e-mail or subject id) and
+    `--allowed-groups` get in, and they get full control, like the password sign-in.
+    If people can pick their own user name at the provider, list subject ids or groups.
+  - Google sends no user name or groups: list e-mail addresses and add `--user-claim email`.
+  - The issuer must be https. For a private CA add `--ca-file <path>`.
+  - The password sign-in stays as the way in when the provider is down;
+    `thoth hub login-users ""` turns it off.
+  - Sign out ends the Hub session, not the one at the provider. Someone taken off the
+    list keeps an open Hub session until it expires (`--session-hours`, default 12).
 - Or your reverse proxy's forward_auth header:
   `thoth hub forward-auth on --trusted-proxies <proxy-ip> --allowed-groups admins`
   (`--user-header`/`--groups-header` default to `Remote-User`/`Remote-Groups`).

@@ -240,7 +240,7 @@ SERVICES = [
      "probe": "http://127.0.0.1:4000/v1/models", "docs": ""},
     {"name": "hub-agent", "component": "router", "title": "Hub agent", "public": False,
      "purpose": "Privileged half of this page: sign-in, service control, provider setup, root terminal.",
-     "unit": "thoth-hub-agent", "login": "System password (thoth hub show) or forward_auth header",
+     "unit": "thoth-hub-agent", "login": "System password, OIDC or forward_auth header (thoth hub show)",
      "config": "/etc/thoth/hub.yaml", "docs": ""},
     {"name": "ollama", "component": "ollama", "title": "Ollama", "port": 11434, "public": False, "bind": "127.0.0.1",
      "purpose": "Local coordinator model, pinned in VRAM.", "unit": "thoth-ollama", "login": "none (local only)",
