@@ -268,7 +268,7 @@ SERVICES = [
      "docs": "https://docs.searxng.org"},
     {"name": "code-server", "component": "code-server", "title": "code-server", "port": 8080, "public": True,
      "purpose": "VS Code in the browser with the Claude Code extension.", "unit": "thoth-code-server",
-     "login": "Password", "credential_path": "~dev/.config/code-server/config.yaml",
+     "login": "Hub sign-in over HTTPS; its own password on port 8080", "credential_path": "~dev/.config/code-server/config.yaml",
      "config": "~dev/.local/share/code-server/User/settings.json", "probe": "http://127.0.0.1:8080/healthz",
      "docs": "https://coder.com/docs/code-server"},
     {"name": "claude-code", "component": "claude-code", "title": "Claude Code CLI", "public": False,
@@ -336,7 +336,7 @@ def build_services(components: dict[str, Any], bind: str, dev_user: str, gemini_
                               "note": "Self-signed. Import it as a trusted certificate on each device "
                                       "(or accept the browser warning) so the Claude Code panel can load."}]
         if caddy_public and svc["name"] in CADDY_LINKS:
-            # Added next to the direct port links, which stay as they are.
+            # Added next to the direct port links. The Hub opens the first one that is not an API.
             card["links"] = list(card.get("links") or []) + [
                 {"label": label, "https": path} for label, path in CADDY_LINKS[svc["name"]]]
         if svc["name"] == "mcpo" and not bridge_servers:

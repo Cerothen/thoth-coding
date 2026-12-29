@@ -123,6 +123,7 @@ Settings live in `/etc/thoth/hub.yaml`; `thoth hub show` prints them.
 Caddy listens on 443 with a self-signed certificate (`/etc/thoth/caddy/tls.crt`,
 SANs: the LXC's hostname and IPv4 addresses); port 80 only redirects to it.
 Every service keeps its own port too; close one with `thoth expose <service> local`.
+The Hub's cards open the HTTPS address and list the port as "Direct port".
 
 | URL | Goes to |
 | --- | --- |

@@ -326,6 +326,8 @@ const serviceUrl = s => {
 };
 // A path on the Caddy front door; ":3443/" style values are a port of its own.
 const caddyUrl = path => `https://${host}${path}`;
+// The page a person opens on the front door, if the service has one there.
+const frontDoorLink = s => (s.links || []).find(l => l.https && !l.label.startsWith("API"));
 let hub = null;
 
 async function api(path, options = {}) {
@@ -1881,13 +1883,17 @@ function render(d) {
     const h = s.health, state = !s.probe ? "disabled" : h && h.ok ? "ok" : "down";
     const scheme = s.scheme || "http";
     const url = s.port && s.public ? serviceUrl(s) : null;
+    // The HTTPS address is the one to open: the Hub sign-in works only there.
+    const frontDoor = frontDoorLink(s);
+    const frontDoorUrl = frontDoor && caddyUrl(frontDoor.https);
     const controllable = s.unit && s.unit.startsWith("thoth-");
     return `<div class="card">
       <h3>${controllable ? pickBox(s.name) : ""}<span class="dot ${state}"></span>${esc(s.title)}</h3>
       <div class="muted">${esc(s.purpose)}</div>
       <dl>
-        ${url ? `<dt>Open</dt><dd><a href="${esc(url)}" target="_blank" rel="noopener">${esc(url)}</a></dd>` : s.port ? `<dt>Address</dt><dd>${code(s.bind + ":" + s.port)} (local only)</dd>` : ""}
-        ${(s.links || []).map(l => l.hub
+        ${frontDoorUrl ? `<dt>Open</dt><dd><a href="${esc(frontDoorUrl)}" target="_blank" rel="noopener">${esc(frontDoorUrl)}</a></dd>` : ""}
+        ${url ? `<dt>${frontDoorUrl ? "Direct port" : "Open"}</dt><dd><a href="${esc(url)}" target="_blank" rel="noopener">${esc(url)}</a></dd>` : s.port ? `<dt>Address</dt><dd>${code(s.bind + ":" + s.port)} (local only)</dd>` : ""}
+        ${(s.links || []).filter(l => l !== frontDoor).map(l => l.hub
           ? `<dt>${esc(l.label)}</dt><dd><a href="hub/api/${esc(l.hub)}" download="${esc(l.file || "thoth.crt")}">Download</a><div class="muted" style="font-size:12px">${esc(l.note || "")}</div></dd>`
           : l.https
           ? `<dt>${esc(l.label)}</dt><dd><a href="${esc(caddyUrl(l.https))}" target="_blank" rel="noopener">${esc(caddyUrl(l.https))}</a></dd>`
@@ -2824,7 +2830,7 @@ function renderOverview() {
     `<p class="muted"><span class="dot ok"></span> Nothing needs attention.</p>`;
   document.getElementById("quick-links").innerHTML = d.services.filter(s => s.port && s.public && s.name !== "caddy").map(s => {
     // The HTTPS (Caddy) address first when there is one; the direct port stays a click away on the card.
-    const viaCaddy = (s.links || []).find(l => l.https && !l.label.startsWith("API"));
+    const viaCaddy = frontDoorLink(s);
     return `<a class="btn" href="${esc(viaCaddy ? caddyUrl(viaCaddy.https) : serviceUrl(s))}" target="_blank" rel="noopener">${esc(s.title)}</a>`;
   }).join("");
 

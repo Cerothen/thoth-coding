@@ -9,6 +9,7 @@ All user-facing changes are recorded here. Releases use `YY.MM.DDHHmm` (UTC) ver
 ### IMPROVED
 
 ### FIXED
+- Hub: "Open" on a service card now goes to the HTTPS address, where your Hub sign-in is enough. It used to open the direct port, so code-server still asked for its password. The port is now listed as "Direct port".
 
 ## [26.12.290142]
 
