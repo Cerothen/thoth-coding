@@ -57,8 +57,17 @@ Sign-in:
     If people can pick their own user name at the provider, list subject ids or groups.
   - Google sends no user name or groups: list e-mail addresses and add `--user-claim email`.
   - The issuer must be https. For a private CA add `--ca-file <path>`.
-  - The password sign-in stays as the way in when the provider is down;
-    `thoth hub login-users ""` turns it off.
+  - Password sign-in: on by default. Turn it off in the same popup, which only works
+    while you are signed in with OIDC, or with `thoth hub oidc --password-login off`.
+    If the provider is down, run `thoth hub oidc --password-login on` on the machine.
+    Turning OIDC off also brings the password back.
+  - Open WebUI is set up with the same provider and client (`--openwebui off` to leave
+    it alone; it restarts when these settings change). Register its redirect URI too:
+    `https://<host>/oauth/oidc/login/callback`. If it isn't at the root of the Hub's
+    address, set `--openwebui-url`. It signs in to the existing account with the same
+    e-mail address and never creates one. It doesn't check that the provider verified
+    that address, so use a provider where people can't pick any address they like.
+    The settings are in `/etc/thoth/env/open-webui-oidc.env`.
   - Sign out ends the Hub session, not the one at the provider. Someone taken off the
     list keeps an open Hub session until it expires (`--session-hours`, default 12).
 - Or your reverse proxy's forward_auth header:
@@ -120,14 +129,19 @@ Every service keeps its own port too; close one with `thoth expose <service> loc
 | `https://<host>/` | Open WebUI (127.0.0.1:3000) |
 | `https://<host>/hub/` | Thoth Hub (127.0.0.1:4000, `/hub` stripped) |
 | `https://<host>/v1/...`, `/mcp` | thoth-router API and the thoth MCP server |
-| `https://<host>/code/` | code-server (127.0.0.1:8080, `/code` stripped) |
-| `https://<host>/proxy/` | CLIProxyAPI (127.0.0.1:8317, `/proxy` stripped); `/v0/management` also goes there for its panel |
+| `https://<host>/code/` | code-server (127.0.0.1:8080, `/code` stripped), after Hub sign-in |
+| `https://<host>/proxy/` | CLIProxyAPI (127.0.0.1:8317, `/proxy` stripped); `/v0/management` and `/v8/management` also go there for its panel |
 | `https://<host>/proxyadmin` | redirect to `/proxy/management.html` |
-| `https://<host>/searxng/` | SearXNG (127.0.0.1:8888, prefix kept, `X-Script-Name: /searxng`) |
+| `https://<host>/searxng/` | SearXNG (127.0.0.1:8888, prefix kept, `X-Script-Name: /searxng`), after Hub sign-in |
 | `https://<host>:3443/` | CloudCLI (127.0.0.1:3001); `/cloudcli` redirects there |
 
 - CloudCLI has its own port because it has no base-path setting: its pages load
   `/assets`, `/api` and `/ws` from the site root, and `/api` belongs to Open WebUI.
+- `/code/` and `/searxng/`: Caddy asks the Hub (`/gate`) on every request and sends
+  you to the Hub's sign-in page if needed, then back. For code-server, thoth signs in
+  with its password once and Caddy passes that session on (`CODE_SERVER_SESSION` in
+  `secrets.env`). The direct port 8080 still asks for the password, and port 8888
+  listens on loopback only. The Hub's own cookie is not passed to either app.
 - Routes follow the installed components; installing one more refreshes Caddy.
 - Trust the certificate once per device (Hub, Caddy card, Certificate), so the
   Claude Code panel in code-server and service workers work.

@@ -14,6 +14,7 @@ from typing import Any
 import yaml
 
 from .. import hubconfig
+from . import openwebui_oidc
 from .paths import Paths, read_env_file, write_private
 from .store import Provider, load_catalog, load_providers, plan_models, provider_offers
 
@@ -289,7 +290,7 @@ SERVICES = [
      "docs": "https://github.com/sparfenyuk/mcp-proxy"},
     {"name": "caddy", "component": "caddy", "title": "HTTPS front door (Caddy)", "port": 443, "public": True,
      "scheme": "https", "purpose": "One HTTPS address for every web UI; port 80 redirects here.",
-     "unit": "thoth-caddy", "login": "none (each app keeps its own sign-in)",
+     "unit": "thoth-caddy", "login": "Hub sign-in for code-server and SearXNG; the other apps keep their own",
      "credential_path": "/etc/thoth/caddy/tls.key", "config": "/etc/thoth/caddy/Caddyfile",
      "probe": "https://127.0.0.1/.thoth/health", "docs": "https://caddyserver.com/docs/",
      "links": [{"label": "Certificate", "hub": "caddy/cert", "file": "thoth-caddy.crt",
@@ -396,6 +397,7 @@ def render_all(paths: Paths, reload: bool = True) -> dict[str, bool]:
     hub_file = paths.etc / "hub.yaml"
     if not hub_file.exists():
         hubconfig.save(hub_file, hubconfig.load(hub_file))
+    changed["open-webui-oidc"] = openwebui_oidc.write(paths)
 
     bind = thoth_env.get("THOTH_BIND", "0.0.0.0")
     try:

@@ -11,6 +11,7 @@ import json
 import re
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 import yaml
 
@@ -22,12 +23,14 @@ PAGE = (_STATIC / "hub.html").read_text()
 _LOGIN = (_STATIC / "login.html").read_text()
 
 
-def login_page(message: str = "", options: dict[str, Any] | None = None, base: str = "") -> str:
+def login_page(message: str = "", options: dict[str, Any] | None = None, base: str = "",
+               next_page: str = "") -> str:
     """The sign-in page. `base` is the way back to the Hub's root when the page
     is served from a deeper URL, so its relative links keep working."""
     options = options or {"password": True, "oidc": None}
     provider = options.get("oidc")
-    button = (f'<a class="sso" href="{html.escape(provider["url"])}">Sign in with {html.escape(provider["name"])}</a>'
+    query = f"?next={quote(next_page, safe='')}" if next_page else ""
+    button = (f'<a class="sso" href="{html.escape(provider["url"] + query)}">Sign in with {html.escape(provider["name"])}</a>'
               if provider else "")
     # With no way in at all, the form stays: its error says what is wrong.
     show_form = options.get("password") or not provider
@@ -35,17 +38,26 @@ def login_page(message: str = "", options: dict[str, Any] | None = None, base: s
         "{{BASE}}": f'<base href="{html.escape(base)}">' if base else "",
         "{{MESSAGE}}": f'<p class="err">{html.escape(message)}</p>' if message else "",
         "{{SSO}}": button,
+        "{{NEXT}}": html.escape(next_page),
         "{{FORM_HIDDEN}}": "" if show_form else "hidden",
     }
     return re.sub(r"\{\{[A-Z_]+\}\}", lambda match: parts[match.group()], _LOGIN)
 
 
-def signed_in_page() -> str:
+def safe_next(page: str) -> str:
+    """A path on this same site to open after sign-in, or "" for anything else."""
+    if not page.startswith("/") or page.startswith("//") or "\\" in page or any(ord(c) < 32 for c in page):
+        return ""
+    return page
+
+
+def signed_in_page(next_page: str = "") -> str:
     """Sends the browser on to the Hub from a page of ours. A plain redirect
     would still count as coming from the provider's site, and the browser
     would leave the SameSite=Strict session cookie out of it."""
+    target = html.escape(quote(next_page, safe="/%?&=+:@,~!*()") or "../")
     return ('<!DOCTYPE html><meta charset="utf-8"><title>Thoth Hub</title>'
-            '<meta http-equiv="refresh" content="0;url=../"><p>Signed in. <a href="../">Open the Hub</a></p>')
+            f'<meta http-equiv="refresh" content="0;url={target}"><p>Signed in. <a href="{target}">Continue</a></p>')
 
 
 def _load(path: Path, default: Any) -> Any:

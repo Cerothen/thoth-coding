@@ -23,7 +23,7 @@
 </style>
 </head>
 <body>
-<form id="login" autocomplete="on">
+<form id="login" autocomplete="on" data-next="{{NEXT}}">
   <h1>Thoth Hub</h1>
   {{SSO}}
   <div {{FORM_HIDDEN}}>
@@ -37,6 +37,11 @@
   <div id="message">{{MESSAGE}}</div>
 </form>
 <script>
+// Set when a tool behind the Hub's sign-in sent us here.
+const nextPage = document.getElementById("login").dataset.next;
+// A link from another site arrives without the session cookie even if you are
+// signed in; a request from this page does carry it.
+if (nextPage) fetch("gate").then(r => { if (r.status === 204) location.replace(nextPage); }).catch(() => {});
 document.getElementById("login").addEventListener("submit", async event => {
   event.preventDefault();
   const button = event.target.querySelector("button");
@@ -49,6 +54,7 @@ document.getElementById("login").addEventListener("submit", async event => {
       body: JSON.stringify({username: username.value, password: password.value}),
     });
     if (response.ok) {
+      if (nextPage) { location.href = nextPage; return; }
       // After a failed OIDC sign-in this page sits at oidc/callback; go back to the Hub itself.
       const base = document.querySelector("base");
       if (base) location.href = base.href; else location.reload();

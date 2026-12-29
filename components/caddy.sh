@@ -6,10 +6,10 @@
 #   https://<host>/             Open WebUI        127.0.0.1:3000
 #   https://<host>/hub/         Thoth Hub         127.0.0.1:4000 (prefix stripped)
 #   https://<host>/v1, /mcp     thoth-router API  127.0.0.1:4000
-#   https://<host>/code/        code-server       127.0.0.1:8080 (prefix stripped)
+#   https://<host>/code/        code-server       127.0.0.1:8080 (prefix stripped, Hub sign-in)
 #   https://<host>/proxy/       CLIProxyAPI       127.0.0.1:8317 (prefix stripped)
 #   https://<host>/proxyadmin   -> /proxy/management.html
-#   https://<host>/searxng/     SearXNG           127.0.0.1:8888 (X-Script-Name)
+#   https://<host>/searxng/     SearXNG           127.0.0.1:8888 (X-Script-Name, Hub sign-in)
 #   https://<host>:3443/        CloudCLI          127.0.0.1:3001
 #
 # CloudCLI gets its own port because it has no base-path option: its pages
@@ -39,6 +39,16 @@ caddy_proxy() {
   local upstream="$1" extra="${2:-}"
   printf '\t\treverse_proxy %s {\n\t\t\tflush_interval -1\n%s\t\t}\n' "$upstream" "$extra"
 }
+
+# Lets a request through only for someone signed in to the Hub; others go to
+# the Hub's sign-in page and come back afterwards.
+caddy_hub_gate() {
+  printf '\t\tforward_auth 127.0.0.1:4000 {\n\t\t\turi /gate\n\t\t}\n'
+}
+
+# The Hub's session cookie controls this whole machine: keep it from the apps.
+# (Caddy applies this after setting headers.)
+CADDY_DROP_HUB_COOKIE=$'\t\t\theader_up Cookie "thoth_hub(_oidc)?=[^;]*(; *)?" ""\n'
 
 # Prints the Caddyfile for the components installed right now.
 caddy_render_config() {
@@ -88,11 +98,19 @@ $(caddy_proxy 127.0.0.1:4000)
 EOF
 
   if component_installed code-server; then
-    local code_upstream="127.0.0.1:8080" code_extra=""
+    local code_upstream="127.0.0.1:8080" code_extra="" code_session
+    # code-server keeps its password, so its own port stays protected. Caddy
+    # sends along the session of a login that thoth did with that password;
+    # should it ever stop working, code-server just asks for the password.
+    code_session="$(secret_get CODE_SERVER_SESSION)"
+    if [[ -n "$code_session" ]]; then
+      code_extra=$'\t\t\theader_up Cookie "code-server-session='"$code_session"$'; {http.request.header.Cookie}"\n'
+    fi
+    code_extra+="$CADDY_DROP_HUB_COOKIE"
     if [[ "$(state_get code-server tls)" == "on" ]]; then
       # code-server's own self-signed HTTPS; the hop never leaves this machine.
       code_upstream="https://127.0.0.1:8080"
-      code_extra=$'\t\t\ttransport http {\n\t\t\t\ttls_insecure_skip_verify\n\t\t\t}\n'
+      code_extra+=$'\t\t\ttransport http {\n\t\t\t\ttls_insecure_skip_verify\n\t\t\t}\n'
     fi
     cat <<EOF
 
@@ -100,8 +118,13 @@ EOF
 	handle /code {
 		redir * /code/ 308
 	}
-	handle_path /code/* {
+	handle /code/* {
+		# route: ask the Hub first, while the URL is still the one to come back to.
+		route {
+$(caddy_hub_gate)
+		uri strip_prefix /code
 $(caddy_proxy "$code_upstream" "$code_extra")
+		}
 	}
 EOF
   fi
@@ -110,7 +133,8 @@ EOF
     cat <<EOF
 
 	# CLIProxyAPI and its management panel. The panel calls the management API
-	# at /v0/management on the page's origin, so that path goes there too.
+	# at /v0/management (older) or /v8/management on the page's origin, so those
+	# paths go there too.
 	handle /proxy {
 		redir * /proxy/ 308
 	}
@@ -121,6 +145,9 @@ $(caddy_proxy 127.0.0.1:8317)
 		redir * /proxy/management.html 302
 	}
 	handle /v0/management/* {
+$(caddy_proxy 127.0.0.1:8317)
+	}
+	handle /v8/management/* {
 $(caddy_proxy 127.0.0.1:8317)
 	}
 EOF
@@ -134,7 +161,10 @@ EOF
 		redir * /searxng/ 308
 	}
 	handle /searxng/* {
-$(caddy_proxy 127.0.0.1:8888 $'\t\t\theader_up X-Script-Name /searxng\n')
+		route {
+$(caddy_hub_gate)
+$(caddy_proxy 127.0.0.1:8888 $'\t\t\theader_up X-Script-Name /searxng\n'"$CADDY_DROP_HUB_COOKIE")
+		}
 	}
 EOF
   fi
@@ -187,7 +217,10 @@ comp_caddy_configure() {
   ensure_self_signed_cert "$CADDY_DIR" thoth-caddy "thoth"
   # A new certificate (new host name or IP) needs a restart to be picked up.
   [[ "$(cat "$CADDY_DIR/tls.crt" 2>/dev/null | sha256sum)" != "$(state_get caddy cert_sum)" ]] && changed=1
-  write_if_changed "$CADDY_CONFIG" "$(caddy_render_config)" 644 && changed=1
+  write_if_changed "$CADDY_CONFIG" "$(caddy_render_config)" 640 && changed=1
+  # It holds code-server's session: Caddy's user only.
+  run_step chgrp thoth-caddy "$CADDY_CONFIG"
+  run_step chmod 640 "$CADDY_CONFIG"
   if ! is_dry_run; then
     "$(current_link caddy)/caddy" validate --config "$CADDY_CONFIG" --adapter caddyfile >/dev/null ||
       die "the generated Caddyfile is invalid: $CADDY_CONFIG" "send the output of: thoth doctor"

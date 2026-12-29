@@ -6,10 +6,14 @@ All user-facing changes are recorded here. Releases use `YY.MM.DDHHmm` (UTC) ver
 
 ### NEW
 - Hub: sign in through an OpenID Connect provider (Authentik, Authelia, Keycloak, Google and others). Set it up in the Hub (Application, Hub sign-in with OIDC) or with `thoth hub oidc`. Only the users and groups you list get in, and the system password keeps working next to it.
+- Hub: once you have signed in with OIDC, you can turn the system password sign-in off (same popup, or `thoth hub oidc --password-login off`).
+- Open WebUI gets the same OIDC provider from the Hub's settings. It signs you in to the account that has your e-mail address and never creates one. The Hub lists both redirect URIs to register and says which is which.
+- code-server (`/code/`) and SearXNG (`/searxng/`) on the HTTPS address now open with your Hub sign-in, by OIDC or password; code-server no longer asks for its own password there. Its direct port still does.
 
 ### IMPROVED
 
 ### FIXED
+- The CLIProxyAPI management panel could not reach its API over the HTTPS address, because newer panels use `/v8/management`.
 
 ## [26.12.220705]
 

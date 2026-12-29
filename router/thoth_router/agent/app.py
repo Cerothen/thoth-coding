@@ -23,7 +23,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 from .. import hubconfig
-from ..admin import toolaccess
+from ..admin import openwebui_oidc, toolaccess
 from ..admin.paths import Paths, read_env_file, set_env_value
 from ..admin.store import load_catalog, load_providers
 from . import chat, debug, mcp, oidc, pty, services, sessions as claude_sessions, subagents, thoth_mcp
@@ -133,7 +133,7 @@ def create_app(paths: Paths | None = None, password_check=check_password) -> Fas
         user, password = str(body.get("username", "")).strip(), str(body.get("password", ""))
         if limiter.locked(peer):
             raise HTTPException(status_code=429, detail="too many failed sign-ins; wait 10 minutes")
-        allowed = user in (config().get("login_users") or [])
+        allowed = user in hubconfig.password_users(config())
         ok = allowed and await run_in_threadpool(password_check, user, password)
         if not ok:
             limiter.fail(peer)
@@ -158,15 +158,16 @@ def create_app(paths: Paths | None = None, password_check=check_password) -> Fas
         """What the sign-in page offers. Open to everyone, so nothing private in it."""
         settings = config()
         provider = settings["oidc"]
-        usable = provider.get("enabled") and not hubconfig.oidc_problem(provider)
-        return {"password": bool(settings.get("login_users")),
+        usable = hubconfig.oidc_active(settings)
+        return {"password": bool(hubconfig.password_users(settings)),
                 "oidc": {"name": provider["name"], "url": hubconfig.oidc_login_url(provider)} if usable else None}
 
     @app.post("/session/oidc/start")
-    async def oidc_start():
+    async def oidc_start(request: Request):
         settings = oidc_settings()
+        next_page = str((await request.json()).get("next") or "")
         try:
-            return {**await oidc_login.start(settings), "secure": settings["public_url"].startswith("https://")}
+            return {**await oidc_login.start(settings, next_page), "secure": settings["public_url"].startswith("https://")}
         except oidc.OidcError as exc:
             log.warning("hub: OIDC sign-in could not start: %s", exc)
             raise HTTPException(status_code=502, detail=str(exc)) from exc
@@ -178,12 +179,12 @@ def create_app(paths: Paths | None = None, password_check=check_password) -> Fas
         peer = request.headers.get(PEER_HEADER, "")
         client_secret = read_env_file(paths.secrets_file).get(OIDC_SECRET, "")
         try:
-            user = await oidc_login.finish(settings, client_secret, answer)
+            user, next_page = await oidc_login.finish(settings, client_secret, answer)
         except oidc.OidcError as exc:
             log.warning("hub: failed OIDC sign-in from %s: %s", peer, exc)
             raise HTTPException(status_code=401, detail=str(exc)) from exc
         log.warning("hub: %s signed in from %s through OIDC", user, peer)
-        return new_session(user, "oidc")
+        return {**new_session(user, "oidc"), "next": next_page}
 
     @app.post("/session/logout")
     async def logout(request: Request):
@@ -199,29 +200,37 @@ def create_app(paths: Paths | None = None, password_check=check_password) -> Fas
 
     def oidc_view() -> dict[str, Any]:
         settings = config()["oidc"]
+        installed = openwebui_oidc.installed(paths)
         return {**settings, "has_secret": bool(read_env_file(paths.secrets_file).get(OIDC_SECRET)),
-                "redirect_uri": hubconfig.oidc_redirect_uri(settings) if settings["public_url"] else ""}
+                "openwebui_installed": installed,
+                "openwebui_accounts": openwebui_oidc.account_emails(paths) if installed else []}
 
     @app.get("/oidc")
     async def oidc_show(request: Request):
-        whoami(request)
-        return oidc_view()
+        _, method = identify(request.headers, request.headers.get(PEER_HEADER, ""))
+        return {**oidc_view(), "signed_in_with": method}
 
     @app.post("/oidc")
     async def oidc_save(request: Request):
-        user = whoami(request)
+        user, method = identify(request.headers, request.headers.get(PEER_HEADER, ""))
         body = await request.json()
         settings = config()
         provider = settings["oidc"]
-        for field in ("name", "issuer", "client_id", "public_url", "scopes", "user_claim", "groups_claim", "ca_file"):
+        for field in ("name", "issuer", "client_id", "public_url", "scopes", "user_claim", "groups_claim", "ca_file",
+                      "openwebui_url"):
             if field in body:
                 # An emptied field goes back to its default.
                 provider[field] = str(body[field] or "").strip() or hubconfig.DEFAULTS["oidc"][field]
         for field in ("allowed_users", "allowed_groups"):
             if field in body:
                 provider[field] = [str(v).strip() for v in body[field] or [] if str(v).strip()]
-        if "enabled" in body:
-            provider["enabled"] = bool(body["enabled"])
+        had_password = provider["password_login"]
+        for field in ("enabled", "password_login", "openwebui"):
+            if field in body:
+                provider[field] = bool(body[field])
+        if had_password and not provider["password_login"] and method != "oidc":
+            # Proof that the provider works, from someone who just came in through it.
+            raise HTTPException(status_code=400, detail="to turn the password off, first sign in to the Hub with OIDC")
         client_secret = str(body.get("client_secret") or "").strip()
         if any(c in client_secret for c in "\r\n"):
             raise HTTPException(status_code=400, detail="the client secret must be one line")
@@ -237,7 +246,8 @@ def create_app(paths: Paths | None = None, password_check=check_password) -> Fas
             set_env_value(paths.secrets_file, OIDC_SECRET, client_secret)
         hubconfig.save(hub_file, settings)
         audit(user, request, f"saved the OIDC settings ({'on' if provider['enabled'] else 'off'})")
-        return oidc_view()
+        restarted = await run_in_threadpool(openwebui_oidc.apply, paths)
+        return {**oidc_view(), "openwebui_restarted": restarted}
 
     # ---------- services ----------
 

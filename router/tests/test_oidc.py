@@ -8,14 +8,14 @@ import json
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, quote, urlsplit
 
 import jwt
 import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 
 from thoth_router import hubconfig
-from thoth_router.admin import cli
+from thoth_router.admin import cli, openwebui_oidc
 from thoth_router.admin.paths import read_env_file
 
 from test_hub import CSRF, hub, sign_in  # noqa: F401  (hub is a fixture)
@@ -32,6 +32,7 @@ class Provider:
         self.claims, self.userinfo = {"sub": "id-1", "preferred_username": "alice"}, {"sub": "id-1"}
         self.request = {}  # the query of the last authorization request
         self.token_calls = 0
+        self.secret = SECRET
         provider = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -59,7 +60,7 @@ class Provider:
                 form = {k: v[0] for k, v in parse_qs(self.rfile.read(int(self.headers["content-length"])).decode()).items()}
                 provider.token_calls += 1
                 challenge = base64.urlsafe_b64encode(hashlib.sha256(form["code_verifier"].encode()).digest())
-                expected = base64.b64encode(b"thoth:s3cret%2Fwith%2Bsigns").decode()
+                expected = base64.b64encode(f"thoth:{quote(provider.secret, safe='')}".encode()).decode()
                 if (challenge.rstrip(b"=").decode() != provider.request["code_challenge"]
                         or self.headers["authorization"] != "Basic " + expected
                         or form["redirect_uri"] != provider.request["redirect_uri"]):
@@ -96,8 +97,8 @@ def configure(hub, fake, **changes):  # noqa: F811
     return response
 
 
-def go_to_provider(hub, fake):  # noqa: F811
-    response = hub.get("/oidc/login", follow_redirects=False)
+def go_to_provider(hub, fake, query=""):  # noqa: F811
+    response = hub.get("/oidc/login" + query, follow_redirects=False)
     assert response.status_code == 303
     fake.request = {k: v[0] for k, v in parse_qs(urlsplit(response.headers["location"]).query).items()}
     return fake.request["state"]
@@ -220,3 +221,85 @@ def test_cli_sets_oidc(thoth_dirs, tmp_path, capsys):
     cli.main(["hub", "oidc", "off"])
     cli.main(["hub", "show"])
     assert SECRET not in capsys.readouterr().out
+
+
+def test_password_can_only_be_turned_off_from_an_oidc_session(hub, provider):  # noqa: F811
+    assert configure(hub, provider, password_login=False).status_code == 400
+    assert sign_in(hub).status_code == 200
+    hub.post("/hub/logout")
+    come_back(hub, go_to_provider(hub, provider))
+    assert hub.post("/hub/api/oidc", json={"password_login": False}, headers=CSRF).status_code == 200
+    hub.post("/hub/logout")
+    assert sign_in(hub).status_code == 401
+    assert "<div hidden>" in hub.get("/").text
+    # Turning OIDC off on the machine brings the password back.
+    cli.main(["hub", "oidc", "off"])
+    assert sign_in(hub).status_code == 200
+
+
+# ---------- the gate for tools behind the Hub's sign-in ----------
+
+PAGE = {"accept": "text/html,*/*", "sec-fetch-mode": "navigate"}
+
+
+def test_gate_and_the_way_back(hub, provider):  # noqa: F811
+    refused = hub.get("/gate", headers={**PAGE, "x-forwarded-uri": "/code/?folder=/a%20b&x=1"}, follow_redirects=False)
+    assert refused.status_code == 303
+    assert refused.headers["location"] == "/hub/?next=%2Fcode%2F%3Ffolder%3D%2Fa%2520b%26x%3D1"
+    assert hub.get("/gate", headers={"accept": "*/*"}).status_code == 401  # scripts, WebSockets
+    query = refused.headers["location"].removeprefix("/hub/")
+    page = hub.get("/" + query).text
+    assert 'data-next="/code/?folder=/a%20b&amp;x=1"' in page
+    assert "/oidc/login?next=%2Fcode%2F%3Ffolder%3D%2Fa%2520b%26x%3D1" in page
+    done = come_back(hub, go_to_provider(hub, provider, query))
+    assert "url=/code/?folder=/a%20b&amp;x=1" in done.text
+    assert hub.get("/gate").status_code == 204
+    already = hub.get("/" + query, follow_redirects=False)
+    assert already.headers["location"] == "/code/?folder=/a%20b&x=1"
+
+
+@pytest.mark.parametrize("page", ["https://evil.test/", "//evil.test", "/\\evil.test", "/a\nb", "javascript:alert(1)"])
+def test_next_stays_on_this_site(hub, provider, page):  # noqa: F811
+    shown = hub.get("/", params={"next": page}).text
+    assert 'data-next=""' in shown and "evil" not in shown
+    response = hub.get("/oidc/login", params={"next": page}, follow_redirects=False)
+    provider.request = {k: v[0] for k, v in parse_qs(urlsplit(response.headers["location"]).query).items()}
+    assert "url=../" in come_back(hub, provider.request["state"]).text
+
+
+# ---------- Open WebUI from the same settings ----------
+
+def test_openwebui_gets_the_same_provider(thoth_dirs, tmp_path, monkeypatch, capsys):
+    calls = []
+    monkeypatch.setattr(openwebui_oidc.subprocess, "run",
+                        lambda argv, **kw: calls.append(argv) or type("R", (), {"returncode": 0})())
+    secret = tmp_path / "secret"
+    secret.write_text('a"b$c\\d')
+    turn_on = ["hub", "oidc", "on", "--issuer", "https://auth.test/", "--client-id", "thoth", "--client-secret-file",
+               str(secret), "--public-url", "https://thoth.lan/hub/", "--allowed-users", "alice"]
+    cli.main(turn_on)
+    env = openwebui_oidc.env_file(thoth_dirs)
+    assert not env.exists() and not calls  # Open WebUI is not installed
+    (thoth_dirs.etc / "env").mkdir(exist_ok=True)
+    (thoth_dirs.etc / "env" / "open-webui.env").write_text("DATA_DIR=x\n")
+    cli.main(turn_on)
+    text = env.read_text()
+    assert 'OPENID_PROVIDER_URL="https://auth.test/.well-known/openid-configuration"' in text
+    assert 'OPENID_REDIRECT_URI="https://thoth.lan/oauth/oidc/login/callback"' in text
+    assert 'OAUTH_CLIENT_SECRET="a\\"b\\$c\\\\d"' in text
+    assert 'ENABLE_OAUTH_SIGNUP="false"' in text  # strangers at the provider get no account
+    assert env.stat().st_mode & 0o777 == 0o600
+    assert calls[-1][:2] == ["systemctl", "restart"]
+    out = capsys.readouterr().out
+    assert "https://thoth.lan/hub/oidc/callback" in out and "https://thoth.lan/oauth/oidc/login/callback" in out
+    calls.clear()
+    cli.main(["hub", "oidc", "--name", "SSO"])
+    assert not calls  # nothing changed: no restart
+    cli.main(["hub", "oidc", "--openwebui", "off"])
+    assert "OAUTH_CLIENT_ID" not in env.read_text() and calls
+
+
+def test_openwebui_address():
+    assert hubconfig.openwebui_url({"public_url": "https://thoth.lan/hub"}) == "https://thoth.lan"
+    assert hubconfig.openwebui_url({"public_url": "http://thoth.lan:4000/"}) == ""  # can't be told from this
+    assert hubconfig.openwebui_url({"public_url": "http://x:4000/", "openwebui_url": "https://chat.lan/"}) == "https://chat.lan"

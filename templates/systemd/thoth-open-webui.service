@@ -8,6 +8,8 @@ User=thoth-openwebui
 Group=thoth-openwebui
 WorkingDirectory=/var/lib/thoth/open-webui
 EnvironmentFile=/etc/thoth/env/open-webui.env
+# OIDC, from the Hub's settings (absent until they are set).
+EnvironmentFile=-/etc/thoth/env/open-webui-oidc.env
 ExecStart={{OPEN_WEBUI_BIN}} serve --host {{BIND_ADDR}} --port 3000
 Restart=on-failure
 RestartSec=5

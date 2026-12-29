@@ -11,7 +11,7 @@ import asyncio
 import logging
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
@@ -116,13 +116,33 @@ def install(app: FastAPI, settings: Settings, authenticate=None) -> None:
         page = hub.login_page(message, await sign_in_options(request), base="../")
         return HTMLResponse(page, status_code=status, headers={"cache-control": "no-store"})
 
+    # Caddy asks this before it opens a tool that sits behind the Hub's sign-in
+    # (components/caddy.sh). It serves the Hub at /hub/, so that is where to sign in.
+    @app.get("/gate")
+    async def gate(request: Request):
+        try:
+            response = await agent.request("GET", "/session", request)
+        except AgentUnavailable:
+            return Response("The Hub's sign-in service (thoth-hub-agent) is not running.", status_code=503)
+        if response.status_code == 200:
+            return Response(status_code=204)
+        headers = request.headers
+        opens_a_page = (headers.get("x-forwarded-method", "GET") == "GET"
+                        and headers.get("sec-fetch-mode", "navigate") == "navigate"
+                        and "text/html" in headers.get("accept", ""))
+        if not opens_a_page:
+            return Response("Sign in to the Thoth Hub first.", status_code=401)
+        wanted = quote(hub.safe_next(headers.get("x-forwarded-uri", "")), safe="")
+        return RedirectResponse(f"/hub/?next={wanted}", status_code=303, headers={"cache-control": "no-store"})
+
     # OIDC: /oidc/login sends the browser to the provider, which sends it back to
     # /oidc/callback. Behind Caddy these are /hub/oidc/... (the prefix is stripped).
     @app.get("/oidc/login")
     async def oidc_login(request: Request):
         try:
-            response = await agent.request("POST", "/session/oidc/start", request)
-        except AgentUnavailable:
+            next_page = hub.safe_next(request.query_params.get("next", ""))
+            response = await agent.http.post("/session/oidc/start", json={"next": next_page})
+        except httpx.TransportError:
             return await sign_in_failed(request, "thoth-hub-agent is not running", 503)
         data = response.json()
         if response.status_code != 200:
@@ -146,7 +166,7 @@ def install(app: FastAPI, settings: Settings, authenticate=None) -> None:
         data = response.json()
         if response.status_code != 200:
             return await sign_in_failed(request, data.get("detail", "OIDC sign-in failed"), response.status_code)
-        result = HTMLResponse(hub.signed_in_page(), headers={"cache-control": "no-store",
+        result = HTMLResponse(hub.signed_in_page(hub.safe_next(data.get("next", ""))), headers={"cache-control": "no-store",
                                                              "referrer-policy": "no-referrer"})
         set_session_cookie(result, data)
         result.delete_cookie(OIDC_COOKIE, path="/")
@@ -157,14 +177,17 @@ def install(app: FastAPI, settings: Settings, authenticate=None) -> None:
 
     @app.get("/", response_class=HTMLResponse)
     async def hub_page(request: Request):
+        next_page = hub.safe_next(request.query_params.get("next", ""))
         try:
             response = await agent.request("GET", "/session", request)
         except AgentUnavailable:
             return HTMLResponse(hub.login_page("The Hub's sign-in service (thoth-hub-agent) is not running. "
                                                "Start it with: systemctl start thoth-hub-agent"), status_code=503)
         if response.status_code != 200:
-            return HTMLResponse(hub.login_page(options=await sign_in_options(request)),
-                                headers={"cache-control": "no-store"})
+            page = hub.login_page(options=await sign_in_options(request), next_page=next_page)
+            return HTMLResponse(page, headers={"cache-control": "no-store"})
+        if next_page:
+            return RedirectResponse(quote(next_page, safe="/%?&=+:@,~!*();$'"), status_code=303)
         return HTMLResponse(hub.PAGE, headers={"cache-control": "no-store"})
 
     @app.post("/hub/login")

@@ -96,6 +96,33 @@ exec "$HOME/.local/bin/claude" "$@"' 755 || true
     DEV_PATH="$(dev_service_path)" \
     install_unit thoth-code-server.service DEV_USER CODE_SERVER_BIN DEV_PATH
   enable_and_restart thoth-code-server
+  code_server_save_session "$password"
+}
+
+# Signs in to code-server with its password and keeps the session cookie, for
+# Caddy to send along once the Hub has let someone in (components/caddy.sh).
+# The cookie is a hash of the password, valid until the password changes.
+code_server_save_session() {
+  local password="$1" url session
+  is_dry_run && return 0
+  comp_code_server_verify || return 0   # the health check reports it
+  url="$(code_server_scheme)://127.0.0.1:8080"
+  # -k: its own self-signed certificate, on this machine. Secrets go through
+  # stdin (-K -), where other users can't see them in the process list.
+  session="$(secret_get CODE_SERVER_SESSION)"
+  if [[ -n "$session" ]] && [[ "$(printf 'header = "Cookie: code-server-session=%s"\n' "$session" |
+      curl -sk -K - -o /dev/null -w '%{http_code}' "$url/")" == "200" ]]; then
+    return 0
+  fi
+  password="${password//\\/\\\\}"
+  session="$(printf 'data-urlencode = "password=%s"\n' "${password//\"/\\\"}" |
+    curl -sk -K - -o /dev/null -D - "$url/login" |
+    sed -nE 's/^set-cookie: code-server-session=([^;[:space:]]+).*/\1/Ip' | head -1)"
+  if [[ -z "$session" ]]; then
+    log_warn "[code-server] could not sign in for the HTTPS front door; it will ask for its password there"
+    return 0
+  fi
+  secret_set CODE_SERVER_SESSION "$session"
 }
 
 # The Claude Code chat panel calls crypto.randomUUID(), which browsers only

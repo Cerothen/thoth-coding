@@ -46,6 +46,7 @@ class Pending:
     nonce: str
     verifier: str
     expires: float
+    next: str = ""  # the page to open afterwards
 
 
 def _http(settings: Mapping[str, Any]) -> httpx.AsyncClient:
@@ -99,7 +100,7 @@ class OidcLogin:
         self._metadata = {key: (time.time() + METADATA_SECONDS, metadata)}
         return metadata
 
-    async def start(self, settings: Mapping[str, Any]) -> dict[str, str]:
+    async def start(self, settings: Mapping[str, Any], next_page: str = "") -> dict[str, str]:
         """The provider URL to send the browser to, and the value for its sign-in cookie."""
         metadata = await self._provider(settings)
         now = time.time()
@@ -107,7 +108,8 @@ class OidcLogin:
         while len(self._pending) >= MAX_PENDING:
             self._pending.pop(next(iter(self._pending)))
         state, browser = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
-        pending = Pending(browser, secrets.token_urlsafe(32), secrets.token_urlsafe(64), now + PENDING_SECONDS)
+        pending = Pending(browser, secrets.token_urlsafe(32), secrets.token_urlsafe(64), now + PENDING_SECONDS,
+                          next_page)
         self._pending[state] = pending
         challenge = base64.urlsafe_b64encode(hashlib.sha256(pending.verifier.encode()).digest()).rstrip(b"=").decode()
         query = urlencode({
@@ -118,8 +120,8 @@ class OidcLogin:
         endpoint = metadata["authorization_endpoint"]
         return {"url": f"{endpoint}{'&' if '?' in endpoint else '?'}{query}", "browser": browser}
 
-    async def finish(self, settings: Mapping[str, Any], client_secret: str, answer: Mapping[str, str]) -> str:
-        """Checks the provider's answer and returns the user it let in."""
+    async def finish(self, settings: Mapping[str, Any], client_secret: str, answer: Mapping[str, str]) -> tuple[str, str]:
+        """Checks the provider's answer; returns the user it let in and the page to open."""
         pending = self._pending.pop(answer.get("state", ""), None)
         # The cookie ties the answer to the browser that started: a callback
         # link made by someone else must not sign this browser in.
@@ -140,7 +142,7 @@ class OidcLogin:
             claims = verify_id_token(str(tokens.get("id_token", "")), jwks, settings, client_secret,
                                      metadata["issuer"], pending.nonce)
             claims = await self._add_userinfo(http, settings, metadata, tokens, claims)
-        return allowed_user(settings, claims)
+        return allowed_user(settings, claims), pending.next
 
     async def _exchange(self, http: httpx.AsyncClient, settings: Mapping[str, Any], client_secret: str,
                         metadata: Mapping[str, Any], code: str, verifier: str) -> dict[str, Any]:

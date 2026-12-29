@@ -43,6 +43,12 @@ DEFAULTS: dict[str, Any] = {
         "allowed_users": [],
         "allowed_groups": [],
         "ca_file": "",
+        # False: OIDC (or forward_auth) is the only way in while OIDC is on.
+        "password_login": True,
+        # Give Open WebUI the same provider (written to env/open-webui-oidc.env).
+        "openwebui": True,
+        # Where browsers open Open WebUI; empty: worked out from public_url.
+        "openwebui_url": "",
     },
     # Root shell in the browser. Off unless turned on with: thoth hub terminal on
     "terminal": {"enabled": False},
@@ -90,6 +96,31 @@ def oidc_problem(oidc: Mapping[str, Any]) -> str | None:
     if not (oidc.get("allowed_users") or oidc.get("allowed_groups")):
         return "OIDC needs allowed users or groups, otherwise everyone at the provider could get in"
     return None
+
+
+def oidc_active(config: Mapping[str, Any]) -> bool:
+    return bool(config["oidc"].get("enabled")) and not oidc_problem(config["oidc"])
+
+
+def password_users(config: Mapping[str, Any]) -> list[str]:
+    """Accounts that may use the system password right now. Turning OIDC off
+    always brings the password back, so that can't lock anyone out."""
+    if oidc_active(config) and not config["oidc"].get("password_login", True):
+        return []
+    return list(config.get("login_users") or [])
+
+
+def openwebui_url(oidc: Mapping[str, Any]) -> str:
+    """Open WebUI's address: as set, or the site root when Caddy serves the Hub under /hub."""
+    if oidc.get("openwebui_url"):
+        return str(oidc["openwebui_url"]).rstrip("/")
+    parts = urlsplit(str(oidc.get("public_url") or ""))
+    return f"{parts.scheme}://{parts.netloc}" if parts.path.rstrip("/") == "/hub" else ""
+
+
+def openwebui_redirect_uri(oidc: Mapping[str, Any]) -> str:
+    base = openwebui_url(oidc)
+    return base + "/oauth/oidc/login/callback" if base else ""
 
 
 def oidc_redirect_uri(oidc: Mapping[str, Any]) -> str:

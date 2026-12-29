@@ -197,7 +197,9 @@ teardown() { teardown_thoth_env; }
   run caddy_render_config
   [ "$status" -eq 0 ]
   [[ "$output" == *"handle_path /hub/*"* ]]
-  [[ "$output" == *"handle_path /code/*"* ]]
+  [[ "$output" == *"handle /code/*"*"uri /gate"*"strip_prefix /code"* ]]   # the Hub is asked first
+  [[ "$output" != *"code-server-session"* ]]                                # no saved session yet
+  [[ "$output" == *"handle /v8/management/*"* ]]
   [[ "$output" == *"redir * /proxy/management.html"* ]]
   [[ "$output" == *"redir * /hub/ 302"* ]]        # no Open WebUI: the root goes to the Hub
   [[ "$output" != *":3443"* ]]                     # no CloudCLI, no CloudCLI port
@@ -205,9 +207,21 @@ teardown() { teardown_thoth_env; }
   installed="router open-webui cloudcli searxng"
   run caddy_render_config
   [[ "$output" == *"reverse_proxy 127.0.0.1:3000"* ]]
-  [[ "$output" == *"header_up X-Script-Name /searxng"* ]]
+  [[ "$output" == *"uri /gate"*"header_up X-Script-Name /searxng"* ]]
   [[ "$output" == *"https://:3443"* ]]
   [[ "$output" != *"/code/"* ]]
+}
+
+@test "secrets are replaced in place and stay private" {
+  THOTH_SECRETS_FILE="$BATS_TEST_TMPDIR/secrets.env"
+  secret_set A one
+  secret_set B 'x=%24y'
+  secret_set A two
+  [ "$(secret_get A)" = two ]
+  [ "$(secret_get B)" = 'x=%24y' ]
+  [ -z "$(secret_get MISSING)" ]
+  [ "$(wc -l < "$THOTH_SECRETS_FILE")" -eq 2 ]
+  [ "$(stat -c %a "$THOTH_SECRETS_FILE")" = 600 ]
 }
 
 @test "services get the language tool folders, after thoth's own binaries" {

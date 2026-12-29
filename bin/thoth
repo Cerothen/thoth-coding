@@ -107,6 +107,7 @@ Hub access (sign-in, OIDC, forward_auth, root terminal)
                    [--allowed-users a,b] [--allowed-groups g]
   hub oidc [on|off] [--issuer URL] [--client-id id] [--client-secret-file f] [--public-url URL]
                    [--allowed-users a,b] [--allowed-groups g] [--name N]   sign in through an OIDC provider
+                   [--password-login on|off] [--openwebui on|off] [--openwebui-url URL]
   hub terminal on|off        root shell in the Hub (off by default)
 
 Updates

@@ -22,7 +22,7 @@ import httpx
 import yaml
 
 from .. import hubconfig
-from . import credcheck, discover, notify, toolaccess
+from . import credcheck, discover, notify, openwebui_oidc, toolaccess
 from .paths import Paths, read_env_file, set_env_value, write_private
 from .render import (ALIAS_FIELDS, build_routes, load_alias_changes, load_aliases, load_routing_order, render_all,
                      upstream_model)
@@ -1000,13 +1000,20 @@ def _print_access(paths: Paths) -> None:
         print(f"{mode:<6} {text}")
 
 
+def _print_redirect_uris(oidc: dict[str, Any]) -> None:
+    print("  Redirect URIs to register at the provider:")
+    print(f"    Thoth Hub:   {hubconfig.oidc_redirect_uri(oidc)}")
+    if oidc["openwebui"]:
+        print(f"    Open WebUI:  {hubconfig.openwebui_redirect_uri(oidc) or 'set --openwebui-url first'}")
+
+
 def cmd_hub(paths: Paths, args) -> None:
     hub_file = paths.etc / "hub.yaml"
     config = hubconfig.load(hub_file)
     fa = config["forward_auth"]
     if args.hub_cmd == "show":
         print(f"Config file:    {hub_file}")
-        print(f"Password login: {', '.join(config['login_users']) or 'off'} (system password, via PAM)")
+        print(f"Password login: {', '.join(hubconfig.password_users(config)) or 'off'} (system password, via PAM)")
         print(f"Session length: {config['session_hours']} h")
         state = "on" if fa["enabled"] else "off"
         print(f"forward_auth:   {state}; user header {fa['user_header']}, groups header {fa['groups_header']}")
@@ -1016,7 +1023,7 @@ def cmd_hub(paths: Paths, args) -> None:
         oidc = config["oidc"]
         print(f"OIDC:           {'on' if oidc['enabled'] else 'off'}; issuer {oidc['issuer'] or 'not set'}")
         if oidc["public_url"]:
-            print(f"  redirect URI:    {hubconfig.oidc_redirect_uri(oidc)} (register this at the provider)")
+            _print_redirect_uris(oidc)
         print(f"  allowed users:   {', '.join(oidc['allowed_users']) or 'none'}")
         print(f"  allowed groups:  {', '.join(oidc['allowed_groups']) or 'none'}")
         print(f"Root terminal:  {'on' if config['terminal']['enabled'] else 'off'}")
@@ -1042,7 +1049,8 @@ def cmd_hub(paths: Paths, args) -> None:
             raise AdminError("forward_auth needs --allowed-users or --allowed-groups")
     elif args.hub_cmd == "oidc":
         oidc = config["oidc"]
-        for field in ("name", "issuer", "client_id", "public_url", "scopes", "user_claim", "groups_claim", "ca_file"):
+        for field in ("name", "issuer", "client_id", "public_url", "scopes", "user_claim", "groups_claim", "ca_file",
+                      "openwebui_url"):
             value = getattr(args, field)
             if value is not None:
                 oidc[field] = value.strip() or hubconfig.DEFAULTS["oidc"][field]
@@ -1052,6 +1060,9 @@ def cmd_hub(paths: Paths, args) -> None:
                 oidc[field] = values
         if args.state:
             oidc["enabled"] = args.state == "on"
+        for field in ("openwebui", "password_login"):
+            if getattr(args, field):
+                oidc[field] = getattr(args, field) == "on"
         problem = hubconfig.oidc_problem(oidc) if oidc["enabled"] else None
         if problem:
             raise AdminError(problem)
@@ -1062,10 +1073,12 @@ def cmd_hub(paths: Paths, args) -> None:
             except OSError as exc:
                 raise AdminError(f"can't read {args.client_secret_file}: {exc.strerror}") from exc
         if oidc["public_url"]:
-            print(f"Redirect URI to register at the provider: {hubconfig.oidc_redirect_uri(oidc)}")
+            _print_redirect_uris(oidc)
     elif args.hub_cmd == "terminal":
         config["terminal"]["enabled"] = args.state == "on"
     hubconfig.save(hub_file, config)
+    if args.hub_cmd == "oidc" and openwebui_oidc.apply(paths):
+        print("Open WebUI is restarting with the new sign-in settings.")
     print(f"Saved {hub_file}. It applies to the next Hub request.")
 
 
@@ -1262,6 +1275,9 @@ def build_parser() -> argparse.ArgumentParser:
     oi.add_argument("--scopes", help="default: openid profile email")
     oi.add_argument("--user-claim", help="default: preferred_username")
     oi.add_argument("--groups-claim", help="default: groups")
+    oi.add_argument("--password-login", choices=["on", "off"], help="off: only OIDC gets in while OIDC is on")
+    oi.add_argument("--openwebui", choices=["on", "off"], help="set up Open WebUI's OIDC sign-in too (default on)")
+    oi.add_argument("--openwebui-url", help="where you open Open WebUI, if not at the root of the Hub's address")
     oi.add_argument("--ca-file", help="CA certificate, if the provider's is not trusted by this machine")
     te = hsub.add_parser("terminal", help="root shell in the Hub (off by default)")
     te.add_argument("state", choices=["on", "off"])

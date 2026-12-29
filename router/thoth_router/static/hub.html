@@ -1949,7 +1949,9 @@ async function editOidc() {
   const modal = openModal("Hub sign-in with OIDC", `<div class="form">
     <label class="check"><input type="checkbox" id="o-enabled" ${s.enabled ? "checked" : ""}> Offer OIDC on the sign-in page</label>
     <label for="o-public_url">Where you open the Hub</label><input id="o-public_url" value="${esc(publicUrl)}">
-    <p class="muted">Register this redirect URI at the provider: <code id="o-redirect"></code></p>
+    <p class="muted">${s.openwebui_installed ? "Register these redirect URIs at the provider, both on the same client:" : "Register this redirect URI at the provider:"}</p>
+    <dl><dt>Thoth Hub</dt><dd><code id="o-redirect"></code></dd>
+      <dt ${s.openwebui_installed ? "" : "hidden"}>Open WebUI</dt><dd ${s.openwebui_installed ? "" : "hidden"}><code id="o-redirect-webui"></code></dd></dl>
     <label for="o-issuer">Issuer URL</label><input id="o-issuer" value="${esc(s.issuer)}" placeholder="https://auth.example.com">
     <div class="fields">
       <div><label for="o-client_id">Client id</label><input id="o-client_id" value="${esc(s.client_id)}"></div>
@@ -1961,7 +1963,18 @@ async function editOidc() {
       <div><label for="o-allowed_groups">Allowed groups</label><input id="o-allowed_groups" value="${esc(s.allowed_groups.join(", "))}" placeholder="comma-separated"></div>
     </div>
     <p class="muted">Anyone allowed here can control every service. A user is a user name, a verified e-mail address or a subject id.</p>
+    <label class="check"><input type="checkbox" id="o-password_login" ${s.password_login ? "checked" : ""}
+      ${s.password_login && s.signed_in_with !== "oidc" ? "disabled" : ""}> Also allow the system password</label>
+    <p class="muted">${s.password_login && s.signed_in_with !== "oidc"
+      ? "You can turn this off once you have signed in with OIDC, so a wrong setting can't lock you out."
+      : `If the provider is ever down, run ${code("thoth hub oidc --password-login on")} on the machine.`}</p>
+    <div ${s.openwebui_installed ? "" : "hidden"}>
+      <label class="check"><input type="checkbox" id="o-openwebui" ${s.openwebui ? "checked" : ""}> Set up Open WebUI with the same provider</label>
+      <p class="muted">It signs you in to the Open WebUI account with your e-mail address and never creates one.
+        ${s.openwebui_accounts.length ? `Accounts now: ${s.openwebui_accounts.map(code).join(" ")}` : "It has no accounts yet: open it and create yours first."}</p>
+    </div>
     <details><summary>More settings</summary><div class="fields">
+      <div ${s.openwebui_installed ? "" : "hidden"}><label for="o-openwebui_url">Where you open Open WebUI</label><input id="o-openwebui_url" value="${esc(s.openwebui_url)}" placeholder="the root of the Hub's address"></div>
       <div><label for="o-name">Button text</label><input id="o-name" value="${esc(s.name)}"></div>
       <div><label for="o-scopes">Scopes</label><input id="o-scopes" value="${esc(s.scopes)}"></div>
       <div><label for="o-user_claim">User claim</label><input id="o-user_claim" value="${esc(s.user_claim)}"></div>
@@ -1970,12 +1983,19 @@ async function editOidc() {
     <p class="err" id="o-error"></p>
     <div class="actions"><button class="btn primary" id="o-save">Save</button></div></div>`);
   const $ = id => modal.element.querySelector("#o-" + id);
-  const showRedirect = () => { $("redirect").textContent = $("public_url").value.trim().replace(/\/+$/, "") + "/oidc/callback"; };
-  $("public_url").oninput = showRedirect;
+  // The same rules as oidc_redirect_uri and openwebui_url in hubconfig.py.
+  const showRedirect = () => {
+    const hubUrl = $("public_url").value.trim().replace(/\/+$/, "");
+    const webui = $("openwebui_url").value.trim().replace(/\/+$/, "") || (/^https?:\/\/[^/]+\/hub$/.test(hubUrl) ? hubUrl.slice(0, -4) : "");
+    $("redirect").textContent = hubUrl + "/oidc/callback";
+    $("redirect-webui").textContent = !$("openwebui").checked ? "not needed" :
+      webui ? webui + "/oauth/oidc/login/callback" : "fill in its address under More settings";
+  };
+  $("public_url").oninput = $("openwebui_url").oninput = $("openwebui").onchange = showRedirect;
   showRedirect();
   $("save").onclick = async () => {
-    const body = {enabled: $("enabled").checked, client_secret: $("client_secret").value};
-    for (const field of ["public_url", "issuer", "client_id", "name", "scopes", "user_claim", "groups_claim", "ca_file"]) body[field] = $(field).value;
+    const body = {enabled: $("enabled").checked, openwebui: $("openwebui").checked, password_login: $("password_login").checked, client_secret: $("client_secret").value};
+    for (const field of ["public_url", "issuer", "client_id", "name", "scopes", "user_claim", "groups_claim", "ca_file", "openwebui_url"]) body[field] = $(field).value;
     for (const field of ["allowed_users", "allowed_groups"]) body[field] = $(field).value.split(",");
     $("save").disabled = true;
     $("error").textContent = "";

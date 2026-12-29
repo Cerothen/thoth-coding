@@ -216,6 +216,25 @@ secret_get_or_create() {
   printf '%s' "$value"
 }
 
+# secret_get <name>: prints a stored secret, or nothing.
+secret_get() {
+  [[ -f "$THOTH_SECRETS_FILE" ]] || return 0
+  grep -E "^$1=" "$THOTH_SECRETS_FILE" | head -1 | cut -d= -f2- || true
+}
+
+# secret_set <name> <value>: stores or replaces a secret.
+secret_set() {
+  local name="$1" value="$2" tmp
+  is_dry_run && return 0
+  mkdir -p "$(dirname "$THOTH_SECRETS_FILE")"
+  tmp="$(mktemp "$THOTH_SECRETS_FILE.XXXXXX")"   # mktemp makes it mode 600
+  if [[ -f "$THOTH_SECRETS_FILE" ]]; then
+    grep -vE "^${name}=" "$THOTH_SECRETS_FILE" > "$tmp" || true
+  fi
+  printf '%s=%s\n' "$name" "$value" >> "$tmp"
+  mv "$tmp" "$THOTH_SECRETS_FILE"
+}
+
 # ---------- state file ----------
 
 state_init() {
