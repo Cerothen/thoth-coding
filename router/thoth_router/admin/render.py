@@ -254,7 +254,8 @@ SERVICES = [
      "probe": "http://127.0.0.1:8317/", "docs": "https://help.router-for.me",
      # Its management web panel; it signs in with CLIPROXY_MANAGEMENT_KEY (Keys / service details).
      "links": [{"label": "Management panel", "path": "/management.html",
-                "note": "Sign in with the management key (CLIPROXY_MANAGEMENT_KEY in this card's details)."}]},
+                "note": "Asks for the management key (CLIPROXY_MANAGEMENT_KEY in this card's details). "
+                        "Over HTTPS your Hub sign-in is enough."}]},
     {"name": "gemini-fastapi", "component": "gemini-fastapi", "title": "Gemini-FastAPI", "port": 8000,
      "public": False, "bind": "127.0.0.1", "purpose": "Gemini Web (Plus) on browser cookies, behind CLIProxyAPI.",
      "unit": "thoth-gemini-fastapi", "login": "Browser cookies: thoth provider add gemini-web",
@@ -281,7 +282,7 @@ SERVICES = [
      "docs": "https://docs.openwebui.com"},
     {"name": "cloudcli", "component": "cloudcli", "title": "CloudCLI", "port": 3001, "public": True,
      "purpose": "Resume Claude Code sessions from a phone.", "unit": "thoth-cloudcli",
-     "login": "Account created on first visit", "config": "/etc/thoth/env/cloudcli.env",
+     "login": "Hub sign-in over HTTPS; its own account on port 3001", "config": "/etc/thoth/env/cloudcli.env",
      "probe": "http://127.0.0.1:3001/", "docs": "https://github.com/siteboon/claudecodeui"},
     {"name": "mcpo", "component": "mcpo", "title": "MCP bridge (mcp-proxy)", "port": 8811, "public": False,
      "bind": "127.0.0.1", "purpose": "Gives Open WebUI the stdio MCP servers Claude Code has (thoth mcp sync).",
@@ -290,7 +291,7 @@ SERVICES = [
      "docs": "https://github.com/sparfenyuk/mcp-proxy"},
     {"name": "caddy", "component": "caddy", "title": "HTTPS front door (Caddy)", "port": 443, "public": True,
      "scheme": "https", "purpose": "One HTTPS address for every web UI; port 80 redirects here.",
-     "unit": "thoth-caddy", "login": "Hub sign-in for code-server and SearXNG; the other apps keep their own",
+     "unit": "thoth-caddy", "login": "Hub sign-in; Open WebUI has its own (OIDC if the Hub has it)",
      "credential_path": "/etc/thoth/caddy/tls.key", "config": "/etc/thoth/caddy/Caddyfile",
      "probe": "https://127.0.0.1/.thoth/health", "docs": "https://caddyserver.com/docs/",
      "links": [{"label": "Certificate", "hub": "caddy/cert", "file": "thoth-caddy.crt",
@@ -306,7 +307,7 @@ CADDY_LINKS: dict[str, list[tuple[str, str]]] = {
     "cliproxyapi": [("API over HTTPS", "/proxy/"), ("Management panel over HTTPS", "/proxyadmin")],
     "open-webui": [("Over HTTPS", "/")],
     "searxng": [("Over HTTPS", "/searxng/")],
-    "cloudcli": [("Over HTTPS", ":3443/")],
+    "cloudcli": [("Over HTTPS", ":3443/.thoth/login")],
 }
 
 

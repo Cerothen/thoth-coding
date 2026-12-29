@@ -26,7 +26,7 @@ from .. import hubconfig
 from ..admin import openwebui_oidc, toolaccess
 from ..admin.paths import Paths, read_env_file, set_env_value
 from ..admin.store import load_catalog, load_providers
-from . import chat, debug, mcp, oidc, pty, services, sessions as claude_sessions, subagents, thoth_mcp
+from . import chat, debug, handoff, mcp, oidc, pty, services, sessions as claude_sessions, subagents, thoth_mcp
 from .auth import LoginLimiter, Sessions, check_password
 
 log = logging.getLogger("thoth.hub")
@@ -195,6 +195,17 @@ def create_app(paths: Paths | None = None, password_check=check_password) -> Fas
     async def session_info(request: Request):
         user, method = identify(request.headers, request.headers.get(PEER_HEADER, ""))
         return {"user": user, "method": method, "terminal": bool(config()["terminal"].get("enabled"))}
+
+    @app.get("/handoff/cloudcli")
+    async def cloudcli_handoff(request: Request):
+        user = whoami(request)
+        try:
+            token = await run_in_threadpool(handoff.cloudcli_token, paths)
+        except handoff.HandoffError as exc:
+            log.warning("hub: no CloudCLI sign-in for %s: %s", user, exc)
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+        audit(user, request, "was signed in to CloudCLI")
+        return {"token": token}
 
     # ---------- OIDC settings ----------
 

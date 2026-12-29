@@ -11,13 +11,13 @@ import asyncio
 import logging
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote, urlsplit
+from urllib.parse import parse_qs, quote, urlsplit
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 
-from . import hub
+from . import handoff, hub
 from .config import Settings
 
 log = logging.getLogger("thoth.router")
@@ -132,8 +132,38 @@ def install(app: FastAPI, settings: Settings, authenticate=None) -> None:
                         and "text/html" in headers.get("accept", ""))
         if not opens_a_page:
             return Response("Sign in to the Thoth Hub first.", status_code=401)
-        wanted = quote(hub.safe_next(headers.get("x-forwarded-uri", "")), safe="")
-        return RedirectResponse(f"/hub/?next={wanted}", status_code=303, headers={"cache-control": "no-store"})
+        wanted = hub.safe_next(headers.get("x-forwarded-uri", ""))
+        hub_url = "/hub/"
+        if request.query_params.get("app") == "cloudcli":
+            # CloudCLI has a port of its own; the Hub is on the standard one.
+            # /cloudcli there leads back here.
+            host = urlsplit("//" + headers.get("x-forwarded-host", "")).hostname or ""
+            hub_url = f"https://{f'[{host}]' if ':' in host else host}/hub/"
+            wanted = "/cloudcli" + hub.safe_next(parse_qs(urlsplit(wanted).query).get("to", ["/"])[0])
+        return RedirectResponse(f"{hub_url}?next={quote(wanted, safe='')}", status_code=303,
+                                headers={"cache-control": "no-store"})
+
+    @app.get("/handoff/cliproxyapi", response_class=HTMLResponse)
+    async def panel_handoff(request: Request):
+        await require_identity(request)
+        return HTMLResponse(handoff.panel_page(), headers={"cache-control": "no-store"})
+
+    @app.get("/handoff/cloudcli", response_class=HTMLResponse)
+    async def cloudcli_handoff(request: Request):
+        await require_identity(request)
+        try:
+            response = await agent.http.get("/handoff/cloudcli", headers=agent.forward_headers(
+                request.headers, request.cookies, _peer(request)))
+            token = response.json()["token"] if response.status_code == 200 else ""
+        except httpx.TransportError:
+            token = ""
+        # Without a token CloudCLI shows its own sign-in, which still works.
+        page = handoff.cloudcli_page(token, hub.safe_next(request.query_params.get("to", "")))
+        result = HTMLResponse(page, headers={"cache-control": "no-store", "referrer-policy": "no-referrer"})
+        # Tells Caddy that this browser was signed in, so it opens CloudCLI
+        # directly until shortly before the token (7 days) runs out.
+        result.set_cookie("thoth_cloudcli", "1", max_age=6 * 24 * 3600, httponly=True, samesite="lax", secure=True, path="/")
+        return result
 
     # OIDC: /oidc/login sends the browser to the provider, which sends it back to
     # /oidc/callback. Behind Caddy these are /hub/oidc/... (the prefix is stripped).

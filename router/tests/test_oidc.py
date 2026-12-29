@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import sqlite3
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -17,6 +18,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from thoth_router import hubconfig
 from thoth_router.admin import cli, openwebui_oidc
 from thoth_router.admin.paths import read_env_file
+from thoth_router.agent import handoff
 
 from test_hub import CSRF, hub, sign_in  # noqa: F401  (hub is a fixture)
 
@@ -303,3 +305,70 @@ def test_openwebui_address():
     assert hubconfig.openwebui_url({"public_url": "https://thoth.lan/hub"}) == "https://thoth.lan"
     assert hubconfig.openwebui_url({"public_url": "http://thoth.lan:4000/"}) == ""  # can't be told from this
     assert hubconfig.openwebui_url({"public_url": "http://x:4000/", "openwebui_url": "https://chat.lan/"}) == "https://chat.lan"
+
+
+# ---------- apps that keep their login in the browser ----------
+
+def test_panel_page_carries_only_the_placeholder(hub):  # noqa: F811
+    assert hub.get("/handoff/cliproxyapi").status_code == 401
+    sign_in(hub)
+    page = hub.get("/handoff/cliproxyapi").text
+    assert '"signed-in-by-thoth-hub"' in page and "PLACEHOLDER" not in page
+
+
+def cloudcli_db(tmp_path, monkeypatch, *users):
+    path = tmp_path / "auth.db"
+    con = sqlite3.connect(path)
+    con.execute("CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT, is_active INTEGER DEFAULT 1)")
+    con.execute("CREATE TABLE app_config (key TEXT PRIMARY KEY, value TEXT)")
+    con.execute("INSERT INTO app_config VALUES ('jwt_secret', ?)", ("k" * 64,))
+    con.executemany("INSERT INTO users (username) VALUES (?)", [(u,) for u in users])
+    con.commit()
+    con.close()
+    monkeypatch.setattr(handoff, "cloudcli_database", lambda paths: path)
+    return path
+
+
+def test_cloudcli_page_hands_over_a_token(hub, tmp_path, monkeypatch):  # noqa: F811
+    cloudcli_db(tmp_path, monkeypatch, "jo")
+    assert hub.get("/handoff/cloudcli").status_code == 401
+    assert hub.get("/hub/api/handoff/cloudcli").status_code == 401
+    sign_in(hub)
+    response = hub.get("/handoff/cloudcli", params={"to": "/session/</script>"})
+    assert response.text.count("</script>") == 1 and "\\u003c/script>" in response.text
+    assert "thoth_cloudcli=1" in response.headers["set-cookie"]
+    token = response.text.split('const token = "')[1].split('"')[0]
+    claims = jwt.decode(token, "k" * 64, algorithms=["HS256"])
+    assert (claims["userId"], claims["username"]) == (1, "jo")
+    assert 'location.replace("/")' in hub.get("/handoff/cloudcli", params={"to": "//evil.test"}).text
+
+
+def test_cloudcli_account_is_created_when_there_is_none(thoth_dirs, tmp_path, monkeypatch):
+    path = cloudcli_db(tmp_path, monkeypatch)
+    sent = {}
+
+    def register(url, json, timeout):
+        sent.update(json)
+        con = sqlite3.connect(path)
+        con.execute("INSERT INTO users (username) VALUES (?)", (json["username"],))
+        con.commit()
+        con.close()
+        return type("R", (), {"status_code": 200})()
+
+    monkeypatch.setattr(handoff.httpx, "post", register)
+    claims = jwt.decode(handoff.cloudcli_token(thoth_dirs), "k" * 64, algorithms=["HS256"])
+    assert claims["username"] == "thoth"
+    assert read_env_file(thoth_dirs.secrets_file)["CLOUDCLI_PASSWORD"] == sent["password"]
+
+
+def test_cloudcli_opens_without_a_token_when_it_is_down(hub, tmp_path, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(handoff, "cloudcli_database", lambda paths: tmp_path / "missing.db")
+    sign_in(hub)
+    response = hub.get("/handoff/cloudcli")
+    assert response.status_code == 200 and 'const token = "";' in response.text
+
+
+def test_gate_sends_cloudcli_visitors_to_the_hub_and_back(hub):  # noqa: F811
+    response = hub.get("/gate", params={"app": "cloudcli"}, follow_redirects=False, headers={
+        **PAGE, "x-forwarded-uri": "/.thoth/login?to=/session/abc", "x-forwarded-host": "thoth.lan:3443"})
+    assert response.headers["location"] == "https://thoth.lan/hub/?next=%2Fcloudcli%2Fsession%2Fabc"

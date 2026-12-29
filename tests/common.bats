@@ -199,16 +199,22 @@ teardown() { teardown_thoth_env; }
   [[ "$output" == *"handle_path /hub/*"* ]]
   [[ "$output" == *"handle /code/*"*"uri /gate"*"strip_prefix /code"* ]]   # the Hub is asked first
   [[ "$output" != *"code-server-session"* ]]                                # no saved session yet
-  [[ "$output" == *"handle /v8/management/*"* ]]
-  [[ "$output" == *"redir * /proxy/management.html"* ]]
+  [[ "$output" == *"path /v8/management/*"* ]]
+  [[ "$output" == *"handle /proxyadmin*"*"uri /gate"*"rewrite * /handoff/cliproxyapi"* ]]
+  [[ "$output" != *"header_up Authorization"* ]]                            # no management key stored yet
   [[ "$output" == *"redir * /hub/ 302"* ]]        # no Open WebUI: the root goes to the Hub
   [[ "$output" != *":3443"* ]]                     # no CloudCLI, no CloudCLI port
   [[ "$output" != *"/searxng"* ]]
+  # The panel's placeholder is swapped for the real key only behind the Hub check.
+  secret_get() { [[ "$1" == CLIPROXY_MANAGEMENT_KEY ]] && echo real-key; return 0; }
+  run caddy_render_config
+  [[ "$output" == *"handle @panel_v8"*"uri /gate"*'header_up Authorization "Bearer real-key"'*"handle @keyed_v8"* ]]
+  grep -q "PANEL_PLACEHOLDER_KEY = \"$CADDY_PANEL_PLACEHOLDER\"" "$THOTH_HOME/router/thoth_router/handoff.py"
   installed="router open-webui cloudcli searxng"
   run caddy_render_config
   [[ "$output" == *"reverse_proxy 127.0.0.1:3000"* ]]
   [[ "$output" == *"uri /gate"*"header_up X-Script-Name /searxng"* ]]
-  [[ "$output" == *"https://:3443"* ]]
+  [[ "$output" == *"https://:3443"*"uri /gate?app=cloudcli"*"rewrite * /handoff/cloudcli"* ]]
   [[ "$output" != *"/code/"* ]]
 }
 

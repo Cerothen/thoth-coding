@@ -8,9 +8,9 @@
 #   https://<host>/v1, /mcp     thoth-router API  127.0.0.1:4000
 #   https://<host>/code/        code-server       127.0.0.1:8080 (prefix stripped, Hub sign-in)
 #   https://<host>/proxy/       CLIProxyAPI       127.0.0.1:8317 (prefix stripped)
-#   https://<host>/proxyadmin   -> /proxy/management.html
+#   https://<host>/proxyadmin   signs in to CLIProxyAPI's panel (Hub sign-in), then -> /proxy/management.html
 #   https://<host>/searxng/     SearXNG           127.0.0.1:8888 (X-Script-Name, Hub sign-in)
-#   https://<host>:3443/        CloudCLI          127.0.0.1:3001
+#   https://<host>:3443/        CloudCLI          127.0.0.1:3001 (Hub sign-in)
 #
 # CloudCLI gets its own port because it has no base-path option: its pages
 # load /assets, /api and /ws from the site root, and /api is Open WebUI's.
@@ -43,7 +43,40 @@ caddy_proxy() {
 # Lets a request through only for someone signed in to the Hub; others go to
 # the Hub's sign-in page and come back afterwards.
 caddy_hub_gate() {
-  printf '\t\tforward_auth 127.0.0.1:4000 {\n\t\t\turi /gate\n\t\t}\n'
+  printf '\t\tforward_auth 127.0.0.1:4000 {\n\t\t\turi /gate%s\n\t\t}\n' "${1:-}"
+}
+
+# CLIProxyAPI's panel gets a placeholder instead of the management key
+# (PANEL_PLACEHOLDER_KEY in router/thoth_router/handoff.py). Requests with it
+# need a Hub sign-in and leave here with the real key; other clients go on
+# sending their own key.
+CADDY_PANEL_PLACEHOLDER="signed-in-by-thoth-hub"
+caddy_panel_api() {
+  local path="$1" name="$2" key
+  key="$(secret_get CLIPROXY_MANAGEMENT_KEY)"
+  if [[ -n "$key" ]]; then
+    cat <<EOF
+	@panel_$name {
+		path $path
+		header Authorization "Bearer $CADDY_PANEL_PLACEHOLDER"
+	}
+	handle @panel_$name {
+		route {
+$(caddy_hub_gate)
+$(caddy_proxy 127.0.0.1:8317 $'\t\t\theader_up Authorization "Bearer '"$key"$'"\n'"$CADDY_DROP_HUB_COOKIE")
+		}
+	}
+EOF
+  fi
+  cat <<EOF
+	@keyed_$name {
+		path $path
+		not header Authorization "Bearer $CADDY_PANEL_PLACEHOLDER"
+	}
+	handle @keyed_$name {
+$(caddy_proxy 127.0.0.1:8317)
+	}
+EOF
 }
 
 # The Hub's session cookie controls this whole machine: keep it from the apps.
@@ -142,14 +175,14 @@ EOF
 $(caddy_proxy 127.0.0.1:8317)
 	}
 	handle /proxyadmin* {
-		redir * /proxy/management.html 302
+		route {
+$(caddy_hub_gate)
+		rewrite * /handoff/cliproxyapi
+$(caddy_proxy 127.0.0.1:4000)
+		}
 	}
-	handle /v0/management/* {
-$(caddy_proxy 127.0.0.1:8317)
-	}
-	handle /v8/management/* {
-$(caddy_proxy 127.0.0.1:8317)
-	}
+$(caddy_panel_api '/v0/management/*' v0)
+$(caddy_panel_api '/v8/management/*' v8)
 EOF
   fi
 
@@ -173,8 +206,8 @@ EOF
     cat <<EOF
 
 	# CloudCLI cannot live under a sub-path (see the top of components/caddy.sh).
-	handle /cloudcli* {
-		redir * https://{host}:$CADDY_CLOUDCLI_PORT/ 302
+	handle_path /cloudcli* {
+		redir * https://{host}:$CADDY_CLOUDCLI_PORT/.thoth/login?to={path} 302
 	}
 EOF
   fi
@@ -204,8 +237,28 @@ EOF
 https://:$CADDY_CLOUDCLI_PORT {
 	bind $bind
 	tls $cert $key
+
+	# CloudCLI keeps its login in the browser, on this address. This page puts
+	# it there for someone signed in to the Hub.
+	handle /.thoth/login {
+		route {
+$(caddy_hub_gate '?app=cloudcli')
+		rewrite * /handoff/cloudcli?{query}
+$(caddy_proxy 127.0.0.1:4000)
+		}
+	}
+	# A browser that has not been there yet (or not for 6 days) goes there first.
+	# The cookie only remembers the visit; CloudCLI checks its own login.
+	@first_visit {
+		method GET
+		header Sec-Fetch-Mode navigate
+		not header_regexp Cookie (^|;\s*)thoth_cloudcli=
+	}
+	handle @first_visit {
+		redir * /.thoth/login?to={path} 302
+	}
 	handle {
-$(caddy_proxy 127.0.0.1:3001)
+$(caddy_proxy 127.0.0.1:3001 "$CADDY_DROP_HUB_COOKIE")
 	}
 }
 EOF
@@ -264,7 +317,7 @@ cmd_caddy() {
   echo "  https://${host:-<host>}/          Open WebUI"
   echo "  https://${host:-<host>}/hub/      Thoth Hub"
   echo "  https://${host:-<host>}/code/     code-server"
-  echo "  https://${host:-<host>}/proxyadmin CLIProxyAPI management panel"
+  echo "  https://${host:-<host>}/proxyadmin CLIProxyAPI management panel (Hub sign-in)"
   echo "  https://${host:-<host>}/searxng/  SearXNG web search"
   echo "  https://${host:-<host>}:$CADDY_CLOUDCLI_PORT/     CloudCLI"
   echo "Trust the certificate on each device: download it from the Hub (Caddy card) or copy the file above."

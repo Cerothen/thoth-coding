@@ -131,9 +131,9 @@ Every service keeps its own port too; close one with `thoth expose <service> loc
 | `https://<host>/v1/...`, `/mcp` | thoth-router API and the thoth MCP server |
 | `https://<host>/code/` | code-server (127.0.0.1:8080, `/code` stripped), after Hub sign-in |
 | `https://<host>/proxy/` | CLIProxyAPI (127.0.0.1:8317, `/proxy` stripped); `/v0/management` and `/v8/management` also go there for its panel |
-| `https://<host>/proxyadmin` | redirect to `/proxy/management.html` |
+| `https://<host>/proxyadmin` | after Hub sign-in: signs in to the CLIProxyAPI panel and opens `/proxy/management.html` |
 | `https://<host>/searxng/` | SearXNG (127.0.0.1:8888, prefix kept, `X-Script-Name: /searxng`), after Hub sign-in |
-| `https://<host>:3443/` | CloudCLI (127.0.0.1:3001); `/cloudcli` redirects there |
+| `https://<host>:3443/` | CloudCLI (127.0.0.1:3001), after Hub sign-in; `/cloudcli` redirects there |
 
 - CloudCLI has its own port because it has no base-path setting: its pages load
   `/assets`, `/api` and `/ws` from the site root, and `/api` belongs to Open WebUI.
@@ -142,13 +142,22 @@ Every service keeps its own port too; close one with `thoth expose <service> loc
   with its password once and Caddy passes that session on (`CODE_SERVER_SESSION` in
   `secrets.env`). The direct port 8080 still asks for the password, and port 8888
   listens on loopback only. The Hub's own cookie is not passed to either app.
+- CLIProxyAPI panel: open it through `/proxyadmin`. That page stores a placeholder
+  key for the panel; Caddy checks your Hub sign-in on each panel request and puts the
+  real management key in. Other clients can still send the key themselves.
+- CloudCLI: `/.thoth/login` on port 3443 stores a CloudCLI token (7 days) in the
+  browser after the Hub check, and a browser new to it is sent there first. With no
+  account yet, thoth creates `thoth` with `CLOUDCLI_PASSWORD` from `secrets.env`.
+  Signing out of the Hub does not end a CloudCLI token that was already given.
+- Both depend on how those apps store their login. If an update changes that, they show
+  their own sign-in form again, and the management key or CloudCLI password still works.
 - Routes follow the installed components; installing one more refreshes Caddy.
 - Trust the certificate once per device (Hub, Caddy card, Certificate), so the
   Claude Code panel in code-server and service workers work.
 - `thoth https` lists the URLs; `thoth https renew` makes a new certificate
   (also made automatically when the hostname or IPs change).
 - With Caddy installed, CLIProxyAPI management `allow-remote` is on;
-  the management key still guards it.
+  the management key, or the Hub sign-in on `/proxyadmin`, still guards it.
 - forward_auth: requests through Caddy reach the router from 127.0.0.1. Don't add
   127.0.0.1 to `trusted_proxies` unless only your own proxy can reach port 443.
 - Hosts that predate Caddy: `thoth install --components caddy` (later updates

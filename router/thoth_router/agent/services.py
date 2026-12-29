@@ -21,6 +21,7 @@ SERVICE_SECRETS = {
     "gemini-fastapi": ["GEMINI_FASTAPI_KEY"],
     "code-server": ["CODE_SERVER_PASSWORD"],
     "open-webui": ["OPEN_WEBUI_SECRET"],
+    "cloudcli": ["CLOUDCLI_PASSWORD"],
 }
 
 # Matches "key: value", "key=value" and "- api-key: value" lines whose key looks secret.

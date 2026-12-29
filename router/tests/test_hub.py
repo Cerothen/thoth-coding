@@ -925,7 +925,7 @@ def test_caddy_card_and_https_links_next_to_the_port_links():
     cards = {c["name"]: c for c in render.build_services(components, "0.0.0.0", "coder", False)}
     assert cards["caddy"]["scheme"] == "https" and cards["caddy"]["links"][0]["hub"] == "caddy/cert"
     assert [l["https"] for l in cards["router"]["links"]] == ["/hub/", "/v1"]
-    assert cards["cloudcli"]["links"] == [{"label": "Over HTTPS", "https": ":3443/"}]
+    assert cards["cloudcli"]["links"] == [{"label": "Over HTTPS", "https": ":3443/.thoth/login"}]
     # The management panel's direct port link stays; the Caddy ones are added after it.
     assert cards["cliproxyapi"]["links"][0]["path"] == "/management.html"
     assert cards["cliproxyapi"]["links"][-1]["https"] == "/proxyadmin"
