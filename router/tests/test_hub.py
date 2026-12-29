@@ -95,6 +95,21 @@ def test_page_needs_sign_in(hub):
     assert hub.get("/health").status_code == 200  # monitoring stays open
 
 
+def test_branding_loads_before_sign_in(hub):
+    page = hub.get("/").text
+    for name in ("favicon.svg", "apple-touch-icon.png", "outfit.woff2"):
+        assert f"hub/static/{name}" in page
+        assert hub.get(f"/hub/static/{name}").status_code == 200
+
+
+def test_hub_branding_matches_the_branding_folder():
+    repo = Path(__file__).resolve().parents[2]
+    static = repo / "router" / "thoth_router" / "static"
+    copies = {"favicon.svg": "favicon.svg", "outfit.woff2": "fonts/outfit-latin.woff2", "outfit-license.txt": "fonts/OFL.txt"}
+    for copy, original in copies.items():
+        assert (static / copy).read_bytes() == (repo / "branding" / original).read_bytes()
+
+
 def test_sign_in_and_out(hub):
     assert sign_in(hub, "wrong").status_code == 401
     response = sign_in(hub)

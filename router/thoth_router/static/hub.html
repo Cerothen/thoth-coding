@@ -4,16 +4,22 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Thoth Hub</title>
+<link rel="icon" type="image/svg+xml" href="hub/static/favicon.svg">
+<link rel="apple-touch-icon" href="hub/static/apple-touch-icon.png">
 <style>
+  /* Colors and logo: see branding/README.md. --brand fills carry white text; --accent is for links and outlines. */
+  @font-face { font-family:Outfit; src:url("hub/static/outfit.woff2") format("woff2"); font-weight:100 900; font-display:swap; }
   :root { --bg:#0f1115; --panel:#171a21; --line:#272b35; --text:#e6e8ee; --muted:#9aa1b1;
-          --ok:#3fb67a; --warn:#e0a83a; --bad:#e2564f; --off:#6b7280; --accent:#7aa2f7; --term:#0b0d12; }
+          --ok:#3fb67a; --warn:#e0a83a; --bad:#e2564f; --off:#6b7280; --term:#0b0d12;
+          --brand:#4a5bff; --accent:#8c98ff; --tab:#ffc52e; }
   @media (prefers-color-scheme: light) {
-    :root { --bg:#f6f7f9; --panel:#fff; --line:#e3e6eb; --text:#1b1f27; --muted:#5d6675; }
+    :root { --bg:#f6f7f9; --panel:#fff; --line:#e3e6eb; --text:#12142b; --muted:#5d6675; --accent:#3f4fe8; --tab:#4a5bff; }
   }
   * { box-sizing: border-box; }
   body { margin:0; font:14px/1.5 system-ui, -apple-system, Segoe UI, sans-serif; background:var(--bg); color:var(--text); }
   header { padding:16px 28px; border-bottom:1px solid var(--line); display:flex; gap:16px; align-items:center; flex-wrap:wrap; }
-  header h1 { margin:0; font-size:20px; }
+  header h1 { margin:0; font:500 24px/1 Outfit, system-ui, sans-serif; display:flex; align-items:center; gap:9px; color:var(--muted); }
+  .logo { height:36px; width:auto; color:var(--text); flex:none; }
   header .sub { color:var(--muted); flex:1; }
   main { padding:20px 28px 60px; max-width:1400px; }
   h2 { font-size:15px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); margin:28px 0 10px; display:flex; align-items:center; gap:12px; }
@@ -70,7 +76,7 @@
   pre.setup { white-space:pre-wrap; background:var(--bg); border:1px solid var(--line); border-radius:8px; padding:8px 10px; font-size:12.5px; }
   button.btn { padding:5px 11px; border-radius:7px; border:1px solid var(--line); background:var(--bg); color:var(--text); font:13px system-ui, sans-serif; cursor:pointer; }
   button.btn:hover { border-color:var(--accent); }
-  button.primary { background:var(--accent); border-color:var(--accent); color:#0b0d12; font-weight:600; }
+  button.primary { background:var(--brand); border-color:var(--brand); color:#fff; font-weight:600; }
   button.danger:hover { border-color:var(--bad); color:var(--bad); }
   button:disabled { opacity:.5; cursor:default; }
   .actions { display:flex; gap:6px; flex-wrap:wrap; margin-top:12px; }
@@ -78,7 +84,7 @@
   table.list td { vertical-align:middle; }
   table.list .pick, .card .pick { width:16px; height:16px; margin:0; accent-color:var(--accent); cursor:pointer; vertical-align:middle; }
   table.list th.pick-cell, table.list td.pick-cell { width:34px; padding-right:0; }
-  table.list tr.picked td { background:rgba(122,162,247,.10); }
+  table.list tr.picked td { background:rgba(74,91,255,.14); }
   .row-actions { display:flex; gap:6px; justify-content:flex-end; white-space:nowrap; }
   .tag { display:inline-block; padding:0 7px; border-radius:9px; font-size:11px; border:1px solid var(--line); color:var(--muted); }
   .bulkbar { display:flex; gap:8px; align-items:center; flex-wrap:wrap; padding:8px 12px; margin:0 0 8px; position:sticky; top:46px; z-index:4;
@@ -129,7 +135,7 @@
            background:var(--panel); border:1px solid var(--ok); box-shadow:0 4px 18px rgba(0,0,0,.35); }
   .chat-log { height:50vh; overflow:auto; display:flex; flex-direction:column; gap:8px; padding:4px 2px; }
   .chat-msg { padding:8px 11px; border-radius:10px; white-space:pre-wrap; word-break:break-word; max-width:92%; line-height:1.45; }
-  .chat-msg.user { align-self:flex-end; background:var(--accent, #3b6fd8); color:#fff; }
+  .chat-msg.user { align-self:flex-end; background:var(--brand); color:#fff; }
   .chat-msg.assistant { align-self:flex-start; background:var(--term); color:#d7dae0; }
   .chat-msg.md { white-space:normal; }
   .chat-msg.md > :first-child { margin-top:0; } .chat-msg.md > :last-child { margin-bottom:0; }
@@ -153,7 +159,7 @@
              background:var(--bg); z-index:5; padding-top:6px; }
   nav.tabs button { background:none; border:0; border-bottom:2px solid transparent; color:var(--muted, #9aa3b2); padding:8px 12px;
                     font:inherit; cursor:pointer; }
-  nav.tabs button.active { color:var(--text); border-bottom-color:var(--ok); }
+  nav.tabs button.active { color:var(--text); border-bottom-color:var(--tab); }
   nav.tabs .badge { display:inline-block; min-width:1.4em; margin-left:5px; padding:0 5px; border-radius:9px; font-size:11px;
                     background:#c0392b; color:#fff; text-align:center; }
   section.tab[hidden] { display:none; }
@@ -167,7 +173,7 @@
 </head>
 <body>
 <header>
-  <h1>Thoth Hub</h1>
+  <h1 aria-label="Thoth Hub"><svg class="logo" aria-hidden="true" viewBox="0 0 252 64"><circle cx="17.5" cy="18" r="14.5" fill="#4A5BFF"/><rect x="34" y="3.5" width="27" height="29" rx="8" fill="#1FD1B9"/><path fill="#FFC52E" d="M6 36H58A26 25 0 0 1 6 36Z"/><circle cx="17.5" cy="18" r="6" fill="#FFFFFF"/><circle cx="47.5" cy="18" r="6" fill="#12142B"/><g transform="translate(76 5) scale(.9815)"><path fill="none" stroke="currentColor" stroke-width="8.5" stroke-linecap="round" stroke-linejoin="round" d="M13 9V40A9 9 0 0 0 22 49M5 21H22M36 5V49M36 34.5A12.5 12.5 0 0 1 61 34.5V49M106 35A14 14 0 1 0 78 35A14 14 0 1 0 106 35M125 9V40A9 9 0 0 0 134 49M117 21H134M148 5V49M148 34.5A12.5 12.5 0 0 1 173 34.5V49"/></g></svg><span aria-hidden="true">hub</span></h1>
   <span class="sub" id="summary">loading…</span>
   <span class="muted" id="me"></span>
   <button class="btn" id="terminal-button" hidden>Root terminal</button>

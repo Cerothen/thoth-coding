@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="branding/logo-on-dark.svg">
+  <img src="branding/logo-on-light.svg" alt="Thoth" height="72">
+</picture>
+
 # thoth-coding
 
 A self-hosted AI coding platform for one Proxmox LXC with an RTX 3060 (12 GB).

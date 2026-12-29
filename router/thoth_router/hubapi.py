@@ -26,6 +26,9 @@ COOKIE = "thoth_hub"
 OIDC_COOKIE = "thoth_hub_oidc"  # ties a sign-in at the provider to this browser
 CSRF_HEADER = "x-thoth-hub"
 STATIC_FILES = {"xterm.js": "text/javascript", "xterm.css": "text/css", "addon-fit.js": "text/javascript"}
+# Logo and font shipped inside this package. The sign-in page needs them, so they are public.
+BRAND_DIR = Path(__file__).parent / "static"
+BRAND_FILES = {"favicon.svg": "image/svg+xml", "apple-touch-icon.png": "image/png", "outfit.woff2": "font/woff2"}
 # Never pass these through to the agent: it must not trust a caller-supplied value.
 _DROP_HEADERS = {"host", "content-length", "cookie", "connection", "upgrade", "x-thoth-session", "x-thoth-peer",
                  "x-thoth-mcp-client"}
@@ -256,6 +259,8 @@ def install(app: FastAPI, settings: Settings, authenticate=None) -> None:
 
     @app.get("/hub/static/{name}")
     async def hub_static(name: str):
+        if name in BRAND_FILES:
+            return FileResponse(BRAND_DIR / name, media_type=BRAND_FILES[name], headers={"cache-control": "max-age=86400"})
         if name not in STATIC_FILES:
             raise HTTPException(status_code=404)
         path = settings.hub_static_dir / name
