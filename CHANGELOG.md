@@ -5,6 +5,14 @@ All user-facing changes are recorded here. Releases use `YY.MM.DDHHmm` (UTC) ver
 ## [Unreleased]
 
 ### NEW
+
+### IMPROVED
+
+### FIXED
+
+## [26.12.311846]
+
+### NEW
 - Hub: rebuilt as a new web app with a sidebar: Overview, History, Usage, Providers, Routing, Sub-agents, MCP servers, Services, Clients, Settings. It works on a phone too.
 - Hub: Ctrl+K finds any page, setting, provider, alias, sub-agent, service or help article.
 - Hub: built-in help. Every page and window has a Help button that opens its article.
