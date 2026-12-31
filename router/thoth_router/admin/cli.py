@@ -22,7 +22,7 @@ import httpx
 import yaml
 
 from .. import hubconfig
-from . import credcheck, discover, notify, openwebui_oidc, toolaccess
+from . import credcheck, discover, notify, openwebui_oidc, performance, toolaccess
 from .paths import Paths, read_env_file, set_env_value, write_private
 from .render import (ALIAS_FIELDS, build_routes, load_alias_changes, load_aliases, load_routing_order, render_all,
                      upstream_model)
@@ -1281,6 +1281,9 @@ def build_parser() -> argparse.ArgumentParser:
     oi.add_argument("--ca-file", help="CA certificate, if the provider's is not trusted by this machine")
     te = hsub.add_parser("terminal", help="root shell in the Hub (off by default)")
     te.add_argument("state", choices=["on", "off"])
+    pf = sub.add_parser("perf", help="request speed, and what slows the local model down")
+    pf.add_argument("range", nargs="?", choices=list(performance.RANGES), default="24h")
+    pf.add_argument("--json", action="store_true")
     return parser
 
 
@@ -1318,6 +1321,9 @@ def main(argv: list[str] | None = None) -> None:
             cmd_mcp(paths, args)
         elif args.cmd == "access":
             cmd_access(paths, args)
+        elif args.cmd == "perf":
+            data = performance.report(paths, args.range)
+            print(json.dumps(data, indent=2) if args.json else performance.as_text(data))
     except AdminError as exc:
         print(f"error: {exc}", file=sys.stderr)
         if exc.fix:

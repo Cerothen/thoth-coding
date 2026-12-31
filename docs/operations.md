@@ -412,6 +412,26 @@ Every Hub table shows 20 rows a page.
 The router keeps its history in `/var/lib/thoth/router/requests.db`. Providers and tokens are matched to sessions and
 sub-agents through Claude Code's `x-claude-code-session-id` and `x-claude-code-agent-id` headers.
 
+## Request speed
+
+```bash
+thoth perf          # last 24 hours; also 1h or 7d
+thoth perf 7d --json
+```
+
+It shows likely causes of slow local replies (costliest first, each with a fix), speed per Ollama setting and speed per
+model. The same data is at `/hub/api/performance?range=24h`, in the debug report and in the `thoth_performance` MCP tool.
+
+- **Local calls** come from Ollama's own journal, so apps that call port 11434 directly count too. Each call is split into
+  waiting in line, loading the model, reading the prompt and writing the reply.
+- **Other providers** are timed by the router. Their tokens per second count from the first token, so only streamed
+  replies have them, and a provider that hides its thinking looks faster than it is.
+- **Machine load** (GPU use, memory, temperature, clock and power, CPU, RAM, swap) is sampled every 2 seconds, only while a
+  local request runs, and stored with the request.
+- Local calls are only known as far back as the systemd journal reaches.
+
+## Stopping requests and retention
+
 Stopping:
 
 - **Stop** on a running call ends that model call. The client gets "Stopped from the Thoth Hub" (status 499, which

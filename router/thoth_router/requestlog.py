@@ -50,7 +50,8 @@ CREATE TABLE IF NOT EXISTS requests (
   client TEXT, kind TEXT, alias TEXT, provider TEXT, model TEXT,
   status INTEGER, outcome TEXT, input_tokens INTEGER, output_tokens INTEGER, escalated INTEGER DEFAULT 0,
   session TEXT, agent TEXT, parent_agent TEXT, agent_type TEXT, request_class TEXT, prompt_id TEXT,
-  prompt TEXT, reply TEXT, packed BLOB, tools TEXT
+  prompt TEXT, reply TEXT, packed BLOB, tools TEXT,
+  first_ms INTEGER, visible_ms INTEGER, cached_tokens INTEGER, ahead INTEGER, perf TEXT
 );
 CREATE INDEX IF NOT EXISTS requests_ts ON requests(ts);
 CREATE INDEX IF NOT EXISTS requests_session ON requests(session, ts);
@@ -61,6 +62,13 @@ CREATE TABLE IF NOT EXISTS tool_calls (
 CREATE INDEX IF NOT EXISTS tool_calls_ts ON tool_calls(ts);
 CREATE INDEX IF NOT EXISTS tool_calls_id ON tool_calls(call_id);
 """
+
+# Speed columns, missing in a requests.db from before they existed.
+# first_ms: until the first token, thinking included; visible_ms: until the
+# first text or tool call; ahead: local requests already running at the start;
+# perf: JSON of machine load during a local request (see resources.py).
+_SPEED_COLUMNS = {"first_ms": "INTEGER", "visible_ms": "INTEGER", "cached_tokens": "INTEGER",
+                  "ahead": "INTEGER", "perf": "TEXT"}
 
 TOOL_RANGES = {"24h": 86400, "7d": 7 * 86400, "30d": 30 * 86400}
 
@@ -96,7 +104,7 @@ def tool_results(kind: str, body: dict[str, Any]) -> list[tuple[str, bool | None
 
 _COLUMNS = ("id", "ts", "end_ts", "client", "kind", "alias", "provider", "model", "status", "outcome",
             "input_tokens", "output_tokens", "escalated", "session", "agent", "parent_agent", "agent_type",
-            "request_class", "prompt_id", "tools")
+            "request_class", "prompt_id", "tools", *_SPEED_COLUMNS)
 
 
 def _cut(text: str, limit: int) -> str:
@@ -152,10 +160,18 @@ class ReplyCollector:
         self.size = 0
         self._pending = b""
         self.tool_calls: list[tuple[str, str]] = []  # (call id, tool name)
+        self.first_at: float | None = None    # monotonic time of the first token, thinking included
+        self.visible_at: float | None = None  # and of the first text or tool call
 
     @property
     def text(self) -> str:
         return "".join(self.parts)
+
+    def _mark(self, visible: bool) -> None:
+        now = time.monotonic()
+        self.first_at = self.first_at or now
+        if visible:
+            self.visible_at = self.visible_at or now
 
     def _add(self, text: str) -> None:
         if not text or self.size >= REPLY_LIMIT:
@@ -183,16 +199,21 @@ class ReplyCollector:
         kind = event.get("type")
         if kind == "content_block_start":
             block = event.get("content_block") or {}
+            self._mark(visible=block.get("type") == "tool_use")
             if block.get("type") == "tool_use":
                 self.tool_calls.append((str(block.get("id") or ""), str(block.get("name") or "?")))
                 self._add(f"\n[tool call {block.get('name')}] ")
         elif kind == "content_block_delta":
             delta = event.get("delta") or {}
+            self._mark(visible=bool(delta.get("text") or delta.get("partial_json")))
             self._add(delta.get("text") or delta.get("partial_json") or "")
         elif kind == "error":
             self._add(f"\n[error] {(event.get('error') or {}).get('message', '')}")
         for choice in event.get("choices") or []:
             delta = choice.get("delta") or {}
+            visible = bool(delta.get("content") or delta.get("tool_calls"))
+            if visible or delta.get("reasoning") or delta.get("reasoning_content"):
+                self._mark(visible)
             self._add(delta.get("content") or "")
             for call in delta.get("tool_calls") or []:
                 function = call.get("function") or {}
@@ -251,6 +272,10 @@ class RequestLog:
         self._db.execute("PRAGMA auto_vacuum=INCREMENTAL")
         self._db.execute("PRAGMA journal_mode=WAL")
         self._db.executescript(_SCHEMA)
+        existing = {row[1] for row in self._db.execute("PRAGMA table_info(requests)")}
+        for column, kind in _SPEED_COLUMNS.items():
+            if column not in existing:
+                self._db.execute(f"ALTER TABLE requests ADD COLUMN {column} {kind}")
         # Rows a stopped router left open were not finished and never will be.
         self._db.execute("UPDATE requests SET end_ts = ts, outcome = 'interrupted' WHERE end_ts IS NULL")
         self._db.commit()
@@ -289,19 +314,23 @@ class RequestLog:
             self._db.commit()
 
     def finish(self, running: Running, *, alias: str, provider: str, model: str, status: int, outcome: str,
-               input_tokens: int | None, output_tokens: int | None, escalated: bool) -> None:
+               input_tokens: int | None, output_tokens: int | None, escalated: bool,
+               speed: dict[str, Any] | None = None) -> None:
         self.running.pop(running.id, None)
         if running.cancelled.is_set():
             outcome = "stopped"
         calls = running.reply.tool_calls
         now = time.time()
+        speed = speed or {}
         with self._lock:
             self._db.execute(
                 "UPDATE requests SET end_ts=?, alias=?, provider=?, model=?, status=?, outcome=?, input_tokens=?,"
-                " output_tokens=?, escalated=?, prompt=?, reply=?, tools=? WHERE id=?",
+                " output_tokens=?, escalated=?, prompt=?, reply=?, tools=?, first_ms=?, visible_ms=?, cached_tokens=?,"
+                " ahead=?, perf=? WHERE id=?",
                 (now, alias, provider, model, status, outcome, input_tokens, output_tokens,
                  int(escalated), running.prompt, running.reply.text, ",".join(n for _, n in calls) or None,
-                 running.id))
+                 speed.get("first_ms"), speed.get("visible_ms"), speed.get("cached_tokens"), speed.get("ahead"),
+                 json.dumps(speed["perf"]) if speed.get("perf") else None, running.id))
             self._db.executemany(
                 "INSERT INTO tool_calls (call_id, ts, request_id, client, session, agent_type, tool, server)"
                 " VALUES (?,?,?,?,?,?,?,?)",

@@ -23,6 +23,7 @@ from starlette.background import BackgroundTask
 
 from .ledger import Ledger
 from .requestlog import RequestLog, Running
+from .resources import ResourceSampler
 from .routing import (Alias, Cooldowns, RouteTable, Target, candidate_targets, contains_sensitive,
                       retry_after_seconds, should_escalate)
 
@@ -41,6 +42,9 @@ _USAGE_PATTERNS = {
     "output": re.compile(r'"(?:output_tokens|completion_tokens)"\s*:\s*(\d+)'),
 }
 
+
+# Prompt tokens the provider did not have to read again.
+_CACHED_TOKENS = re.compile(r'"(?:cache_read_input_tokens|cached_tokens)"\s*:\s*(\d+)')
 
 _STOP_REASON = re.compile(r'"(?:stop_reason|finish_reason)"\s*:\s*"(\w+)"')
 # A reply that ran out of room: Claude Code reports these as "response
@@ -87,6 +91,11 @@ def _usage_from_text(text: str) -> tuple[int | None, int | None]:
     return found["input"], found["output"]
 
 
+def _cached_from_text(text: str) -> int | None:
+    matches = _CACHED_TOKENS.findall(text)
+    return int(matches[-1]) if matches else None
+
+
 @dataclass
 class RouteContext:
     kind: str
@@ -95,6 +104,10 @@ class RouteContext:
     escalated: bool
     started: float
     running: Running | None = None
+    ahead: int | None = None            # local requests already running when this one reached Ollama
+    sampling: bool = False
+    sampled_since: float | None = None  # wall clock of the first resource sample
+    cached_tokens: int | None = None
 
 
 STOPPED_MESSAGE = "Stopped from the Thoth Hub"
@@ -221,7 +234,7 @@ def client_limited(outcome: str, body: dict[str, Any], sent: dict[str, Any]) -> 
 class Forwarder:
     def __init__(self, table: RouteTable, cooldowns: Cooldowns, ledger: Ledger,
                  cliproxy_key: str, http: httpx.AsyncClient, on_auth_alert=None,
-                 requestlog: RequestLog | None = None):
+                 requestlog: RequestLog | None = None, sampler: ResourceSampler | None = None):
         self.table = table
         self.cooldowns = cooldowns
         self.ledger = ledger
@@ -229,6 +242,7 @@ class Forwarder:
         self.http = http
         self.on_auth_alert = on_auth_alert
         self.requestlog = requestlog
+        self.sampler = sampler
 
     def _upstream_headers(self, target: Target, incoming: dict[str, str]) -> dict[str, str]:
         headers = {k: v for k, v in incoming.items() if k.lower() in _PASS_HEADERS}
@@ -275,7 +289,11 @@ class Forwarder:
         last_status, last_detail = 503, "no target answered"
         for index, target in enumerate(targets):
             more = index < len(targets) - 1
-            response = await self._try_target(ctx, target, body, headers, more)
+            try:
+                response = await self._try_target(ctx, target, body, headers, more)
+            except BaseException:  # above all a client that hung up while waiting
+                self._stop_sampling(ctx)
+                raise
             if isinstance(response, Response):
                 return response
             last_status, last_detail = response
@@ -290,14 +308,45 @@ class Forwarder:
         self._history(ctx, target, status, "stopped" if status == STOPPED_STATUS else "error", None, None)
         return self._error(ctx.kind, status, message)
 
+    def _start_sampling(self, ctx: RouteContext) -> None:
+        if self.requestlog is not None:
+            ctx.ahead = sum(1 for other in self.requestlog.running.values()
+                            if other is not ctx.running and other.target.startswith("ollama/"))
+        if self.sampler is not None and not ctx.sampling:
+            ctx.sampling = True
+            ctx.sampled_since = time.time()
+            self.sampler.start()
+
+    def _stop_sampling(self, ctx: RouteContext) -> None:
+        if ctx.sampling and self.sampler is not None:
+            ctx.sampling = False
+            self.sampler.stop()
+
+    def _speed(self, ctx: RouteContext, target: Target | None) -> dict[str, Any]:
+        """The request's speed columns, see requestlog._SPEED_COLUMNS."""
+        speed: dict[str, Any] = {"cached_tokens": ctx.cached_tokens}
+        reply = ctx.running.reply if ctx.running else None
+        if reply and reply.first_at:
+            speed["first_ms"] = int((reply.first_at - ctx.started) * 1000)
+        if reply and reply.visible_at:
+            speed["visible_ms"] = int((reply.visible_at - ctx.started) * 1000)
+        # After a failover the machine load says nothing about the provider that answered.
+        if target is not None and target.backend == "ollama" and self.sampler is not None and ctx.sampled_since:
+            speed["ahead"] = ctx.ahead
+            speed["perf"] = self.sampler.summary(ctx.sampled_since)
+        return speed
+
     def _history(self, ctx: RouteContext, target: Target | None, status: int, outcome: str,
                  input_tokens: int | None, output_tokens: int | None) -> None:
+        self._stop_sampling(ctx)
+        speed = self._speed(ctx, target)
         if ctx.running is None or self.requestlog is None:
             return
         try:
             self.requestlog.finish(ctx.running, alias=ctx.alias.name, provider=target.provider if target else "",
                                    model=target.model if target else "", status=status, outcome=outcome,
-                                   input_tokens=input_tokens, output_tokens=output_tokens, escalated=ctx.escalated)
+                                   input_tokens=input_tokens, output_tokens=output_tokens, escalated=ctx.escalated,
+                                   speed=speed)
         except Exception:
             log.exception("request history write failed")
 
@@ -312,6 +361,7 @@ class Forwarder:
                 payload = trim_old_tool_results(payload)
             # Never ask for more output than the context still has room for.
             payload = cap_output(ctx.kind, payload, max(MIN_REPLY_TOKENS, local_reply_room(payload)))
+            self._start_sampling(ctx)
         request = self.http.build_request("POST", base.rstrip("/") + PATHS[ctx.kind],
                                           json=payload, headers=self._upstream_headers(target, headers))
         stop = ctx.running.cancelled if ctx.running else None
@@ -365,6 +415,7 @@ class Forwarder:
                 return STOPPED_STATUS, STOPPED_MESSAGE
             text = content[-4096:].decode("utf-8", "replace")
             input_tokens, output_tokens = _usage_from_text(text)
+            ctx.cached_tokens = _cached_from_text(text)
             outcome = client_limited(outcome_from_text(status, text), body, payload)
             self._record(ctx, target, status, outcome, input_tokens, output_tokens)
             if ctx.running is not None:
@@ -383,24 +434,28 @@ class Forwarder:
             # Decoded bytes: CLIProxyAPI gzips streams, and the content-encoding
             # header is not passed on, so raw bytes would reach clients as garbage.
             chunks = upstream.aiter_bytes().__aiter__()
-            while True:
-                try:
-                    chunk, stopped = await until_stopped(chunks.__anext__(), stop)
-                except StopAsyncIteration:
-                    return
-                if stopped:
-                    stopped_midway = True
-                    yield stopped_event(ctx.kind)
-                    return
-                tail.extend(chunk)
-                del tail[:-4096]
-                if collector is not None:
-                    collector.feed(chunk)
-                yield chunk
+            try:
+                while True:
+                    try:
+                        chunk, stopped = await until_stopped(chunks.__anext__(), stop)
+                    except StopAsyncIteration:
+                        return
+                    if stopped:
+                        stopped_midway = True
+                        yield stopped_event(ctx.kind)
+                        return
+                    tail.extend(chunk)
+                    del tail[:-4096]
+                    if collector is not None:
+                        collector.feed(chunk)
+                    yield chunk
+            finally:  # also when the client hung up, which skips finish()
+                self._stop_sampling(ctx)
 
         def finish() -> None:
             text = tail.decode("utf-8", "replace")
             input_tokens, output_tokens = _usage_from_text(text)
+            ctx.cached_tokens = _cached_from_text(text)
             outcome = "stopped" if stopped_midway else client_limited(outcome_from_text(status, text), body, payload)
             self._record(ctx, target, status, outcome, input_tokens, output_tokens)
             self._history(ctx, target, status, outcome, input_tokens, output_tokens)

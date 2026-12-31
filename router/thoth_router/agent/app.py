@@ -713,6 +713,23 @@ def create_app(paths: Paths | None = None, password_check=check_password) -> Fas
         except mcp.McpError as exc:
             raise HTTPException(status_code=exc.status, detail=exc.message) from exc
 
+    @app.get("/performance")
+    async def request_performance(request: Request):
+        """Speed per model, where local calls spend their time, and likely causes of slowness."""
+        whoami(request)
+        from ..admin import performance
+        range_name = request.query_params.get("range", "24h")
+        if range_name not in performance.RANGES:
+            raise HTTPException(status_code=400, detail="range: 1h|24h|7d")
+        return await run_in_threadpool(performance.report, paths, range_name)
+
+    @app.get("/performance/requests/{request_id}")
+    async def request_timing(request_id: int, request: Request):
+        """Ollama's own timing of one router request ({"call": null} when there is none)."""
+        whoami(request)
+        from ..admin import performance
+        return {"call": await run_in_threadpool(performance.request_detail, paths, request_id)}
+
     @app.get("/usage")
     async def provider_usage(request: Request):
         whoami(request)

@@ -26,7 +26,7 @@ from typing import Any, Callable
 
 import yaml
 
-from ..admin import usage
+from ..admin import performance, usage
 from ..admin.paths import Paths, write_private
 from ..admin.store import load_providers
 from . import mcp, services, subagents
@@ -147,6 +147,15 @@ def read_usage(paths: Paths, _args: dict[str, Any]) -> dict[str, Any]:
             "note": "Limits come from the headers of recent requests; nothing here contacts a provider."}
 
 
+def read_performance(paths: Paths, args: dict[str, Any]) -> dict[str, Any]:
+    range_name = args.get("range", "24h")
+    if range_name not in performance.RANGES:
+        raise ToolError("range must be 1h, 24h or 7d")
+    data = performance.report(paths, range_name)
+    data["local"]["recent"] = data["local"]["recent"][:20]  # enough for a model to reason about
+    return data
+
+
 def read_routing(paths: Paths, _args: dict[str, Any]) -> dict[str, Any]:
     routes = _routes(paths)
     aliases = []
@@ -259,6 +268,10 @@ TOOLS: list[dict[str, Any]] = [
      "description": "Remaining usage per provider (5-hour and weekly windows, credits, prepaid balance, metered cost) "
                     "and requests in the last 24 hours. Read from this machine; no provider is contacted.",
      "inputSchema": _schema()},
+    {"name": "thoth_performance", "area": "usage", "mode": "read", "run": read_performance,
+     "description": "Request speed: tokens per second and time to first word per model, where the local model spends its "
+                    "time (waiting, loading, reading prompts, writing), its settings, and likely causes of slowness.",
+     "inputSchema": _schema({"range": {"type": "string", "enum": list(performance.RANGES)}})},
     {"name": "thoth_routing", "area": "routing", "mode": "read", "run": read_routing,
      "description": "Router aliases (thoth-coordinator, sonnet, thoth-review, ...) and the provider/model chain each tries.",
      "inputSchema": _schema()},

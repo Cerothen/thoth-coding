@@ -21,6 +21,7 @@ from .config import Settings, load_keys
 from .ledger import Ledger
 from .proxy import Forwarder, estimate_tokens
 from .requestlog import RequestLog
+from .resources import ResourceSampler
 from .routing import Cooldowns, RouteTable
 
 log = logging.getLogger("thoth.router")
@@ -35,6 +36,7 @@ class RouterState:
         self.ledger = Ledger(settings.ledger_file)
         self.requestlog = RequestLog(settings.requests_file)
         self.http = httpx.AsyncClient(timeout=httpx.Timeout(connect=5, read=600, write=60, pool=10))
+        self.sampler = ResourceSampler(self.http, settings.ollama_url)
         self.table: RouteTable
         self.keys: dict[str, str]
         self.forwarder: Forwarder
@@ -45,7 +47,7 @@ class RouterState:
         self.table = RouteTable.load(s.routes_file, s.ollama_url, s.cliproxy_url)
         self.keys = load_keys(s.keys_file)
         self.forwarder = Forwarder(self.table, self.cooldowns, self.ledger, s.cliproxy_key, self.http,
-                                   on_auth_alert=self.flag_auth_alert, requestlog=self.requestlog)
+                                   on_auth_alert=self.flag_auth_alert, requestlog=self.requestlog, sampler=self.sampler)
         log.info("loaded %d aliases and %d client keys", len(self.table.aliases), len(self.keys))
 
     def flag_auth_alert(self, provider: str, status: int) -> None:
@@ -67,6 +69,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except (NotImplementedError, RuntimeError):
             pass
         yield
+        state.sampler.close()
         await state.http.aclose()
 
     app = FastAPI(title="thoth-router", lifespan=lifespan, docs_url=None, redoc_url=None)

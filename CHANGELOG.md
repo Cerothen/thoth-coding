@@ -5,8 +5,13 @@ All user-facing changes are recorded here. Releases use `YY.MM.DDHHmm` (UTC) ver
 ## [Unreleased]
 
 ### NEW
+- `thoth perf [1h|24h|7d]`: tokens per second and time to first word per model, and for the local model where the time goes (waiting in line, loading, reading prompts, writing replies), with likely causes and what to change. Calls from apps that use Ollama directly, without the router, are included.
+- Speed is compared per Ollama setting (model, context size, KV cache, CPU threads, layers on the GPU), so you can see whether a change helped.
+- Every request now records its time to first token, cached prompt tokens and, for local requests, how many were ahead of it and the GPU, CPU, memory and temperature while it ran.
+- The Thoth MCP server has a `thoth_performance` tool, so Claude can look into slow replies itself.
 
 ### IMPROVED
+- The debug report has a "Request speed" section.
 
 ### FIXED
 - Hub: "Open" on a service card now goes to the HTTPS address, where your Hub sign-in is enough. It used to open the direct port, so code-server still asked for its password. The port is now listed as "Direct port".

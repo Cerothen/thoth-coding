@@ -16,6 +16,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from ..admin import performance
 from ..admin.paths import Paths, read_env_file
 from . import logscan, services
 from .. import geministatus
@@ -258,6 +259,9 @@ def build_report(paths: Paths, failed_jobs: list[dict[str, Any]], attached_logs:
     add("## Router requests that failed or were cut off")
     errors = _ledger_errors(paths, since)
     add("```\n" + ("\n".join(errors) or "none") + "\n```")
+    add("")
+    add("## Request speed")
+    add("```\n" + performance.as_text(performance.report(paths, "24h")) + "\n```")
     add("")
     add("## Hub commands that failed")
     if failed_jobs:
