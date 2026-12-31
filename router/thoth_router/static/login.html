@@ -9,36 +9,42 @@
 <link rel="apple-touch-icon" href="hub/static/apple-touch-icon.png">
 <style>
   @font-face { font-family:Outfit; src:url("hub/static/outfit.woff2") format("woff2"); font-weight:100 900; font-display:swap; }
-  :root { --bg:#0f1115; --panel:#171a21; --line:#272b35; --text:#e6e8ee; --muted:#9aa1b1; --bad:#e2564f; --brand:#4a5bff; --accent:#8c98ff; }
-  @media (prefers-color-scheme: light) { :root { --bg:#f6f7f9; --panel:#fff; --line:#e3e6eb; --text:#12142b; --muted:#5d6675; --accent:#3f4fe8; } }
-  * { box-sizing: border-box; }
-  body { margin:0; min-height:100vh; display:grid; place-items:center; font:14px/1.5 system-ui, -apple-system, Segoe UI, sans-serif; background:var(--bg); color:var(--text); }
-  form { width:min(360px, 92vw); background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:24px; }
-  h1 { margin:0 0 12px; font:500 30px/1 Outfit, system-ui, sans-serif; display:flex; align-items:center; gap:11px; color:var(--muted); }
+  /* The scheme of the theme that was chosen in the Hub, or that of the device. */
+  :root { color-scheme:{{SCHEME}}; --page:light-dark(#f8f4e9, #12142b); --card:light-dark(#fffdf7, #1b1e3d); --line:light-dark(#dee2e6, #3a3f6b);
+    --text:light-dark(#12142b, #e6e8f7); --muted:light-dark(#666d75, #a3a9c9); --bad:light-dark(#c92a2a, #ffa8a8); --bad-back:light-dark(#fff5f5, #45202c); --main:#4a5bff; --main-hover:#3f4fe8; --focus:light-dark(#4a5bff, #8c98ff); }
+  * { box-sizing:border-box; }
+  body { margin:0; min-height:100vh; display:grid; place-items:center; padding:16px; font:16px/1.55 system-ui, -apple-system, "Segoe UI", sans-serif; background:var(--page); color:var(--text); }
+  form { width:min(400px, 100%); background:var(--card); border:1px solid var(--line); border-radius:8px; padding:24px; }
+  .brand { margin:0 0 20px; font:500 30px/1 Outfit, system-ui, sans-serif; display:flex; align-items:center; gap:11px; color:var(--muted); }
   .logo { height:46px; width:auto; color:var(--text); flex:none; }
-  p { margin:16px 0; color:var(--muted); }
-  label { display:block; margin:12px 0 4px; color:var(--muted); font-size:13px; }
-  input { width:100%; padding:9px 10px; border-radius:8px; border:1px solid var(--line); background:var(--bg); color:var(--text); font:inherit; }
-  button { margin-top:18px; width:100%; padding:10px; border:0; border-radius:8px; background:var(--brand); color:#fff; font:600 14px system-ui, sans-serif; cursor:pointer; }
+  h1 { margin:0 0 4px; font:600 22px/1.35 Outfit, system-ui, sans-serif; }
+  p { margin:0 0 16px; color:var(--muted); font-size:14px; }
+  label { display:block; margin:12px 0 4px; font-size:14px; font-weight:500; }
+  input { width:100%; height:36px; padding:0 12px; border-radius:8px; border:1px solid var(--line); background:var(--card); color:var(--text); font:inherit; font-size:14px; }
+  button, .sso { display:block; width:100%; margin-top:20px; padding:0 18px; border:1px solid transparent; border-radius:8px; font:600 14px/34px system-ui, sans-serif; text-align:center; cursor:pointer; }
+  button { background:var(--main); color:#fff; }
+  button:hover { background:var(--main-hover); }
   button:disabled { opacity:.6; cursor:wait; }
-  .sso { display:block; margin-top:16px; padding:10px; border:1px solid var(--accent); border-radius:8px; color:var(--text); font-weight:600; text-align:center; text-decoration:none; }
+  .sso { margin:16px 0; border-color:var(--line); color:var(--text); text-decoration:none; }
+  :is(input, button, .sso):focus-visible { outline:2px solid var(--focus); outline-offset:2px; }
   [hidden] { display:none; }
-  .err { color:var(--bad); margin:12px 0 0; }
+  p.err { margin:12px 0; padding:10px 14px; border-radius:8px; background:var(--bad-back); color:var(--bad); }
 </style>
 </head>
 <body>
 <form id="login" autocomplete="on" data-next="{{NEXT}}">
-  <h1 aria-label="Thoth Hub"><svg class="logo" aria-hidden="true" viewBox="0 0 252 64"><circle cx="17.5" cy="18" r="14.5" fill="#4A5BFF"/><rect x="34" y="3.5" width="27" height="29" rx="8" fill="#1FD1B9"/><path fill="#FFC52E" d="M6 36H58A26 25 0 0 1 6 36Z"/><circle cx="17.5" cy="18" r="6" fill="#FFFFFF"/><circle cx="47.5" cy="18" r="6" fill="#12142B"/><g transform="translate(76 5) scale(.9815)"><path fill="none" stroke="currentColor" stroke-width="8.5" stroke-linecap="round" stroke-linejoin="round" d="M13 9V40A9 9 0 0 0 22 49M5 21H22M36 5V49M36 34.5A12.5 12.5 0 0 1 61 34.5V49M106 35A14 14 0 1 0 78 35A14 14 0 1 0 106 35M125 9V40A9 9 0 0 0 134 49M117 21H134M148 5V49M148 34.5A12.5 12.5 0 0 1 173 34.5V49"/></g></svg><span aria-hidden="true">hub</span></h1>
+  <div class="brand" role="img" aria-label="Thoth Hub"><svg class="logo" aria-hidden="true" viewBox="0 0 252 64"><circle cx="17.5" cy="18" r="14.5" fill="#4A5BFF"/><rect x="34" y="3.5" width="27" height="29" rx="8" fill="#1FD1B9"/><path fill="#FFC52E" d="M6 36H58A26 25 0 0 1 6 36Z"/><circle cx="17.5" cy="18" r="6" fill="#FFFFFF"/><circle cx="47.5" cy="18" r="6" fill="#12142B"/><g transform="translate(76 5) scale(.9815)"><path fill="none" stroke="currentColor" stroke-width="8.5" stroke-linecap="round" stroke-linejoin="round" d="M13 9V40A9 9 0 0 0 22 49M5 21H22M36 5V49M36 34.5A12.5 12.5 0 0 1 61 34.5V49M106 35A14 14 0 1 0 78 35A14 14 0 1 0 106 35M125 9V40A9 9 0 0 0 134 49M117 21H134M148 5V49M148 34.5A12.5 12.5 0 0 1 173 34.5V49"/></g></svg><span aria-hidden="true">hub</span></div>
+  <h1>Sign in</h1>
+  <div id="message">{{MESSAGE}}</div>
   {{SSO}}
   <div {{FORM_HIDDEN}}>
-  <p>Sign in with this machine's system account.</p>
+  <p>Use this machine’s system account.</p>
   <label for="username">User</label>
   <input id="username" name="username" value="root" autocomplete="username" required>
   <label for="password">Password</label>
   <input id="password" name="password" type="password" autocomplete="current-password" required autofocus>
   <button type="submit">Sign in</button>
   </div>
-  <div id="message">{{MESSAGE}}</div>
 </form>
 <script>
 // Set when a tool behind the Hub's sign-in sent us here.
@@ -46,6 +52,11 @@ const nextPage = document.getElementById("login").dataset.next;
 // A link from another site arrives without the session cookie even if you are
 // signed in; a request from this page does carry it.
 if (nextPage) fetch("gate").then(r => { if (r.status === 204) location.replace(nextPage); }).catch(() => {});
+function say(text) {
+  const line = Object.assign(document.createElement("p"), {className: "err", textContent: text});
+  line.setAttribute("role", "alert");
+  document.getElementById("message").replaceChildren(line);
+}
 document.getElementById("login").addEventListener("submit", async event => {
   event.preventDefault();
   const button = event.target.querySelector("button");
@@ -65,13 +76,9 @@ document.getElementById("login").addEventListener("submit", async event => {
       return;
     }
     const data = await response.json().catch(() => ({}));
-    message.innerHTML = "";
-    const p = document.createElement("p");
-    p.className = "err";
-    p.textContent = data.detail || `Sign-in failed (HTTP ${response.status})`;
-    message.appendChild(p);
-  } catch (error) {
-    message.textContent = "Router unreachable: " + error;
+    say(data.detail || `Sign-in failed (HTTP ${response.status})`);
+  } catch {
+    say("The Hub can’t be reached. Check your connection and try again.");
   } finally {
     button.disabled = false;
   }

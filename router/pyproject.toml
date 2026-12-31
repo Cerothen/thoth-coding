@@ -28,7 +28,7 @@ build-backend = "setuptools.build_meta"
 include = ["thoth_router*"]
 
 [tool.setuptools.package-data]
-thoth_router = ["static/*"]
+thoth_router = ["static/*", "static/app/**/*"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

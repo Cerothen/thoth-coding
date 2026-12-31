@@ -110,12 +110,12 @@ def test_hub_branding_matches_the_branding_folder():
         assert (static / copy).read_bytes() == (repo / "branding" / original).read_bytes()
 
 
-def test_sign_in_and_out(hub):
+def test_sign_in_and_out(hub, built_app):
     assert sign_in(hub, "wrong").status_code == 401
     response = sign_in(hub)
     assert response.status_code == 200
     assert "httponly" in response.headers["set-cookie"].lower()
-    assert "Add provider" in hub.get("/").text
+    assert "<title>Thoth Hub</title>" in hub.get("/").text
     data = hub.get("/hub.json").json()
     assert data["me"]["user"] == "root"
     hub.post("/hub/logout")
@@ -838,13 +838,50 @@ def test_models_job_passes_hub_checkboxes_and_detection_endpoint(hub, monkeypatc
     hub.post(f"/hub/api/jobs/{job['id']}/cancel", headers=CSRF)
 
 
-def test_hub_page_ids_are_unique():
-    # Two elements sharing an id made the usage cards and the 24 h table overwrite each other.
-    import collections
-    import re
-    html = (Path(__file__).resolve().parents[1] / "thoth_router" / "static" / "hub.html").read_text()
-    ids = collections.Counter(re.findall(r'\sid="([^"$]+)"', html))
-    assert [i for i, n in ids.items() if n > 1] == []
+@pytest.fixture
+def built_app(tmp_path, monkeypatch):
+    """Stands in for the web app, which only `npm run build` in router/web makes."""
+    from thoth_router import hub as hub_module
+    folder = tmp_path / "app"
+    (folder / "assets").mkdir(parents=True)
+    (folder / "index.html").write_text('<!doctype html><html lang="en"><title>Thoth Hub</title></html>')
+    (folder / "assets" / "index-abc.js").write_text("run()")
+    (tmp_path / "outside.js").write_text("secret")
+    monkeypatch.setattr(hub_module, "APP_DIR", folder)
+    return folder
+
+
+def test_app_files_are_served_only_from_their_folder(hub, built_app):
+    answer = hub.get("/hub/static/app/assets/index-abc.js")
+    assert answer.text == "run()" and "javascript" in answer.headers["content-type"]
+    assert "immutable" in answer.headers["cache-control"]
+    assert hub.get("/hub/static/app/assets/index-old.js").status_code == 404
+    assert hub.get("/hub/static/app/%2e%2e/outside.js").status_code == 404
+    assert hub.get("/hub/static/app/assets").status_code == 404
+
+
+def test_the_hub_says_so_when_its_pages_were_not_built(hub, built_app):
+    sign_in(hub)
+    (built_app / "index.html").unlink()
+    page = hub.get("/")
+    assert page.status_code == 200 and "thoth install" in page.text
+
+
+def test_theme_and_language_are_shared_by_everyone(hub, built_app):
+    look = {"theme": "ink", "language": "en", "scheme": "dark"}
+    assert hub.post("/hub/api/appearance", headers=CSRF, json=look).status_code == 401
+    assert "color-scheme:light dark" in hub.get("/").text  # nothing chosen: as the device
+    sign_in(hub)
+    assert hub.get("/hub.json").json()["me"]["appearance"] == {"theme": "", "language": "", "scheme": ""}
+    assert hub.post("/hub/api/appearance", headers=CSRF, json=look).status_code == 200
+    assert hub.get("/hub.json").json()["me"]["appearance"] == look
+    assert '<html data-theme="ink" data-language="en" data-scheme="dark" lang="en">' in hub.get("/").text
+    assert hubconfig.load(hub.paths.etc / "hub.yaml")["login_users"] == ["root"]  # the rest is kept
+    for wrong in ({"theme": '"><script>'}, {"scheme": "blue"}):
+        assert hub.post("/hub/api/appearance", headers=CSRF, json=wrong).status_code == 400
+    # Another browser gets the same look, already on the sign-in page.
+    hub.cookies.clear()
+    assert "color-scheme:dark" in hub.get("/").text
 
 
 def test_ollama_model_info_and_job(hub):

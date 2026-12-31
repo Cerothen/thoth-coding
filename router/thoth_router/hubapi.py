@@ -221,7 +221,7 @@ def install(app: FastAPI, settings: Settings, authenticate=None) -> None:
             return HTMLResponse(page, headers={"cache-control": "no-store"})
         if next_page:
             return RedirectResponse(quote(next_page, safe="/%?&=+:@,~!*();$'"), status_code=303)
-        return HTMLResponse(hub.PAGE, headers={"cache-control": "no-store"})
+        return HTMLResponse(hub.app_page(response.json().get("appearance")), headers={"cache-control": "no-store"})
 
     @app.post("/hub/login")
     async def hub_login(request: Request):
@@ -267,6 +267,14 @@ def install(app: FastAPI, settings: Settings, authenticate=None) -> None:
         if not path.exists():
             raise HTTPException(status_code=404, detail="terminal files not installed; re-run thoth install")
         return FileResponse(path, media_type=STATIC_FILES[name], headers={"cache-control": "max-age=86400"})
+
+    @app.get("/hub/static/app/{path:path}")
+    async def hub_app_file(path: str):
+        target = hub.app_file(path)
+        if not target:
+            raise HTTPException(status_code=404)
+        # The names change with the content, so a browser may keep them for good.
+        return FileResponse(target, headers={"cache-control": "public, max-age=31536000, immutable"})
 
     @app.get("/hub/static/novnc/{path:path}")
     async def hub_novnc(path: str):

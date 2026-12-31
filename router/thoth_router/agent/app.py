@@ -160,6 +160,7 @@ def create_app(paths: Paths | None = None, password_check=check_password) -> Fas
         provider = settings["oidc"]
         usable = hubconfig.oidc_active(settings)
         return {"password": bool(hubconfig.password_users(settings)),
+                "scheme": settings["appearance"]["scheme"],
                 "oidc": {"name": provider["name"], "url": hubconfig.oidc_login_url(provider)} if usable else None}
 
     @app.post("/session/oidc/start")
@@ -194,7 +195,25 @@ def create_app(paths: Paths | None = None, password_check=check_password) -> Fas
     @app.get("/session")
     async def session_info(request: Request):
         user, method = identify(request.headers, request.headers.get(PEER_HEADER, ""))
-        return {"user": user, "method": method, "terminal": bool(config()["terminal"].get("enabled"))}
+        settings = config()
+        return {"user": user, "method": method, "terminal": bool(settings["terminal"].get("enabled")),
+                "appearance": settings["appearance"]}
+
+    @app.post("/appearance")
+    async def appearance_save(request: Request):
+        user = whoami(request)
+        body = await request.json()
+        look = {field: str(body.get(field) or "") for field in ("theme", "language", "scheme")}
+        # The names end up in the Hub's page. Which themes exist is known only to the web app.
+        if not all(re.fullmatch(r"[A-Za-z0-9-]{0,32}", value) for value in look.values()):
+            raise HTTPException(status_code=400, detail="theme and language are short names")
+        if look["scheme"] not in ("", "light", "dark"):
+            raise HTTPException(status_code=400, detail="scheme must be light or dark")
+        settings = config()
+        settings["appearance"] = look
+        hubconfig.save(hub_file, settings)
+        audit(user, request, f"set the Hub's theme to {look['theme'] or 'the default'}")
+        return {"ok": True}
 
     @app.get("/handoff/cloudcli")
     async def cloudcli_handoff(request: Request):

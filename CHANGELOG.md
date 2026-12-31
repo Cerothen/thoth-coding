@@ -5,12 +5,21 @@ All user-facing changes are recorded here. Releases use `YY.MM.DDHHmm` (UTC) ver
 ## [Unreleased]
 
 ### NEW
+- Hub: rebuilt as a new web app with a sidebar: Overview, History, Usage, Providers, Routing, Sub-agents, MCP servers, Services, Clients, Settings. It works on a phone too.
+- Hub: Ctrl+K finds any page, setting, provider, alias, sub-agent, service or help article.
+- Hub: built-in help. Every page and window has a Help button that opens its article.
+- Hub: 16 themes, light or dark. The choice is kept on the server and is the same for everyone and every browser (Settings, Appearance).
 - `thoth perf [1h|24h|7d]`: tokens per second and time to first word per model, and for the local model where the time goes (waiting in line, loading, reading prompts, writing replies), with likely causes and what to change. Calls from apps that use Ollama directly, without the router, are included.
 - Speed is compared per Ollama setting (model, context size, KV cache, CPU threads, layers on the GPU), so you can see whether a change helped.
 - Every request now records its time to first token, cached prompt tokens and, for local requests, how many were ahead of it and the GPU, CPU, memory and temperature while it ran.
 - The Thoth MCP server has a `thoth_performance` tool, so Claude can look into slow replies itself.
 
 ### IMPROVED
+- Hub: Overview shows a card per service with its state, address and buttons. The Services page lists them in a table.
+- Hub: a red number in the sidebar shows where something needs attention, and an error's full original text is one click away.
+- Hub: tables sort and filter by column, and show as cards on a phone.
+- Hub: terminal, logs, chats and the browser view open in a window over the page. The root terminal is now under Services, the debug report under Settings, Debug report.
+- Installing with `--from-source` now builds the Hub's pages with npm. Releases bring them built.
 - The debug report has a "Request speed" section.
 
 ### FIXED

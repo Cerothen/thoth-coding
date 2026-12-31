@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Thoth Hub</title>
+    <link rel="icon" type="image/svg+xml" href="hub/static/favicon.svg">
+    <link rel="apple-touch-icon" href="hub/static/apple-touch-icon.png">
+    <!-- Before the app draws itself: about the right brightness, so that nothing flashes. -->
+    <style>
+      html { color-scheme: light dark; background: light-dark(#f8f4e9, #12142b); }
+      html[data-scheme="light"] { color-scheme: light; }
+      html[data-scheme="dark"] { color-scheme: dark; }
+    </style>
+  </head>
+  <body><div id="root"></div><script type="module" src="/src/main.tsx"></script></body>
+</html>

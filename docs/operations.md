@@ -26,21 +26,39 @@ root@<lxc-ip>`) also still works.
 
 ## Thoth Hub
 
-`http://<lxc-ip>:4000/`. Signed-in users can open each service's details
-(status, config, secrets masked until revealed, live log), start/stop/restart
-it, add/test/re-auth/disable/remove providers, and build a redacted debug report
-(Debug button: click for the report, right-click or long-press to clear the
-recorded errors; the report's time range defaults to the last 15 minutes or
-since the last clear, whichever is shorter, and can be widened up to 7 days;
-lines logged while systemd stops a service are left out). The privileged work runs in `thoth-hub-agent` (root, Unix
-socket only); the router itself stays unprivileged.
+`http://<lxc-ip>:4000/`. The sidebar has these pages:
 
-Each row has one or two buttons and a **More** menu with the rest; settings are
-edited in a popup. Tick rows (or the box in the table header) to edit, test,
-restart or remove several at once: services, providers, aliases, sub-agents,
-tool access, MCP servers, Thoth MCP clients, router keys and running calls.
-In a bulk edit, fields left on "unchanged" stay as they are per row. Provider
-and alias changes are all checked before the first one runs.
+| Page | What is there |
+|---|---|
+| Overview | Health, what is running, limits, and a card per service |
+| History | Calls running now, Claude Code sessions, all requests |
+| Usage | Limits and balances, tokens over time, tool usage |
+| Providers, Routing, Sub-agents, MCP servers | What answers requests, and what Claude Code may use |
+| Services | Status, log, configuration, secrets, start/stop/restart, root terminal |
+| Clients | How to connect an app, router keys |
+| Settings | Theme, sign-in, updates, alerts, debug report |
+
+- **Ctrl+K** finds any page, setting, item or help article. **Help** on each page and
+  window opens its article.
+- A red number in the sidebar counts what needs attention there. The error itself is one
+  click away under **Show the original message**.
+- A row has one or two buttons and a **More** menu; editing happens in a window over the
+  page. Tick rows to edit, test, restart or remove several at once. In a bulk edit,
+  fields left on "Keep as it is" stay as they are per row, and provider and alias changes
+  are all checked before the first one runs.
+- Theme, light or dark, and language are kept on the server (`appearance` in
+  `/etc/thoth/hub.yaml`) and are the same for everyone and every browser. Texts are
+  English for now; they are all in `router/web/src/locales/en.json`.
+- **Settings, Debug report** builds a redacted debug report. Its time range defaults to the
+  last 15 minutes or since the errors were last cleared, whichever is shorter, and goes up
+  to 7 days. Lines logged while systemd stops a service are left out.
+
+The privileged work runs in `thoth-hub-agent` (root, Unix socket only); the router itself
+stays unprivileged.
+
+The Hub is a web app in `router/web` (React and Mantine; its UI rules are in
+`router/web/docs/ui`). Releases bring it built. `install.sh --from-source` builds it with
+npm; by hand: `cd router/web && npm ci && npm run check && npm run build`.
 
 Sign-in:
 
@@ -48,7 +66,7 @@ Sign-in:
   (default `root`). Five wrong passwords lock that address out for 10 minutes.
   If root has no password yet, set one with `passwd`.
 - Or an OpenID Connect provider (Authentik, Authelia, Keycloak, Google, ...). In the
-  Hub: Application, Hub sign-in with OIDC. Or:
+  Hub: Settings, Sign-in. Or:
   `thoth hub oidc on --issuer https://auth.example.com --client-id thoth
   --client-secret-file <file> --public-url https://<host>/hub/ --allowed-users you`
   - Register `<public-url>/oidc/callback` as the redirect URI (`thoth hub show` prints it).
@@ -57,7 +75,7 @@ Sign-in:
     If people can pick their own user name at the provider, list subject ids or groups.
   - Google sends no user name or groups: list e-mail addresses and add `--user-claim email`.
   - The issuer must be https. For a private CA add `--ca-file <path>`.
-  - Password sign-in: on by default. Turn it off in the same popup, which only works
+  - Password sign-in: on by default. Turn it off on the same page, which only works
     while you are signed in with OIDC, or with `thoth hub oidc --password-login off`.
     If the provider is down, run `thoth hub oidc --password-login on` on the machine.
     Turning OIDC off also brings the password back.
@@ -77,9 +95,9 @@ Sign-in:
 
 Exposure: Ollama, CLIProxyAPI and Gemini-FastAPI listen on loopback by default,
 the rest on `--bind`. `thoth expose <service> all|local|default` (or the service's
-Hub popup) changes one service and restarts it. Ollama has no authentication.
+window in the Hub) changes one service and restarts it. Ollama has no authentication.
 
-MCP servers: the Hub's MCP panel manages the dev user's Claude Code MCP
+MCP servers: the Hub's MCP servers page manages the dev user's Claude Code MCP
 servers (`claude mcp ...` under the hood). The catalog (`mcp.d/`, 30+ presets:
 local files and Git, Fetch, Memory, browsers, GitHub/GitLab/Gitea/Forgejo,
 cloud (AWS, Azure, Google, Cloudflare, Microsoft admin), Kubernetes, Docker,
@@ -115,7 +133,7 @@ not ask. It is not shared with Open WebUI, which cannot ask. The Playwright
 preset's "Accept untrusted certificates"
 option adds the same rules for an extra instance.
 
-Root terminal (xterm.js) in the Hub: off by default, `thoth hub terminal on`.
+Root terminal (xterm.js) in the Hub (Services): off by default, `thoth hub terminal on`.
 Settings live in `/etc/thoth/hub.yaml`; `thoth hub show` prints them.
 
 ## HTTPS front door (Caddy)
@@ -178,7 +196,7 @@ Claude Code gets an MCP server named `thoth` (`http://127.0.0.1:4000/mcp`,
 added with the claude-code router key). It answers questions about this
 install: services and versions, providers, usage limits and costs, routing,
 sub-agents and MCP servers. What each client may see or change is set in the
-Hub's MCP tab, Thoth MCP, Edit (stored in `/etc/thoth/mcp-access.yaml`): per area,
+Hub's MCP servers page, Thoth's own server, Edit (stored in `/etc/thoth/mcp-access.yaml`): per area,
 `off`, `read` or `write`, read-only for everyone by default. Clients are told
 apart by their router key, so give another tool its own key
 (`thoth key add <name>`) and add the server there with
@@ -207,7 +225,7 @@ MCP tab) is the one source of truth:
   thoth puts all of them in Open WebUI's global model defaults (Admin Settings,
   Models), so every chat starts with them ticked; a model with its own tool list
   (Workspace, Models) keeps that list. Untick any of them per chat in the + menu.
-- The Hub's MCP tab shows how each server reaches Open WebUI.
+- The Hub's MCP servers page shows how each server reaches Open WebUI.
 
 Screenshots in Open WebUI need two things:
 
@@ -268,7 +286,7 @@ no API keys.
 
 ## Model names
 
-**Refresh models** in the Hub (Providers and Sub-agents tabs), or
+**Refresh models** in the Hub (Providers and Sub-agents pages), or
 `thoth provider refresh`, asks every enabled provider which models it serves now:
 
 - A newer version of a model you use is added, and the aliases on the old one move to it. Sub-agents follow their alias.
@@ -330,14 +348,14 @@ failed or were cut off", with their token counts.
   or `thoth routing order <alias> <p1,p2,...>`; `thoth routing reset <alias>`
   goes back to tier and weight; `thoth routing show` prints every chain.
   Stored in `/etc/thoth/routing.yaml`.
-- Token history (Hub, Routing and usage): requests and tokens per provider,
+- Token history (Hub, Usage, Tokens): requests and tokens per provider,
   per sub-agent, per model or per alias, over 24 hours, 7 days or 30 days,
   from the router's ledger. Sub-agents are matched by the model alias they
   use, so two agents on the same alias share a row.
 
 ### Editing aliases
 
-You can add, change and remove aliases with **Edit** and **Add alias** on the Hub's Routing tab, or with `thoth alias`:
+You can add, change and remove aliases with **Edit** and **New alias** on the Hub's Routing page, or with `thoth alias`:
 
 ```
 thoth alias list
@@ -365,7 +383,7 @@ thoth alias remove thoth-docs
 
 ## Tool access per model and sub-agent
 
-Set in the Hub (Sub-agents tab: **Edit** on a sub-agent, or on a model under Tool access) or with `thoth access`. A change applies to the next tool call, in running
+Set in the Hub (Sub-agents page: **Edit** on a sub-agent, or on a model under Tool access) or with `thoth access`. A change applies to the next tool call, in running
 sessions too, and the main session is told about it with the next prompt. It covers Claude Code only.
 
 ```
@@ -394,20 +412,18 @@ thoth access reset coordinator                        # or no name: everything
 
 ## Request history, tool usage and stopping work
 
-The Hub's History tab has four parts:
+The Hub shows these under History and Usage:
 
 - **Running now**: model calls in flight with the reply so far, each with a Stop button.
-- **Claude Code sessions**: read from the dev user's transcripts (`~/.claude/projects/`). Open one for its tree:
+- **Sessions**: Claude Code's, read from the dev user's transcripts (`~/.claude/projects/`). Open one for its tree:
   prompts, replies, tool calls and outputs, and each sub-agent nested where it was called, with when it was called,
   when its result merged back, its models, tokens, tools and providers. Live sessions refresh every 3 seconds.
-- **Tool and MCP usage**: calls per tool or per MCP server (`mcp__<server>__<tool>`), with failures (known for Claude
+- **Tools** (under Usage): calls per tool or per MCP server (`mcp__<server>__<tool>`), with failures (known for Claude
   Code), average result size, clients and last use.
-- **All requests**: every router request from any client, with the newest message, the reply (a few KB each) and the
+- **Requests**: every router request from any client, with the newest message, the reply (a few KB each) and the
   tools it called. Claude Code requests are grouped per prompt: the summary row is the main session's request, and
   unfolding it lists the requests that prompt made, sub-agents included (matched by session and prompt id; a
   sub-agent without a prompt id joins its session's latest prompt).
-
-Every Hub table shows 20 rows a page.
 
 The router keeps its history in `/var/lib/thoth/router/requests.db`. Providers and tokens are matched to sessions and
 sub-agents through Claude Code's `x-claude-code-session-id` and `x-claude-code-agent-id` headers.
@@ -477,7 +493,7 @@ with an `x-thoth-signature: sha256=<hmac>` header when `--secret-file` is set.
 
 ## Updates and rollback
 
-From the Hub (Updates and alerts tab):
+From the Hub (Settings, Updates):
 
 - **Check for updates** runs `thoth update --check`.
 - **Update now** runs `thoth update --yes` as the transient unit `thoth-hub-update`. Its log is in

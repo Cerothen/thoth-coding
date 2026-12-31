@@ -15,6 +15,7 @@ comp_router_install() {
   ensure_service_user thoth-router "$THOTH_VAR/router"
   run_step usermod -aG thoth thoth-router
   run_step mkdir -p "$dir"
+  router_build_hub
   make_venv "$dir" "$PYTHON_VERSION"
   # Always reinstall the package: cheap, and picks up a changed checkout.
   run_step uv pip install --reinstall-package thoth-router --python "$dir/venv/bin/python" "$THOTH_HOME/router"
@@ -24,6 +25,22 @@ comp_router_install() {
   flip_current router "$version"
   run_step mkdir -p "$(dirname "$THOTH_ADMIN_BIN")"
   run_step ln -sfn "$(current_link router)/venv/bin/thoth-admin" "$THOTH_ADMIN_BIN"
+}
+
+# The Hub's pages. A release brings them built and leaves their source out; a
+# checkout (--from-source) builds them, again only when something changed.
+router_build_hub() {
+  local web="$THOTH_HOME/router/web" built="$THOTH_HOME/router/thoth_router/static/app/index.html"
+  [[ -d "$web" ]] || return 0
+  if [[ -f "$built" && -z "$(find "$web" "$THOTH_HOME/branding/fonts" -name node_modules -prune -o -type f -newer "$built" -print -quit)" ]]; then
+    return 0
+  fi
+  local had_modules=0
+  [[ -d "$web/node_modules" ]] && had_modules=1
+  run_step npm ci --prefix "$web" --no-fund --no-audit
+  run_step npm run build --prefix "$web"
+  # Some 300 MB that only the build needs; a developer's own stay.
+  [[ "$had_modules" == 1 ]] || run_step rm -rf "$web/node_modules"
 }
 
 # xterm.js for the Hub's optional root terminal. Served by the router, so the

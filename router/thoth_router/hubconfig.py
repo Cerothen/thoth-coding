@@ -52,6 +52,12 @@ DEFAULTS: dict[str, Any] = {
     },
     # Root shell in the browser. Off unless turned on with: thoth hub terminal on
     "terminal": {"enabled": False},
+    # How the Hub looks, the same for everyone. Set on its Settings page. Empty: as the device.
+    "appearance": {
+        "theme": "",
+        "language": "",
+        "scheme": "",  # "light" or "dark", all that the sign-in page needs of the theme
+    },
 }
 
 

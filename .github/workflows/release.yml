@@ -26,6 +26,18 @@ jobs:
         id: notes
         run: .github/scripts/extract-release-notes.sh CHANGELOG.md release-notes.md
 
+      - uses: actions/setup-node@v4
+        if: steps.notes.outputs.skip != 'true'
+        with:
+          node-version: 24
+
+      - name: Build the Hub's pages
+        if: steps.notes.outputs.skip != 'true'
+        working-directory: router/web
+        run: |
+          npm ci --no-fund --no-audit
+          npm run build
+
       - name: Build release tarball
         if: steps.notes.outputs.skip != 'true'
         env:
@@ -34,7 +46,7 @@ jobs:
           # The bootstrap and `thoth update` verify this tarball by SHA-256.
           echo "$VERSION" > VERSION
           git archive --format=tar --prefix="thoth-$VERSION/" HEAD > "thoth-$VERSION.tar"
-          tar --transform "s,^,thoth-$VERSION/," -rf "thoth-$VERSION.tar" VERSION
+          tar --transform "s,^,thoth-$VERSION/," -rf "thoth-$VERSION.tar" VERSION router/thoth_router/static/app
           gzip -9 "thoth-$VERSION.tar"
           sha256sum "thoth-$VERSION.tar.gz" > SHA256SUMS
 

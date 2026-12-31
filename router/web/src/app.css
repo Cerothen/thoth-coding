@@ -1,0 +1,41 @@
+/* src/app.css */
+:root[data-mantine-color-scheme='light'] { --mantine-color-dimmed: #666d75; }
+
+/* Fields and buttons in one row start at the same height, whether or not they have a label. */
+.ui-row { --ui-label: calc(var(--mantine-font-size-md) * var(--mantine-line-height)); }
+.ui-row:has(.mantine-InputWrapper-label) > :not(:has(.mantine-InputWrapper-label)) { margin-top: var(--ui-label); }
+
+/* Help articles. The margins keep a heading clear of the header when a link jumps to it. */
+.ui-help { max-width: 860px; scroll-margin-top: 80px; }
+.ui-help :is(h1, h2, h3, h4, h5) { scroll-margin-top: 72px; }
+.ui-help h1 { margin-top: 0; }
+.ui-help :is(td, th) { vertical-align: top; }
+.ui-help-note p:last-child { margin-bottom: 0; }
+.ui-help-picture { display: block; margin: 0 0 var(--mantine-spacing-md); padding: 0; border: 0; background: none; cursor: zoom-in; max-width: 100%; }
+.ui-help-picture img { display: block; max-width: 100%; max-height: 520px; margin: 0; border: 1px solid var(--mantine-color-default-border); border-radius: 6px; }
+
+/* An option that was looked for. */
+[data-option] { border-radius: var(--mantine-radius-md); transition: box-shadow .4s, background .4s; }
+[data-option][data-found] { background: var(--mantine-primary-color-light); box-shadow: 0 0 0 6px var(--mantine-primary-color-light); }
+
+/* The (i) sits in the label. */
+.ui-info { vertical-align: middle; margin-inline-start: 4px; margin-top: -2px; }
+
+/* The colour of a ticked row must not cover the text of the pinned cells. */
+.mantine-datatable tr[data-selected] td[data-pinned]::before,
+.mantine-datatable tr[data-selected] .mantine-datatable-row-selector-cell::before { z-index: -1; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+}
+
+/* The words of programs: logs, output, commands. */
+.ui-pre { margin: 0; padding: var(--mantine-spacing-xs) var(--mantine-spacing-sm); overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: var(--mantine-font-size-xs)/1.5 var(--mantine-font-family-monospace); background: var(--app-page); border: 1px solid var(--mantine-color-default-border); border-radius: var(--mantine-radius-md); }
+.ui-log { height: 40vh; }
+.ui-screen { height: 46vh; overflow: hidden; background: #000; border-radius: var(--mantine-radius-md); }
+.ui-tree { padding-left: var(--mantine-spacing-md); border-left: 2px solid var(--mantine-color-default-border); }
+@font-face { font-family: Outfit; src: url("../../../branding/fonts/outfit-latin.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
+
+/* A state that is cut off says nothing. */
+.mantine-Badge-root { flex-shrink: 0; }
+.mantine-datatable .mantine-Badge-root { min-width: max-content; }

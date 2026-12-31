@@ -19,8 +19,30 @@ from .config import Settings
 from . import geministatus
 
 _STATIC = Path(__file__).parent / "static"
-PAGE = (_STATIC / "hub.html").read_text()
+APP_DIR = _STATIC / "app"  # built from router/web; not in git
 _LOGIN = (_STATIC / "login.html").read_text()
+
+
+_NOT_BUILT = """<!DOCTYPE html><html lang="en"><meta charset="utf-8"><title>Thoth Hub</title>
+<body style="font: 16px/1.5 system-ui, sans-serif; max-width: 40rem; margin: 3rem auto; padding: 0 1rem">
+<h1>Thoth Hub</h1><p>The Hub's pages are missing from this installation. Run <code>thoth install</code> as root to
+build them. The router itself works without them.</p>"""
+
+
+def app_page(appearance: dict[str, Any] | None = None) -> str:
+    """The web app. The look is written into the page, so that it never flashes in the wrong colours first."""
+    try:
+        page = (APP_DIR / "index.html").read_text()
+    except OSError:
+        return _NOT_BUILT
+    look = "".join(f' data-{name}="{html.escape(str(value))}"' for name, value in (appearance or {}).items())
+    return page.replace("<html", "<html" + look, 1)
+
+
+def app_file(path: str) -> Path | None:
+    """A file of the web app, or None for anything outside its folder."""
+    target = (APP_DIR / path).resolve()
+    return target if target.is_relative_to(APP_DIR.resolve()) and target.is_file() else None
 
 
 def login_page(message: str = "", options: dict[str, Any] | None = None, base: str = "",
@@ -35,8 +57,9 @@ def login_page(message: str = "", options: dict[str, Any] | None = None, base: s
     # With no way in at all, the form stays: its error says what is wrong.
     show_form = options.get("password") or not provider
     parts = {
+        "{{SCHEME}}": html.escape(options.get("scheme") or "light dark"),
         "{{BASE}}": f'<base href="{html.escape(base)}">' if base else "",
-        "{{MESSAGE}}": f'<p class="err">{html.escape(message)}</p>' if message else "",
+        "{{MESSAGE}}": f'<p class="err" role="alert">{html.escape(message)}</p>' if message else "",
         "{{SSO}}": button,
         "{{NEXT}}": html.escape(next_page),
         "{{FORM_HIDDEN}}": "" if show_form else "hidden",
