@@ -1,4 +1,4 @@
-import { IconChartBar, IconCloud, IconHelpCircle, IconHistory, IconKey, IconLayoutDashboard, IconPlug, IconRobot, IconRoute, IconServer, IconSettings } from '@tabler/icons-react';
+import { IconChartBar, IconCloud, IconGauge, IconHelpCircle, IconHistory, IconKey, IconLayoutDashboard, IconPlug, IconRobot, IconRoute, IconServer, IconSettings } from '@tabler/icons-react';
 import type { ComponentType } from 'react';
 import { tk } from '../i18n';
 import { AccessList } from '../pages/Access';
@@ -19,6 +19,7 @@ import '../pages/live/Terminal';
 import { McpList } from '../pages/Mcp';
 import '../pages/McpEditor';
 import { Overview } from '../pages/Overview';
+import { Causes, LocalCalls, ModelSpeeds, SettingSpeeds } from '../pages/Performance';
 import '../pages/ProviderEditor';
 import '../pages/ProviderModels';
 import { ProviderList } from '../pages/Providers';
@@ -57,6 +58,12 @@ export const tree: PageGroup[] = [
       { id: 'today', label: tk('tabs.today'), render: Today },
       { id: 'tokens', label: tk('tabs.tokens'), render: Tokens },
       { id: 'tools', label: tk('tabs.tools'), render: Tools },
+    ] },
+    { id: 'performance', label: tk('nav.performance'), icon: IconGauge, tabs: [
+      { id: 'causes', label: tk('tabs.causes'), render: Causes },
+      { id: 'models', label: tk('tabs.modelSpeeds'), render: ModelSpeeds },
+      { id: 'settings', label: tk('tabs.settingSpeeds'), render: SettingSpeeds },
+      { id: 'calls', label: tk('tabs.localCalls'), render: LocalCalls },
     ] },
   ] },
   { id: 'models', label: tk('nav.models'), pages: [

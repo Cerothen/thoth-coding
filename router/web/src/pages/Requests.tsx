@@ -10,6 +10,7 @@ import { EditorWindow, registerWindow, useEditor, type EditorProps } from '../ki
 import { useFormat } from '../kit/format';
 import { Lead, Line, Pre, TwoLines } from '../kit/parts';
 import { Wait, WaitWindow } from '../kit/Wait';
+import { SpeedLines, useSpeed } from './speedParts';
 import { Result, route, sender, ToolNames, took, wentWrong } from './requestParts';
 
 const PAGE = 100;
@@ -33,10 +34,15 @@ export function byPrompt(rows: RequestRow[]): Prompt[] {
 }
 const sum = (rows: RequestRow[], k: 'input_tokens' | 'output_tokens') => rows.reduce((n, r) => n + (r[k] ?? 0), 0);
 
+const oldestOf = (rows: RequestRow[]) => (rows.length ? Math.floor(Math.min(...rows.map((r) => r.ts))) : undefined);
+
 /** The columns that requests and prompts share. */
-function useColumns<T>(rows: (x: T) => RequestRow[], head: (x: T) => RequestRow): Column<T>[] {
+function useColumns<T>(rows: (x: T) => RequestRow[], head: (x: T) => RequestRow, oldest?: number): Column<T>[] {
   const { t } = useTranslation();
-  const fmt = useFormat();
+  const fmt = useFormat(), { rate } = useSpeed();
+  const speeds = useApi<{ speeds: Record<string, number> }>('performance', `performance/speeds?since=${oldest}`, { enabled: !!oldest }).data?.speeds ?? {};
+  /** The mean of the requests whose speed is known. */
+  const speed = (x: T) => { const known = rows(x).map((r) => speeds[r.id]).filter(Boolean); return known.length ? Math.round((10 * known.reduce((a, b) => a + b, 0)) / known.length) / 10 : null; };
   const time = (x: T) => { const all = rows(x); return Math.max(...all.map((r) => r.end_ts ?? r.ts)) - Math.min(...all.map((r) => r.ts)); };
   const bad = (x: T) => rows(x).filter(wentWrong).length;
   return [
@@ -46,6 +52,7 @@ function useColumns<T>(rows: (x: T) => RequestRow[], head: (x: T) => RequestRow)
     { key: 'result', title: t('request.result'), card: 'badge', value: (x) => (bad(x) ? t('request.failedCount', { count: bad(x) }) : head(x).outcome ?? ''), render: (x) => (rows(x).length > 1 && bad(x) ? <Badge variant="light" color="red">{t('request.failedCount', { count: bad(x) })}</Badge> : <Result r={head(x)} />) },
     { key: 'tokens', title: t('request.tokens'), card: 'line', value: (x) => sum(rows(x), 'input_tokens') + sum(rows(x), 'output_tokens'), render: (x) => t('request.inOut', { in: fmt.short(sum(rows(x), 'input_tokens')), out: fmt.short(sum(rows(x), 'output_tokens')) }) },
     { key: 'time', title: t('request.time'), card: 'line', value: time, render: (x) => fmt.seconds(time(x)) },
+    { key: 'rate', title: t('perf.rate'), card: 'line', value: speed, render: (x) => rate(speed(x)) },
     { key: 'tools', title: t('tabs.tools'), noSort: true, value: (x) => rows(x).map((r) => r.tools).filter(Boolean).join(','), render: (x) => <ToolNames tools={rows(x).map((r) => r.tools).filter(Boolean).join(',')} /> },
   ];
 }
@@ -61,7 +68,7 @@ export function Requests() {
   });
   const keys = useApi<{ keys: { client: string }[] }>('keys', 'keys');
   const prompts = useMemo(() => byPrompt(q.data?.pages.flatMap((p) => p.rows) ?? []), [q.data]);
-  const shared = useColumns<Prompt>((p) => p.rows, (p) => p.head);
+  const shared = useColumns<Prompt>((p) => p.rows, (p) => p.head, oldestOf(prompts.flatMap((p) => p.rows)));
   return (
     <Stack>
       <Lead text={t('request.lead')} />
@@ -88,7 +95,7 @@ function PromptWindow({ id }: EditorProps) {
   const editor = useEditor(), ids = id!.split(',').map(Number);
   // They lie close together, but other requests can be in between.
   const q = useApi<{ rows: RequestRow[] }>('requests', `requests?limit=500&before=${Math.max(...ids) + 1}`);
-  const rows = q.data?.rows.filter((r) => ids.includes(r.id)) ?? [], shared = useColumns<RequestRow>((r) => [r], (r) => r);
+  const rows = q.data?.rows.filter((r) => ids.includes(r.id)) ?? [], shared = useColumns<RequestRow>((r) => [r], (r) => r, oldestOf(rows));
   return (
     <EditorWindow title={t('request.prompt', { id: ids[0] })}>
       {!q.data ? <Wait error={q.error} /> : (
@@ -118,6 +125,7 @@ function RequestWindow({ id }: EditorProps) {
           <Line label={t('request.route')}>{route(r)}</Line>
           <Line label={t('request.tokens')}>{t('request.inOut', { in: fmt.number(r.input_tokens ?? 0), out: fmt.number(r.output_tokens ?? 0) })}</Line>
           <Line label={t('tabs.tools')}><ToolNames tools={r.tools} /></Line>
+          <SpeedLines r={r} />
         </Stack>
         <div><Text size="sm" fw={600} mb={4}>{t('request.message')}</Text><Pre max={400} text={r.prompt || '–'} /></div>
         <div><Text size="sm" fw={600} mb={4}>{t('request.reply')}</Text><Pre max={400} text={r.reply || '–'} /></div>

@@ -18,4 +18,6 @@ Each Claude Code session with its prompts, replies, tool calls and sub-agents. O
 
 One line for each prompt. If a prompt led to several requests, for example from sub-agents, the line opens a list of them. **Show older ones** loads more.
 
+*Tokens per second* is how fast the reply was written. Open a request to see its **Speed**: for the local model also how long it waited, loaded and read the prompt, and how busy the machine was. More under [Performance](performance.md).
+
 Text is shortened to a few KB, compressed after 7 days and deleted after 31.

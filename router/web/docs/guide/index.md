@@ -18,6 +18,7 @@ Thoth gives your tools one address for many AI providers. The Hub is where you l
 
 - [History](history.md)
 - [Usage](usage.md)
+- [Performance](performance.md)
 
 ## System
 

@@ -152,3 +152,19 @@ def test_local_stream_records_speed_and_stops_sampling(tmp_path, monkeypatch):
     assert row["cached_tokens"] == 950 and row["ahead"] == 0
     assert 0 <= row["first_ms"] <= row["visible_ms"]
     assert json.loads(row["perf"])["model_gpu_pct"] == 80
+
+
+def test_report_links_local_calls_to_router_requests_and_speeds(thoth_dirs, monkeypatch):
+    log = RequestLog(thoth_dirs.requests_file)
+    running = log.start("anthropic", "claude-code", {"model": "local", "messages": []}, {})
+    log.finish(running, alias="local", provider="ollama", model="thoth-coordinator", status=200, outcome="ok",
+               input_tokens=100, output_tokens=40, escalated=False)
+    [row] = log.list()
+    end = row["end_ts"]
+    entries = load(end - 60, 65536, 1) + call(end - 40, 0, 100, 100, 500, 80, 2000, "192.168.1.9", "/api/chat") \
+        + call(end - 1.5, 0, 100, 100, 500, 40, 1000)
+    monkeypatch.setattr(performance, "read_ollama_log", lambda since: entries)
+    recent = performance.report(thoth_dirs, "1h")["local"]["recent"]
+    assert [(c["request"], c["direct"]) for c in recent] == [(row["id"], False), (None, True)]
+    assert performance.request_speeds(thoth_dirs, end - 100) == {row["id"]: 40.0}
+    assert performance.request_detail(thoth_dirs, row["id"])["reply_ms"] == 1000

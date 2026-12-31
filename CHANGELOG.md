@@ -10,6 +10,7 @@ All user-facing changes are recorded here. Releases use `YY.MM.DDHHmm` (UTC) ver
 - Hub: built-in help. Every page and window has a Help button that opens its article.
 - Hub: 16 themes, light or dark. The choice is kept on the server and is the same for everyone and every browser (Settings, Appearance).
 - `thoth perf [1h|24h|7d]`: tokens per second and time to first word per model, and for the local model where the time goes (waiting in line, loading, reading prompts, writing replies), with likely causes and what to change. Calls from apps that use Ollama directly, without the router, are included.
+- Hub: a Performance page with the same report, tokens per second in the list of requests, and speed and machine load in each request's window.
 - Speed is compared per Ollama setting (model, context size, KV cache, CPU threads, layers on the GPU), so you can see whether a change helped.
 - Every request now records its time to first token, cached prompt tokens and, for local requests, how many were ahead of it and the GPU, CPU, memory and temperature while it ran.
 - The Thoth MCP server has a `thoth_performance` tool, so Claude can look into slow replies itself.

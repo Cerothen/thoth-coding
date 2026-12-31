@@ -13,6 +13,7 @@ lines) and the llama-server it runs ("prompt eval time", "eval time").
 
 from __future__ import annotations
 
+import bisect
 import json
 import re
 import sqlite3
@@ -220,7 +221,9 @@ def read_requests(requests_file: Path, since: float) -> list[dict[str, Any]]:
 
 def match_call(request: dict[str, Any], calls: list[LocalCall]) -> LocalCall | None:
     """Ollama's record of a router request: it ended at the same moment, with the same reply length."""
-    near = [c for c in calls if not c.direct and abs(c.end - (request["end_ts"] or 0)) < 3]
+    first = bisect.bisect_left(calls, request["end_ts"] - 3, key=lambda c: c.end)
+    last = bisect.bisect_right(calls, request["end_ts"] + 3, key=lambda c: c.end)
+    near = [c for c in calls[first:last] if not c.direct]
     same_length = [c for c in near if request.get("output_tokens") and c.reply_tokens == request["output_tokens"]]
     return min(same_length or near, key=lambda c: abs(c.end - request["end_ts"]), default=None)
 
@@ -255,14 +258,20 @@ def reply_speed(request: dict[str, Any], call: LocalCall | None) -> float | None
     return _per_second(request["output_tokens"], writing_ms)
 
 
-def by_model(requests: list[dict[str, Any]], calls: list[LocalCall]) -> list[dict[str, Any]]:
+def match_calls(requests: list[dict[str, Any]], calls: list[LocalCall]) -> dict[int, LocalCall]:
+    """Router request id -> Ollama's record, for the local requests that have one."""
+    found = {r["id"]: match_call(r, calls) for r in requests if r["provider"] == "ollama"}
+    return {request_id: call for request_id, call in found.items() if call}
+
+
+def by_model(requests: list[dict[str, Any]], matched: dict[int, LocalCall]) -> list[dict[str, Any]]:
     groups: dict[tuple[str, str], list[dict[str, Any]]] = {}
     for request in requests:
         if request["outcome"] in ("ok", "cut-off", "client-limit") and request["provider"]:
             groups.setdefault((request["provider"], request["model"] or ""), []).append(request)
     rows = []
     for (provider, model), items in groups.items():
-        speeds = [reply_speed(r, match_call(r, calls) if provider == "ollama" else None) for r in items]
+        speeds = [reply_speed(r, matched.get(r["id"])) for r in items]
         durations = sorted(r["end_ts"] - r["ts"] for r in items)
         rows.append({"provider": provider, "model": model, "requests": len(items),
                      "first_word_s": _median([r["visible_ms"] / 1000 for r in items if r["visible_ms"]]),
@@ -323,7 +332,7 @@ def findings(calls: list[LocalCall], loads: list[ModelLoad], requests: list[dict
     if newest and newest.layers and newest.layers_on_gpu is not None and newest.layers_on_gpu < newest.layers:
         add("Part of the model runs on the CPU",
             f"{newest.layers_on_gpu} of {newest.layers} layers are on the GPU, at {newest.context} tokens of context.",
-            "Find a context that fits: thoth ollama fit. Or pick a smaller model: thoth ollama model.",
+            "Find a context that fits: `thoth ollama fit`. Or pick a smaller model: `thoth ollama model`.",
             split["prompt_ms"] + split["reply_ms"])
 
     # Ollama replaced a loaded model because a request asked for other settings.
@@ -336,7 +345,7 @@ def findings(calls: list[LocalCall], loads: list[ModelLoad], requests: list[dict
         add("The model reloads because apps ask for different settings",
             f"{len(switches)} reloads; context sizes used: {contexts}."
             + (f" Calls that skip the router came from {', '.join(direct)}." if direct else ""),
-            "Point every app at the router, or give the app that calls Ollama directly the model thoth-coordinator "
+            "Point every app at the router, or give the app that calls Ollama directly the model `thoth-coordinator` "
             f"and the context size {max(l.context for pair in switches for l in pair)}.",
             sum(new.load_ms for _, new in switches))
 
@@ -346,7 +355,7 @@ def findings(calls: list[LocalCall], loads: list[ModelLoad], requests: list[dict
     if cold and cold_ms > SHARE_WORTH_NAMING * total:
         add("Requests wait for the model to load",
             f"{len(cold)} loads took {_seconds(cold_ms)}.",
-            "Keep the model in GPU memory longer: thoth ollama keep-alive 60m, or forever.", cold_ms)
+            "Keep the model in GPU memory longer: `thoth ollama keep-alive 60m`, or `forever`.", cold_ms)
 
     if split["queue_ms"] > SHARE_WORTH_NAMING * total:
         waiting = sum(1 for c in calls if c.queue_ms > 1000)
@@ -367,13 +376,13 @@ def findings(calls: list[LocalCall], loads: list[ModelLoad], requests: list[dict
                 "and shorten tool lists and system prompts that change on every call.", split["prompt_ms"])
         else:
             add("Reading long prompts takes the time", f"The average prompt is {average} tokens.",
-                "Start a new session sooner, use /compact, or turn off MCP servers you don't need: "
+                "Start a new session sooner, use `/compact`, or turn off MCP servers you don't need: "
                 "their tool lists are part of every prompt.", split["prompt_ms"])
 
     speed = _median([v["reply_tokens_per_s"] for v in views if v["reply_tokens_per_s"]])
     if speed and speed < SLOW_REPLY_TOKENS_PER_S:
         add("The model writes slowly", f"The median is {speed} tokens per second.",
-            "Try a smaller model: thoth ollama model. If the GPU is also below full use, look for another program on it.",
+            "Try a smaller model: `thoth ollama model`. If the GPU is also below full use, look for another program on it.",
             split["reply_ms"])
     elif split["reply_ms"] > 0.5 * total:
         lengths = [c.reply_tokens for c in calls if c.reply_tokens]
@@ -402,14 +411,27 @@ def report(paths: Paths, range_name: str = "24h", now: float | None = None) -> d
     since = (now or time.time()) - RANGES[range_name]
     calls, loads = parse_ollama_log(read_ollama_log(since), model_names(paths))
     requests = read_requests(paths.requests_file, since)
+    matched = match_calls(requests, calls)
+    request_ids = {id(call): request_id for request_id, call in matched.items()}
     return {
         "range": range_name,
         "findings": findings(calls, loads, requests),
-        "models": by_model(requests, calls),
+        "models": by_model(requests, matched),
         "local": {"calls": len(calls), "direct_calls": sum(c.direct for c in calls), "time": time_split(calls),
                   "configs": by_config(calls), "loads": [asdict(l) for l in loads if l.ts >= since],
-                  "recent": [call_view(c) for c in reversed(calls[-MAX_CALLS_RETURNED:])]},
+                  "recent": [dict(call_view(c), request=request_ids.get(id(c)))
+                             for c in reversed(calls[-MAX_CALLS_RETURNED:])]},
     }
+
+
+def request_speeds(paths: Paths, since: float) -> dict[int, float]:
+    """Reply tokens per second of each router request since a time, where known."""
+    requests = read_requests(paths.requests_file, since)
+    local = any(r["provider"] == "ollama" for r in requests)
+    calls = parse_ollama_log(read_ollama_log(since))[0] if local else []
+    matched = match_calls(requests, calls)
+    speeds = {r["id"]: reply_speed(r, matched.get(r["id"])) for r in requests}
+    return {request_id: speed for request_id, speed in speeds.items() if speed}
 
 
 def request_detail(paths: Paths, request_id: int) -> dict[str, Any] | None:
